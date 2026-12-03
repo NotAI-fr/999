@@ -142,7 +142,13 @@ def _app(tmp_path: Path, provider, *, plan=None, execute=None, batch_plan=None, 
 
 
 def _text(app: JuiceLyricsApp, selector: str) -> str:
-    return str(app.query_one(selector).render())
+    widget = app.query_one(selector)
+    content = getattr(widget, "content", None)
+    if content is None:
+        content = getattr(widget, "renderable", None)
+    # Static.render() returns a RichVisual whose repr is truncated, so read the
+    # widget's content directly to get the full plain text.
+    return str(content) if content is not None else str(widget.render())
 
 
 def _execution_plan(tmp_path: Path, reference: str, title: str = "Queued Song"):

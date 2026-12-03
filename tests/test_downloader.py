@@ -421,3 +421,59 @@ def test_downloader_existing_matching_file_is_skipped(tmp_path, mock_http_server
     assert result.destination == dest
     assert result.bytes_written == len(content)
     assert handler_called is False
+
+
+def test_downloader_rejects_connection_closed_early_and_resumes(tmp_path, mock_http_server):
+    base_url, set_handler = mock_http_server
+    payload = b"0123456789" * 50
+    dest = tmp_path / "song.mp3"
+    calls: list[str | None] = []
+
+    def handler(req: BaseHTTPRequestHandler):
+        range_header = req.headers.get("Range")
+        calls.append(range_header)
+        if range_header is None:
+            # Promise the whole file but close the connection after 200 bytes.
+            req.send_response(200)
+            req.send_header("Content-Length", str(len(payload)))
+            req.end_headers()
+            req.wfile.write(payload[:200])
+            req.close_connection = True
+            return
+        start = int(range_header.split("=")[1].rstrip("-"))
+        req.send_response(206)
+        req.send_header("Content-Length", str(len(payload) - start))
+        req.end_headers()
+        req.wfile.write(payload[start:])
+
+    set_handler(handler)
+    item = _make_item(base_url, dest)
+    policy = DownloadPolicy(require_https=False, chunk_size=64, retries=1, retry_delay=0)
+
+    result = download_to(item, policy)
+
+    assert result.state is AcquisitionState.COMPLETE
+    assert dest.read_bytes() == payload
+    assert calls == [None, "bytes=200-"]
+
+
+def test_downloader_never_finalizes_a_truncated_file(tmp_path, mock_http_server):
+    base_url, set_handler = mock_http_server
+    dest = tmp_path / "song.mp3"
+
+    def handler(req: BaseHTTPRequestHandler):
+        req.send_response(200)
+        req.send_header("Content-Length", "1000")
+        req.end_headers()
+        req.wfile.write(b"x" * 300)
+        req.close_connection = True
+
+    set_handler(handler)
+    item = _make_item(base_url, dest)
+    policy = DownloadPolicy(require_https=False, chunk_size=64, retries=0, resume=False)
+
+    result = download_to(item, policy)
+
+    assert result.state is AcquisitionState.FAILED
+    assert "closed early" in (result.error or "")
+    assert not dest.exists()
