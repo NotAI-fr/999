@@ -140,3 +140,28 @@ def get_song(settings: Settings, song_id: int) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise RuntimeError("API returned an invalid song object")
     return data
+
+
+def list_all_files(settings: Settings, path: str, *, refresh: bool = False) -> list[dict[str, Any]]:
+    """Return the flat, recursive file listing below one hosted folder.
+
+    Uses ``GET /files/list-all/?path=``, which the website itself uses to index
+    folders such as ``Session Edits`` and ``Studio Sessions``. The response is
+    cached like other catalogue reads so browsing stays cheap.
+    """
+
+    query_string = urlencode({"path": path})
+    cache_name = f"files_list_all_v1_{cache_key(path)}.json"
+    data = _cached_get(
+        settings,
+        settings.api_base.rstrip("/") + f"/files/list-all/?{query_string}",
+        cache_name,
+        refresh,
+    )
+    if not isinstance(data, dict):
+        raise RuntimeError("The API returned an invalid file listing")
+    items = data.get("items", [])
+    if not items and data.get("building"):
+        (CACHE_DIR / cache_name).unlink(missing_ok=True)
+        raise RuntimeError("The site is still building its file index; try again in a minute")
+    return [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []

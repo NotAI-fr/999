@@ -421,3 +421,26 @@ def test_downloader_existing_matching_file_is_skipped(tmp_path, mock_http_server
     assert result.destination == dest
     assert result.bytes_written == len(content)
     assert handler_called is False
+
+
+def test_downloader_expected_size_lifts_default_cap(tmp_path, mock_http_server):
+    """Session archives can exceed the default cap when the API reports their size."""
+
+    base_url, set_handler = mock_http_server
+    payload = b"Z" * 900
+    dest = tmp_path / "Song (ProTools).zip"
+
+    def handler(req: BaseHTTPRequestHandler):
+        req.send_response(200)
+        req.send_header("Content-Length", str(len(payload)))
+        req.end_headers()
+        req.wfile.write(payload)
+
+    set_handler(handler)
+    item = _make_item(base_url, dest, expected_size=len(payload))
+    policy = DownloadPolicy(require_https=False, max_bytes=500, chunk_size=100, retries=0)
+
+    result = download_to(item, policy)
+
+    assert result.state is AcquisitionState.COMPLETE
+    assert dest.read_bytes() == payload

@@ -1614,7 +1614,78 @@ def command_acquire_delete(args: argparse.Namespace, settings: Settings, use_col
     return 0
 
 
+def command_acquire_sessions(args: argparse.Namespace, settings: Settings, use_color: bool) -> int:
+    """List or queue session edits / studio session files for catalogue songs."""
+
+    from .services.download_queue import QueueBatchAddItemStatus, QueueBatchAddStatus, add_batch_to_download_queue
+    from .services.session_media import (
+        SessionAssetKind,
+        plan_session_queue_additions,
+        session_media_for_result,
+    )
+
+    results = search_catalogue(settings, args.query, refresh=args.refresh)
+    if not results:
+        raise RuntimeError(f'No API results found for "{args.query}"')
+
+    lookups = {}
+
+    def lookup(_settings: Settings, result: Any) -> Any:
+        key = result.selection_index
+        if key not in lookups:
+            lookups[key] = session_media_for_result(settings, result, refresh=args.refresh)
+        return lookups[key]
+
+    indexes = _parse_indexes(args.index)
+    if indexes is None:
+        print_header(f'Session media for "{args.query}"', use_color)
+        for position, result in enumerate(results, start=1):
+            media = lookup(settings, result)
+            print(f"{position:>3}. {result.title or 'Unknown'}  [{result.era or '?'} · {result.category or '?'}]")
+            if media.empty:
+                print("       no session edit or session files")
+            for asset in media.edits:
+                print(f"       edit   {asset.name} · {asset.size_label}")
+            for asset in media.files:
+                print(f"       files  {asset.name} · {asset.size_label}")
+        print("\nQueue with: 999 acquire sessions QUERY --index N [--files | --all]")
+        return 0
+
+    selected = []
+    for idx in indexes:
+        if idx < 1 or idx > len(results):
+            raise RuntimeError(f"--index {idx} is out of range (must be between 1 and {len(results)})")
+        selected.append(results[idx - 1])
+    kinds = [SessionAssetKind.EDIT, SessionAssetKind.FILES] if args.all else (
+        [SessionAssetKind.FILES] if args.files else [SessionAssetKind.EDIT]
+    )
+    destination = Path(args.destination).expanduser() if args.destination else None
+    added_any = False
+    for kind in kinds:
+        planned = plan_session_queue_additions(
+            settings, selected, kind, destination_dir=destination, media_lookup=lookup,
+        )
+        plan = planned.plan
+        if plan is not None:
+            for entry in plan.items:
+                if entry.status is not QueueBatchAddItemStatus.ELIGIBLE:
+                    print(colorize(f"  skip  {entry.title}: {entry.message}", YELLOW, use_color))
+        if planned.status is not QueueBatchAddStatus.READY or plan is None:
+            print(f"{kind.label}: {planned.message}")
+            continue
+        added = add_batch_to_download_queue(plan)
+        print(f"{kind.label}: {added.message}")
+        for entry in plan.eligible:
+            print(f"  + {entry.item.title} → {entry.item.destination}")
+        added_any = added_any or added.status is QueueBatchAddStatus.ADDED
+    if added_any:
+        print("\nRun them from the Downloads tab, or with: 999 acquire jobs / 999 acquire run JOB_ID")
+    return 0 if added_any else 1
+
+
 def command_acquire(args: argparse.Namespace, settings: Settings, use_color: bool) -> int:
+    if args.action == "sessions":
+        return command_acquire_sessions(args, settings, use_color)
     if args.action == "search":
         return command_acquire_search(args, settings, use_color)
     if args.action == "add":
@@ -1717,6 +1788,17 @@ def build_parser() -> argparse.ArgumentParser:
     acm.add_argument("--destination", help="Directory for the acquired media (defaults to the configured library).")
     acm.add_argument("--allow-http", action="store_true", help="Allow an HTTP resource URL (HTTPS remains the default).")
     acm.add_argument("--refresh", action="store_true")
+    acx = ac.add_parser(
+        "sessions",
+        help="List or queue session edits (all takes combined) and studio session files for a song.",
+    )
+    acx.add_argument("query", help="Song query or title to search.")
+    acx.add_argument("--index", help="Queue session media for result(s) (1-based, e.g. 1 or 1,2,4). Without it, only list.")
+    kind_group = acx.add_mutually_exclusive_group()
+    kind_group.add_argument("--files", action="store_true", help="Queue the studio session files (zip) instead of the session edit.")
+    kind_group.add_argument("--all", action="store_true", help="Queue both the session edit and the session files.")
+    acx.add_argument("--destination", help="Library root (defaults to the configured library); files go under Session Edits/ or Studio Sessions/.")
+    acx.add_argument("--refresh", action="store_true")
     ac.add_parser("jobs", help="List persistent acquisition jobs.")
     acr = ac.add_parser("run", help="Run one persistent acquisition job.")
     acr.add_argument("job_id")

@@ -53,7 +53,9 @@ def integrate_downloaded_mp3(
         return IntegrationResult(path=path, message="not an MP3; lyrics integration skipped")
 
     try:
-        song_id = int(item.identifier)
+        # Session edits are queued as "<song id>:session_edit:<file>" so they do
+        # not collide with the song itself; their lyrics come from that song.
+        song_id = int(str(item.identifier).split(":", 1)[0])
     except (TypeError, ValueError):
         raise RuntimeError(f"Cannot integrate {path.name}: API song id is unavailable")
 

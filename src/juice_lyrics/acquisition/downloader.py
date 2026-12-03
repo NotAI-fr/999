@@ -106,6 +106,12 @@ def download_to(
     item.destination.parent.mkdir(parents=True, exist_ok=True)
     partial = item.destination.with_name(item.destination.name + ".part")
 
+    # A size the API reported for this exact file authorizes downloads above the
+    # default cap (studio session archives can be several GB).
+    max_bytes = policy.max_bytes
+    if max_bytes is not None and item.expected_size is not None:
+        max_bytes = max(max_bytes, item.expected_size)
+
     last_error: Exception | None = None
     failure_stage = AcquisitionFailureStage.TRANSPORT
     for attempt in range(policy.retries + 1):
@@ -140,7 +146,7 @@ def download_to(
                             break
                         handle.write(chunk)
                         written += len(chunk)
-                        if policy.max_bytes is not None and written > policy.max_bytes:
+                        if max_bytes is not None and written > max_bytes:
                             partial.unlink(missing_ok=True)
                             raise FatalDownloadError("Download exceeds the configured maximum size")
                         if progress:

@@ -47,6 +47,7 @@ from ..services.metadata_repair import (
     execute_metadata_repair,
     plan_metadata_repair,
 )
+from ..services.session_media import plan_session_queue_additions, session_media_for_result
 from ..services.missing_library import MissingLibraryReport, get_missing_library
 from ..services.manual_identity import (
     ManualIdentityResult,
@@ -1153,6 +1154,8 @@ class JuiceLyricsApp(App[None]):
         downloads_queue_provider: DownloadQueueProvider | None = None,
         queue_plan_provider: QueuePlanProvider = plan_queue_batch_additions,
         queue_add_provider: QueueAddProvider = add_batch_to_download_queue,
+        session_media_provider: Callable[..., Any] | None = session_media_for_result,
+        session_plan_provider: Callable[..., Any] | None = plan_session_queue_additions,
         download_plan_provider: DownloadPlanProvider = plan_download_execution,
         download_execution_provider: DownloadExecutionProvider = execute_selected_download,
         download_retry_plan_provider: Callable[..., Any] = plan_download_retry,
@@ -1199,6 +1202,8 @@ class JuiceLyricsApp(App[None]):
         self.downloads_queue_provider = normalized_downloads_provider
         self.queue_plan_provider = queue_plan_provider
         self.queue_add_provider = queue_add_provider
+        self.session_media_provider = session_media_provider
+        self.session_plan_provider = session_plan_provider
         self.download_plan_provider = download_plan_provider
         self.download_execution_provider = download_execution_provider
         self.download_retry_plan_provider = download_retry_plan_provider
@@ -1244,6 +1249,8 @@ class JuiceLyricsApp(App[None]):
                 filters_provider=self.catalogue_filters_provider,
                 queue_plan_provider=self.queue_plan_provider,
                 queue_add_provider=self.queue_add_provider,
+                session_media_provider=self.session_media_provider,
+                session_plan_provider=self.session_plan_provider,
             ),
             "browse",
         )
