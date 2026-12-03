@@ -90,6 +90,12 @@ catalogue to see recordings that appear to be missing. Unknown local tracks
 are kept separate, and a selected missing recording can be added to the normal
 download queue without starting a download.
 
+**Lyric Updates** — The site regularly corrects lyrics and timing. Press `n`
+in Library (or run `999 lyrics-updates`) to check every song with a confirmed
+catalogue match, review the line-by-line diff, and apply all or only the
+selected corrections. Embedded lyrics and the `.lrc` beside each song are
+rewritten only after a backup, and nothing changes until you confirm.
+
 ### 📚 Manage your library
 
 **Local Library** — Scan and manage a local Juice WRLD collection from one
@@ -217,6 +223,15 @@ available:
 ```bash
 999 search "Bandit"
 999 info "10 Feet"
+```
+
+Check the whole library for corrected or newly added lyrics:
+
+```bash
+999 lyrics-updates            # list updates; no files change
+999 lyrics-updates --diff     # also show what changed in each song
+999 lyrics-updates --apply    # back up, then write embedded lyrics and .lrc
+999 lyrics-updates --apply --only "Lucid" --yes
 ```
 
 To inspect a different library for one command:

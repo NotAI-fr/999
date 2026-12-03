@@ -306,6 +306,25 @@ selected exact recording through the existing queue planner and durable queue;
 it never starts a download. Opening/filtering the view does not modify audio,
 state, lyrics, sidecars, backups, or rmpc configuration.
 
+## Lyric Updates
+
+`n` in Library (also in More) and `999 lyrics-updates` compare every track
+with a confirmed `song_id` against fresh catalogue `lyrics`/`synced_lyrics`
+(`services/lyrics_updates.py`). The comparison is against what 999 would write
+today: managed SYLT/USLT for MP3, the plain lyric field for FLAC/M4A, and the
+adjacent `.lrc` at centisecond precision. Results are `changed`, `timing`,
+`added` (site gained lyrics or the `.lrc` is missing), `current`,
+`no_site_lyrics` (local lyrics are kept, never removed), `not_in_catalogue`, or
+`failed`. A synced MP3 is never downgraded to plain text.
+
+Fetching: up to 40 identified songs use `/songs/{id}/`; larger libraries walk
+`/songs/?page_size=100` (refreshing the shared page cache) and stop as soon as
+every wanted id is seen, falling back to per-song requests only if the walk
+fails. Checking never writes. Applying re-checks file and sidecar fingerprints
+and the state hash, backs up the audio and old `.lrc`, embeds, verifies with
+restore on failure, writes the `.lrc` atomically, then updates the state entry
+hash (manual locks stay valid) and notifies rmpc best-effort.
+
 ## Metadata repair audit and safe apply
 
 `e` prepares a metadata repair review for the selected MP3, FLAC, or M4A in a
