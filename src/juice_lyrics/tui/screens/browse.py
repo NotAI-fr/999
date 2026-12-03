@@ -24,6 +24,7 @@ from ...services.catalogue import (
     CatalogueSearchResult,
     LyricAvailability,
     SongDetails,
+    matched_alternate_title,
 )
 from ...services.download_queue import (
     QueueAddPlan,
@@ -35,6 +36,7 @@ from ...services.download_queue import (
     QueueBatchAddStatus,
 )
 from .base import HubScreen
+from .cover import CoverArtDialog, CoverArtProvider
 
 SearchProvider = Callable[..., CataloguePage | tuple[CatalogueSearchResult, ...]]
 DetailsProvider = Callable[..., SongDetails | None]
@@ -45,6 +47,11 @@ QueuePlanProvider = Callable[..., QueuePlanResult]
 QueueAddProvider = Callable[[QueuePlan], QueuePlanResult]
 _PREVIEW_LINES = 6
 _PAGE_SIZE = 50
+_SEARCH_MODES = (("Titles", "title"), ("Lyrics", "lyrics"))
+_QUERY_PLACEHOLDERS = {
+    "title": "Song title or alternate title",
+    "lyrics": "A lyric line you remember",
+}
 
 
 class BrowseInput(Input):
@@ -123,6 +130,7 @@ class SearchRequest:
     era: str | None
     page: int
     refresh: bool
+    lyrics: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -351,8 +359,10 @@ class BrowseScreen(HubScreen):
         filters_provider: FiltersProvider,
         queue_plan_provider: QueuePlanProvider,
         queue_add_provider: QueueAddProvider,
+        cover_art_provider: CoverArtProvider | None = None,
     ) -> None:
         super().__init__("browse", "Browse")
+        self._cover_art_provider = cover_art_provider
         self.settings = settings
         self._search_provider = search_provider
         self._details_provider = details_provider
@@ -378,7 +388,10 @@ class BrowseScreen(HubScreen):
         with Grid(id="browse-controls"):
             with Vertical(classes="browse-filter"):
                 yield Static("Search", classes="filter-label")
-                yield BrowseInput(placeholder="Optional song title", id="browse-query")
+                yield BrowseInput(placeholder=_QUERY_PLACEHOLDERS["title"], id="browse-query")
+            with Vertical(classes="browse-filter"):
+                yield Static("Search in", classes="filter-label")
+                yield BrowseSelect(list(_SEARCH_MODES), allow_blank=False, value="title", id="browse-mode")
             with Vertical(classes="browse-filter"):
                 yield Static("Category", classes="filter-label")
                 yield BrowseSelect([("Loading…", "")], allow_blank=False, id="browse-category", disabled=True)
@@ -409,8 +422,16 @@ class BrowseScreen(HubScreen):
         self.set_focus(None)
 
     def on_select_changed(self, event: Select.Changed) -> None:
+        if event.select.id == "browse-mode":
+            self.query_one("#browse-query", Input).placeholder = _QUERY_PLACEHOLDERS[self._search_mode()]
+            if not self.query_one("#browse-query", Input).value.strip():
+                return
         if not self._applying_filters and not event.select.disabled:
             self.submit_search(refresh=False)
+
+    def _search_mode(self) -> str:
+        value = self.query_one("#browse-mode", Select).value
+        return value if value in _QUERY_PLACEHOLDERS else "title"
 
     def on_screen_resume(self, event: ScreenResume) -> None:
         if self._filters_worker is None:
@@ -422,11 +443,15 @@ class BrowseScreen(HubScreen):
         query = self.query_one("#browse-query", Input).value.strip()
         category = _select_value(self.query_one("#browse-category", Select))
         era = _select_value(self.query_one("#browse-era", Select))
+        lyrics = self._search_mode() == "lyrics"
+        if lyrics and not query:
+            self._set_status("Type a lyric line to search lyrics.", error=True)
+            return
         if not query and not category and not era:
             self._set_status("Enter a title or choose at least one filter.", error=True)
             return
 
-        request = SearchRequest(query, category, era, 1, refresh)
+        request = SearchRequest(query, category, era, 1, refresh, lyrics)
         self._start_search(request)
 
     def _start_search(self, request: SearchRequest) -> None:
@@ -453,8 +478,8 @@ class BrowseScreen(HubScreen):
         self._search_worker = self._run_search(request)
 
     @staticmethod
-    def _logical_search(request: SearchRequest) -> tuple[str, str | None, str | None]:
-        return request.query, request.category, request.era
+    def _logical_search(request: SearchRequest) -> tuple[str, str | None, str | None, bool]:
+        return request.query, request.category, request.era, request.lyrics
 
     def refresh_snapshot(self) -> None:
         if self.last_request is None:
@@ -463,13 +488,8 @@ class BrowseScreen(HubScreen):
         self.query_one("#browse-query", Input).value = self.last_request.query
         self.query_one("#browse-category", Select).value = self.last_request.category or ""
         self.query_one("#browse-era", Select).value = self.last_request.era or ""
-        self._start_search(SearchRequest(
-            self.last_request.query,
-            self.last_request.category,
-            self.last_request.era,
-            self.last_request.page,
-            True,
-        ))
+        self.query_one("#browse-mode", Select).value = "lyrics" if self.last_request.lyrics else "title"
+        self._start_search(replace(self.last_request, refresh=True))
 
     @work(thread=True, exclusive=True, group="catalogue-filters", exit_on_error=False)
     def _load_filters(self) -> FiltersOutcome:
@@ -480,16 +500,17 @@ class BrowseScreen(HubScreen):
 
     @work(thread=True, exclusive=True, group="catalogue-search", exit_on_error=False)
     def _run_search(self, request: SearchRequest) -> SearchOutcome:
+        options: dict[str, Any] = {
+            "category": request.category,
+            "era": request.era,
+            "page": request.page,
+            "page_size": _PAGE_SIZE,
+            "refresh": request.refresh,
+        }
+        if request.lyrics:
+            options["lyrics"] = True
         try:
-            results = self._search_provider(
-                self.settings,
-                request.query,
-                category=request.category,
-                era=request.era,
-                page=request.page,
-                page_size=_PAGE_SIZE,
-                refresh=request.refresh,
-            )
+            results = self._search_provider(self.settings, request.query, **options)
             if isinstance(results, CataloguePage):
                 page = results
             else:
@@ -688,6 +709,8 @@ class BrowseScreen(HubScreen):
             self._load_selected_details()
         elif event.key == "a":
             self._add_selected_to_queue()
+        elif event.key == "c":
+            self._show_cover_art()
         elif event.key == "space":
             self._toggle_mark()
         elif event.key in {"M", "shift+m"}:
@@ -734,6 +757,24 @@ class BrowseScreen(HubScreen):
             else f"Checking {count} selected songs and Downloads…"
         )
         self._queue_plan_worker = self._plan_queue_add(selections, marked)
+
+    def _show_cover_art(self) -> None:
+        if not self.results:
+            self._set_status("Select a song first to see its cover art.", error=True)
+            return
+        if self._cover_art_provider is None:
+            self._set_status("Cover art is not available here.", error=True)
+            return
+        result = self.results[self.selected_index]
+        if not result.media_path:
+            self._set_status("This song has no media file, so it has no cover art.", error=True)
+            return
+        self.app.push_screen(CoverArtDialog(
+            self.settings,
+            result.title or "Unknown title",
+            result.media_path,
+            self._cover_art_provider,
+        ))
 
     @staticmethod
     def _song_key(result: CatalogueSearchResult) -> str | None:
@@ -798,13 +839,7 @@ class BrowseScreen(HubScreen):
         if page is None:
             self.notify("No next page." if next_page else "Already on the first page.")
             return
-        self._start_search(SearchRequest(
-            self.last_request.query,
-            self.last_request.category,
-            self.last_request.era,
-            page,
-            False,
-        ))
+        self._start_search(replace(self.last_request, page=page, refresh=False))
 
     def on_pagination_control_activated(self, event: PaginationControl.Activated) -> None:
         self._change_page(next_page=event.item.direction > 0)
@@ -853,6 +888,9 @@ class BrowseScreen(HubScreen):
 
     def _render_results(self) -> None:
         narrow = "-narrow" in self.classes
+        # The title column grows on wide terminals so "Title (aka Alternate)" fits.
+        panel_width = self.query_one("#browse-results-scroll", VerticalScroll).size.width
+        title_width = max(26, min(64, panel_width - 62))
         lines: list[str] = []
         for index, result in enumerate(self.results):
             marker = ">" if index == self.selected_index else " "
@@ -860,7 +898,7 @@ class BrowseScreen(HubScreen):
             marked = (
                 "[x]" if song_key is not None and song_key in self.marked else "[ ]"
             ) if self.marked else ""
-            title = result.title or "Unknown title"
+            title = self._display_title(result)
             era = result.era or "Unknown era"
             category = result.category or "Unknown category"
             lyrics = _lyrics_label(result.lyrics)
@@ -870,8 +908,9 @@ class BrowseScreen(HubScreen):
                 lines.extend((f"{marker} {title}{suffix}", f"    {era} · {category} · {lyrics} · {available}"))
             else:
                 length = result.length or "?"
+                shown = title if len(title) <= title_width else title[: title_width - 1] + "…"
                 lines.append(
-                    f"{marker} {title[:26]:26}{f' {marked}' if marked else '    '} {era[:10]:10} {category[:12]:12} "
+                    f"{marker} {shown:{title_width}}{f' {marked}' if marked else '    '} {era[:10]:10} {category[:12]:12} "
                     f"{length[:7]:7} {lyrics:6} {available}"
                 )
         self.query_one("#browse-results", Static).update(
@@ -902,6 +941,14 @@ class BrowseScreen(HubScreen):
         else:
             position.update(f"Page {page.page} of {page_count} · No results")
 
+    def _display_title(self, result: CatalogueSearchResult) -> str:
+        title = result.title or "Unknown title"
+        request = self.last_request
+        if request is None or request.lyrics:
+            return title
+        alternate = matched_alternate_title(result, request.query)
+        return f"{title} (aka {alternate})" if alternate else title
+
     def _render_summary(self, result: CatalogueSearchResult) -> None:
         artists = ", ".join(result.artists) or "Unknown"
         producers = ", ".join(result.producers) or "Unknown"
@@ -910,6 +957,8 @@ class BrowseScreen(HubScreen):
         download = "Available" if result.downloadable else "Unavailable"
         lines = (
             result.title or "Unknown title",
+            *_alternate_lines(result.alternate_titles),
+            *_lyric_match_lines(result.lyric_match),
             "",
             f"ID             {result.song_id if result.song_id is not None else 'Unknown'}",
             f"Era            {result.era or 'Unknown'}",
@@ -921,7 +970,8 @@ class BrowseScreen(HubScreen):
             f"Download       {download}",
             f"Path           {path}",
             "",
-            "Press Enter for full details and lyric preview.",
+            "Press Enter for full details and lyric preview."
+            + (" Press c for cover art." if result.media_path and self._cover_art_provider else ""),
             (
                 f"Press a to add {len(self.marked)} selected song{'s' if len(self.marked) != 1 else ''} to Downloads."
                 if self.marked
@@ -935,6 +985,7 @@ class BrowseScreen(HubScreen):
         preview = _lyric_preview(details)
         return "\n".join((
             details.title or "Unknown title",
+            *_alternate_lines(details.alternate_titles),
             "",
             f"ID             {details.song_id if details.song_id is not None else 'Unknown'}",
             f"Era            {details.era or 'Unknown'}",
@@ -988,13 +1039,15 @@ class BrowseScreen(HubScreen):
                 else "↑↓ move · Enter details · a add · ? help"
             )
         elif count:
-            text = f"↑↓ Move · Enter Details · Space {toggle} · a Add selected · ? Help"
+            text = f"↑↓ Move · Enter Details · Space {toggle} · a Add selected · c Cover · ? Help"
         else:
-            text = "↑↓ Move · Enter Details · Space Mark · a Add · ? Help"
+            text = "↑↓ Move · Enter Details · Space Mark · a Add · c Cover · ? Help"
         shortcuts.update(Text(text, no_wrap=True, overflow="ellipsis"))
 
     @staticmethod
     def _loading_status(request: SearchRequest) -> str:
+        if request.lyrics:
+            return f'Searching lyrics for "{request.query}"…{_filter_text(request.category, request.era)}'
         if request.query:
             return f'Searching for "{request.query}"…{_filter_text(request.category, request.era)}'
         return f"Searching: {_filter_values(request.category, request.era)}…"
@@ -1014,6 +1067,18 @@ class BrowseScreen(HubScreen):
         if self.results:
             self._render_results()
             self.call_after_refresh(self._scroll_selection_into_view)
+
+
+def _alternate_lines(titles: tuple[str, ...]) -> tuple[str, ...]:
+    if not titles:
+        return ()
+    return (f"Also known as  {', '.join(titles)}",)
+
+
+def _lyric_match_lines(line: str | None) -> tuple[str, ...]:
+    if not line:
+        return ()
+    return ("", f"Lyric match    “{line}”")
 
 
 def _lyrics_label(value: LyricAvailability) -> str:
@@ -1039,6 +1104,8 @@ def _filter_values(category: str | None, era: str | None) -> str:
 
 
 def _empty_result_status(request: SearchRequest) -> str:
+    if request.lyrics:
+        return f'No lyrics contain "{request.query}".{_filter_text(request.category, request.era)}'
     if request.query:
         return f'No results for "{request.query}".{_filter_text(request.category, request.era)}'
     return f"No results for filters: {_filter_values(request.category, request.era)}."
