@@ -91,6 +91,8 @@ def _app(
     queue_plan=None,
     queue_add=None,
     downloads=None,
+    session_media=None,
+    session_plan=None,
 ) -> JuiceLyricsApp:
     return JuiceLyricsApp(
         Settings(music_dir=tmp_path / "music"),
@@ -117,6 +119,8 @@ def _app(
             QueueAddStatus.SAVE_FAILED, "Queue writing is not configured for this test."
         )),
         downloads_queue_provider=downloads or (lambda: DownloadQueueSnapshot((), 0, 0, 0, 0, 0)),
+        session_media_provider=session_media,
+        session_plan_provider=session_plan,
     )
 
 
@@ -1378,5 +1382,84 @@ def test_disappeared_mark_is_revalidated_as_unavailable_not_replaced_by_row_inde
             assert not planned[0].downloadable
             assert app.screen is browse
             assert "unavailable" in _text(app, "#browse-status")
+
+    asyncio.run(scenario())
+
+
+def _session_media():
+    from juice_lyrics.services.session_media import SessionAsset, SessionAssetKind, SongSessionMedia
+
+    return SongSessionMedia(
+        edits=(SessionAsset(SessionAssetKind.EDIT, "Rental [Session Edit].mp3",
+                            "Session Edits/9. Death Race For Love (Sessions)/Rental [Session Edit].mp3", 14_064_182,
+                            "9. Death Race For Love (Sessions)"),),
+        files=(SessionAsset(SessionAssetKind.FILES, "Rental (ProTools).zip",
+                            "Studio Sessions/9. Death Race For Love (Sessions)/Rental (ProTools).zip", 211_633_454,
+                            "9. Death Race For Love (Sessions)"),),
+    )
+
+
+def test_details_list_session_edit_and_session_files(tmp_path):
+    song = _result(1, "Rental", downloadable=False)
+
+    async def scenario():
+        app = _app(
+            tmp_path,
+            search=lambda *args, **kwargs: (song,),
+            details=lambda *args, **kwargs: _details(song),
+            session_media=lambda settings, result: _session_media(),
+        )
+        async with app.run_test(size=(120, 40)) as pilot:
+            await _open_browse(app, pilot)
+            await _submit(app, pilot, "rental")
+            await pilot.press("enter")
+            await app.screen._details_worker.wait()
+            await pilot.pause()
+            text = _text(app, "#browse-details")
+            assert "Session media" in text
+            assert "Rental [Session Edit].mp3 · 13.4 MB" in text
+            assert "Rental (ProTools).zip · 201.8 MB" in text
+            assert "Press s to add the session edit" in text
+
+    asyncio.run(scenario())
+
+
+def test_s_and_shift_s_queue_session_media_even_when_song_audio_is_unavailable(tmp_path):
+    from juice_lyrics.services.session_media import SessionAssetKind
+
+    song = _result(1, "Rental", downloadable=False)
+    plan_calls = []
+    created = []
+
+    def session_plan(settings, selections, kind):
+        plan_calls.append((tuple(s.title for s in selections), kind))
+        return QueueBatchAddResult(
+            QueueBatchAddStatus.READY, "Ready",
+            plan=QueueBatchAddPlan((QueueBatchAddItem("1", "Rental [Session Edit]", QueueBatchAddItemStatus.ELIGIBLE, "Ready",
+                                                      _queue_plan(tmp_path, song).items[0]),)),
+        )
+
+    def creator(plan):
+        created.append(plan)
+        return QueueBatchAddResult(QueueBatchAddStatus.ADDED, "Added 1 song to Downloads.", plan=plan)
+
+    async def scenario():
+        app = _app(tmp_path, search=lambda *args, **kwargs: (song,), queue_add=creator, session_plan=session_plan)
+        async with app.run_test(size=(120, 40)) as pilot:
+            await _open_browse(app, pilot)
+            await _submit(app, pilot, "rental")
+            browse = app.screen
+            await pilot.press("a")
+            await pilot.pause()
+            assert "Press s or S for session media" in _text(app, "#browse-status")
+            await pilot.press("s")
+            await browse._queue_plan_worker.wait()
+            await _wait_queue_add(browse, pilot)
+            await pilot.press("S")
+            await browse._queue_plan_worker.wait()
+            await _wait_queue_add(browse, pilot)
+            assert plan_calls == [(("Rental",), SessionAssetKind.EDIT), (("Rental",), SessionAssetKind.FILES)]
+            assert len(created) == 2
+            assert "not started" in _text(app, "#browse-status")
 
     asyncio.run(scenario())

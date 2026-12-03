@@ -84,6 +84,8 @@ Lyrics Search arrived in `v2.0.0b2` and is included in `v2.0.0b3`; it is
 inspect recording details, and connect local files with the correct catalogue
 recording. Local-library features remain useful if the catalogue service is
 offline; catalogue-backed results naturally require it to be available.
+Songs with a session edit or studio session files on the site can queue them
+with `s` and `S` (CLI: `999 acquire sessions`).
 
 **Missing Library** — Compare confirmed local catalogue identities with the
 catalogue to see recordings that appear to be missing. Unknown local tracks

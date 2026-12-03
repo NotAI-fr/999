@@ -17,6 +17,8 @@ KEY_GUIDE: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
                 ("/", "Focus title search; Enter searches"), ("Space", "Mark or unmark song"),
                 ("M", "Toggle marks on this page"), ("u", "Clear marks"),
                 ("a", "Add current or marked songs to Downloads"),
+                ("s", "Add the session edit (all takes combined) to Downloads"),
+                ("S", "Add the studio session files (ProTools/Logic zip) to Downloads"),
                 ("n / p", "Next / previous catalogue page"),
                 ("PgUp/PgDn", "Scroll loaded results"), ("Home/End", "First / last result"))),
     ("Library", (("↑/↓ or j/k", "Select a song"), ("Enter", "Open song details"),
