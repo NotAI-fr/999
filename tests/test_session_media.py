@@ -45,6 +45,8 @@ FILE_ITEMS = [
     {"name": "Ain't Talkin' Toronto (with RoadRunner GDo) (ProTools).zip", "path": "Studio Sessions/1. JUICED UP THE EP (Sessions)/Ain't Talkin' Toronto (with RoadRunner GDo) (ProTools).zip", "type": "file", "size": 211633454},
     {"name": "Bout That (ProTools).zip", "path": "Studio Sessions/1. JUICED UP THE EP (Sessions)/Bout That (ProTools).zip", "type": "file", "size": 3_100_000_000},
     {"name": "Doom (v2) [ProTools].zip", "path": "Studio Sessions/9. Death Race For Love (Sessions)/Doom (v2) [ProTools].zip", "type": "file", "size": 178413224},
+    {"name": "Miracle + Shoot For Love (ProTools).zip", "path": "Studio Sessions/7. Goodbye & Good Riddance (Sessions)/Miracle + Shoot For Love (ProTools).zip", "type": "file", "size": 5},
+    {"name": "Don_t Care (ProTools).zip", "path": "Studio Sessions/7. Goodbye & Good Riddance (Sessions)/Don_t Care (ProTools).zip", "type": "file", "size": 6},
     {"name": "desktop.ini", "path": "Studio Sessions/12. Other/desktop.ini", "type": "file", "size": 1},
 ]
 ERAS = {"jute": "JUICED UP THE EP", "DRFL": "Death Race For Love", "GBGR": "Goodbye & Good Riddance", "WOD": "WRLD ON DRUGS"}
@@ -103,6 +105,18 @@ def test_match_song_uses_title_version_and_era():
     assert [a.path for a in twin.edits] == ["Session Edits/7. Goodbye & Good Riddance (Sessions)/Twin [Session Edit].mp3"]
     # Unknown era: both stay visible rather than guessing.
     assert len(match_song(index, title="Twin", era=None).edits) == 2
+    # A song from an era with no hosted folder never borrows another era's files.
+    assert match_song(index, title="Twin", era="Heartbroken In Hollywood 999").empty
+
+
+def test_combined_sessions_and_underscore_apostrophes_match():
+    index = _index()
+    assert [a.name for a in match_song(index, title="Shoot For Love", era="Goodbye & Good Riddance").files] == [
+        "Miracle + Shoot For Love (ProTools).zip"
+    ]
+    assert [a.name for a in match_song(index, title="Don't Care", era="Goodbye & Good Riddance").files] == [
+        "Don_t Care (ProTools).zip"
+    ]
 
 
 def test_alternate_titles_only_used_when_primary_title_finds_nothing():

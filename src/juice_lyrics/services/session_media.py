@@ -80,10 +80,6 @@ class SessionIndex:
     def of_kind(self, kind: SessionAssetKind) -> tuple[SessionAsset, ...]:
         return tuple(asset for asset in self.assets if asset.kind is kind)
 
-    @property
-    def folder_keys(self) -> frozenset[str]:
-        return frozenset(key for asset in self.assets if (key := _folder_key(asset.folder)))
-
 
 @dataclass(frozen=True, slots=True)
 class SongSessionMedia:
@@ -125,8 +121,9 @@ def _fold(text: str) -> str:
 def title_key(text: str) -> str:
     """Normalized core title: bracketed parts (features, versions, tags) removed."""
 
+    # Hosted filenames sometimes use "_" where an apostrophe was ("Don_t Care").
     text = _BRACKETS.sub(" ", _fold(text).replace("’", "'"))
-    text = text.replace("'", "")
+    text = text.replace("'", "").replace("_", "")
     return re.sub(r"[^a-z0-9]+", " ", text).strip()
 
 
@@ -209,14 +206,32 @@ def era_descriptions(settings: Settings, *, refresh: bool = False, loader: EraLo
     return mapping
 
 
+def _asset_keys(asset: SessionAsset) -> set[str]:
+    """Title keys for a file; combined sessions ("A + B (ProTools).zip") count for both songs."""
+
+    stem = asset.stem
+    keys = {title_key(stem)}
+    if " + " in stem:
+        keys.update(title_key(part) for part in stem.split(" + "))
+    keys.discard("")
+    return keys
+
+
 def _match_titles(index_assets: Sequence[SessionAsset], titles: Sequence[str], version: int | None) -> list[SessionAsset]:
     keys = {key for title in titles if (key := title_key(title))}
     if not keys:
         return []
     return [
         asset for asset in index_assets
-        if title_key(asset.stem) in keys and title_version(asset.stem) == version
+        if _asset_keys(asset) & keys and title_version(asset.stem) == version
     ]
+
+
+def _same_era(song_key: str, folder_key: str) -> bool:
+    if song_key == folder_key:
+        return True
+    shorter, longer = sorted((song_key, folder_key), key=len)
+    return len(shorter) >= 6 and longer.startswith(shorter)  # "affliction" / "afflictions"
 
 
 def match_song(
@@ -229,23 +244,23 @@ def match_song(
     """Find the session edits and session files that belong to one song.
 
     The primary title is tried first; alternate titles are only used when it
-    finds nothing. When the song's era matches a hosted era folder, files from
-    other era folders are excluded so same-named songs from different eras do
-    not get mixed up.
+    finds nothing. When the song's era is known, only files in that era's
+    folder (or in folders with no era, such as "12. Other") are considered,
+    so same-named songs from different eras do not get mixed up. A song whose
+    era has no hosted folder therefore shows nothing rather than a guess.
     """
 
     if not title:
         return SongSessionMedia()
     version = title_version(title)
     era_key = _era_key(era)
-    use_era = era_key is not None and era_key in index.folder_keys
 
     def pick(kind: SessionAssetKind) -> tuple[SessionAsset, ...]:
         candidates = index.of_kind(kind)
-        if use_era:
+        if era_key is not None:
             candidates = tuple(
                 asset for asset in candidates
-                if _folder_key(asset.folder) in (None, era_key)
+                if (folder := _folder_key(asset.folder)) is None or _same_era(era_key, folder)
             )
         found = _match_titles(candidates, [title], version)
         if not found and alternate_titles:
