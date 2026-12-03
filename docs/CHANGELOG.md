@@ -4,6 +4,20 @@ This project follows [Semantic Versioning](https://semver.org/) and uses PEP
 440-compatible Python versions. Dates are added only when a release is
 published.
 
+## [Unreleased]
+
+### Browse and Dashboard
+
+- Browse shows which alternate title a search matched (`Title (aka Other)`)
+  and lists alternate titles in song details and `999 info`.
+- New **Search in → Lyrics** mode and `999 search --lyrics` use the API's
+  lyric-text search and show the matching line.
+- `c` in Browse shows cover art on request. Images are cached; terminal preview
+  uses Pillow when installed (optional `covers` extra), otherwise `o` opens the
+  image viewer. No new required dependency.
+- Redesigned Dashboard: header with quick actions, lyric-coverage meter, and a
+  Catalogue panel with counts from `/stats/`.
+
 ## [2.0.0b3] - 2026-09-30
 
 This beta makes routine local-library care easier to follow while keeping
