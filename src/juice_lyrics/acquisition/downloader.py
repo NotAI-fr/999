@@ -146,6 +146,14 @@ def download_to(
                         if progress:
                             progress(written, total)
 
+                # urllib does not raise when the server closes the connection
+                # early, so a dropped transfer would otherwise be finalized as
+                # a cut-off file. Keep the partial file so a retry can resume.
+                if total is not None and written < total:
+                    raise RuntimeError(
+                        f"Connection closed early: received {written} of {total} bytes"
+                    )
+
             result.state = AcquisitionState.VALIDATING
             failure_stage = AcquisitionFailureStage.VALIDATION
             if _is_probable_error_payload(partial):

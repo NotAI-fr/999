@@ -7,7 +7,7 @@ import hashlib
 from pathlib import Path
 from threading import Lock
 
-from ..acquisition.duplicates import DuplicateMatch, find_duplicate
+from ..acquisition.duplicates import DuplicateMatch, find_duplicate, scan_library_files
 from ..acquisition.jobs import DEFAULT_JOBS_FILE, AcquisitionJob, JobStore, JobStoreError
 from ..acquisition.downloader import DownloadPolicy
 from ..acquisition.integration import IntegrationResult, integrate_downloaded_mp3
@@ -452,6 +452,25 @@ def _selection_resource(selection: CatalogueSearchResult) -> dict[str, object]:
     }
 
 
+def _scanning_once(finder: DuplicateFinder) -> DuplicateFinder:
+    """Walk each library folder once per batch instead of once per song.
+
+    Only the built-in finder is wrapped; injected test doubles are left as is.
+    """
+
+    if finder is not find_duplicate:
+        return finder
+    scans: dict[Path, tuple[Path, ...]] = {}
+
+    def check(item: AcquisitionItem, *, search_dir: Path | None = None) -> DuplicateMatch | None:
+        root = Path(search_dir) if search_dir is not None else item.destination.parent
+        if root not in scans:
+            scans[root] = scan_library_files(root)
+        return find_duplicate(item, search_dir=root, files=scans[root])
+
+    return check
+
+
 def _existing_queue_duplicate(
     item: AcquisitionItem,
     snapshot: QueueSnapshot,
@@ -478,6 +497,8 @@ def plan_queue_additions(
     duplicate_finder: DuplicateFinder = find_duplicate,
 ) -> QueueAddResult:
     """Validate one or more explicit catalogue selections without writing anything."""
+
+    duplicate_finder = _scanning_once(duplicate_finder)
 
     if not selections:
         return QueueAddResult(QueueAddStatus.INVALID_SELECTION, "Select a song first.")
@@ -538,6 +559,8 @@ def add_to_download_queue(
 ) -> QueueAddResult:
     """Persist a validated queue addition exactly once as one durable backend job."""
 
+    duplicate_finder = _scanning_once(duplicate_finder)
+
     if not plan.items:
         return QueueAddResult(QueueAddStatus.INVALID_SELECTION, "Nothing was selected for the queue.")
     try:
@@ -591,6 +614,8 @@ def plan_queue_batch_additions(
     duplicate_finder: DuplicateFinder = find_duplicate,
 ) -> QueueBatchAddResult:
     """Plan a stable-ID batch queue addition without writing persistent state."""
+
+    duplicate_finder = _scanning_once(duplicate_finder)
 
     if not selections:
         return QueueBatchAddResult(QueueBatchAddStatus.NOTHING_TO_ADD, "Select one or more songs first.")
@@ -663,6 +688,8 @@ def add_batch_to_download_queue(
 ) -> QueueBatchAddResult:
     """Revalidate and atomically persist the still-eligible portion of a batch."""
 
+    duplicate_finder = _scanning_once(duplicate_finder)
+
     if not plan.items:
         return QueueBatchAddResult(QueueBatchAddStatus.NOTHING_TO_ADD, "Nothing was selected for Downloads.", plan=plan)
     try:
@@ -707,6 +734,14 @@ def add_batch_to_download_queue(
         queue_references=references,
         added_song_ids=added_ids,
     )
+
+
+def _save_entry(store: Any, job: AcquisitionJob, index: int) -> None:
+    save_entry = getattr(store, "save_entry", None)
+    if save_entry is not None:
+        save_entry(job, index)
+    else:
+        store.save(job)
 
 
 def _parse_queue_reference(reference: str) -> tuple[str, int] | None:
@@ -1026,7 +1061,7 @@ def execute_selected_download(
             entry.error = None
             entry.failure_stage = None
             job.touch()
-            store.save(job)
+            _save_entry(store, job, plan.item_index)
             _ACTIVE_EXECUTIONS.add(plan.reference)
         if progress:
             progress(DownloadProgress(plan.reference, DownloadExecutionStatus.DOWNLOADING, message="Downloading…"))
@@ -1087,7 +1122,7 @@ def execute_selected_download(
                     failed_entry.error = error
                     failed_entry.failure_stage = AcquisitionFailureStage.TRANSPORT
                     interrupted.touch()
-                    store.save(interrupted)
+                    _save_entry(store, interrupted, plan.item_index)
         except Exception:
             pass
         return DownloadExecutionResult(
