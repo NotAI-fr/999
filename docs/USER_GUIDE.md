@@ -67,34 +67,18 @@ adjacent `.lrc`.
 
 ## Manage your local library
 
-The Library starts with five everyday actions: `/` searches song names, `f`
-searches local lyrics, `r` refreshes the Library, `m` starts guided
-Maintenance, and Enter opens the selected song. Refresh checks for new,
-changed, unchanged, and removed MP3, FLAC, and M4A files and safely updates
+The Library starts with four everyday actions: `/` searches song names, `f`
+searches local lyrics, `r` refreshes the Library, and Enter opens the selected
+song. Refresh checks for
+new, changed, unchanged, and removed MP3, FLAC, and M4A files and safely updates
 local catalogue knowledge. It does not rewrite music or silently replace a
 manual match.
 
-Maintenance refreshes first, shows a short health summary, then starts with the
-first song that needs a decision. Each choice advances directly to the next
-step; `s` leaves the current item for later, and Escape stops without undoing
-completed work. Reopening Maintenance recomputes what remains.
-
-When a catalogue choice is saved for a song with missing lyrics, Maintenance
-immediately checks that song and opens its lyric preview. The preview identifies
-whether synced or plain lyrics are available before explicit confirmation;
-backup, verification, and the rollback-safe writer remain unchanged. If no
-lyrics are available, the song is left unchanged and the walkthrough continues.
-The completion screen reports
-real ready, skipped, optional, and error counts plus matches and lyric updates
-from that run. Optional improvements never block completion.
-
-Song Details gives the selected track's catalogue, lyrics, and metadata status.
-Use the arrow keys and Enter to choose Change Match, Add or Replace Lyrics,
-Review Metadata, or More / Advanced. More contains occasional tools such as
-Issues, duplicate review, Missing Library, verification, backups, player
-integration, and advanced catalogue rebuild; it also supports arrow-key
-navigation and Enter. Letter shortcuts remain optional accelerators. These
-tools are not run automatically during Maintenance.
+Song Details shows the selected track's catalogue match and lyrics. Use the
+arrow keys and Enter to choose Change Match, Add or Replace Lyrics, or More /
+Advanced. More holds occasional tools: Missing Library, verification, backups,
+player integration and Maintain lyrics (whole-library lyric preview, then
+confirm).
 
 Sync keeps unchanged tracks fast and checks eligible unknown tracks against
 the catalogue. Only confident identities are saved. A catalogue outage does
@@ -120,14 +104,6 @@ or API request and does not run Sync or modify audio, lyrics, state, backups,
 downloads, or rmpc configuration. This feature is included in `v2.0.0b2`; it
 is not part of the previous `v2.0.0b1` fallback.
 
-Duplicates opens immediately from the current Library snapshot. Exact groups
-share the same recorded whole-file SHA-256. Probable groups use compatible
-catalogue identity, duration, title, artist, and recording-version evidence.
-Live, remix, session, extended, TV mix, and numbered versions are not treated
-as interchangeable. The view shows its evidence and every path, but never
-deletes, merges, moves, retags, or replaces audio. Run Sync Library first when
-you want the snapshot and saved fingerprints brought up to date.
-
 Missing Library loads cached/paginated catalogue data in the background. It
 uses stable catalogue IDs only: duplicate titles and live, remix, session,
 demo, extended, or numbered versions remain separate. Local Unknown tracks are
@@ -136,29 +112,6 @@ pages cannot be loaded, coverage is labelled partial or unavailable. `/`
 filters loaded results and `a` adds the selected recording to the normal
 Downloads queue without starting it.
 
-Metadata repair reads the selected MP3, FLAC, or M4A tags and its confirmed
-catalogue record. It can propose title, artist, album, and track number where
-the catalogue actually supplies those fields. Missing local values are marked
-**Confident**; differences from existing values are marked **Review**. Unknown
-tracks receive no guesses, and version distinctions are preserved. No fields
-are selected by default. Space or Enter toggles one field; `a` reviews the exact
-selection; the final confirmation starts on Cancel. A confirmed repair runs in
-the background, creates a complete audio backup, writes a temporary copy, and
-verifies the encoded audio, artwork, embedded lyrics, unrelated tags, and
-adjacent sidecar before replacing the file. Failure restores the original where
-replacement began. Success updates the saved whole-file hash and refreshes the
-Library and Issues view. Normal repair does not change lyrics or player config.
-
-Issues opens instantly from the current Library snapshot and does not rescan or
-contact the catalogue merely to display the list. Each affected track appears
-once with its combined catalogue, lyric, verification, metadata, or state
-reasons. From an issue, use `c` for manual matching, `l` for the existing
-selected lyric-refresh preview, `v` to verify, or `s` to Sync Library. A valid
-manual lock stays out of follow-ups; if a catalogue-backed action later
-observes that its
-chosen recording is unavailable, the lock is preserved and an Issue explains
-the problem.
-
 To resolve an Unknown track—or correct a wrong automatic match—select it and
 press `c`. The **Match manually** chooser searches using the local title; press
 `/` to refine the search, use the arrow keys to choose a clearly identified
@@ -166,11 +119,9 @@ candidate, and press Enter to save it. This saves only catalogue identity state
 and marks the choice as manual and locked. It does not modify the audio,
 lyrics, sidecar, backups, downloads, or rmpc configuration.
 
-A valid manual lock survives normal Sync, automatic backfill, restart, and an
-ordinary identity rebuild. It is tied to the current audio content, so a
-changed or replaced file does not inherit it. Press `u` on a manually matched
-track to unlock and clear its catalogue identity; lyric and custom state remain
-untouched, and a later Sync may match it automatically again.
+A valid manual lock survives normal Sync, automatic backfill and restart. It is
+tied to the current audio content, so a changed or replaced file does not
+inherit it. To pick a different recording, press `c` again.
 
 Select a song and press `l` to refresh lyrics for only that song. The CLI
 `999 sync` command is the separate scriptable lyric-maintenance workflow; it
@@ -182,8 +133,7 @@ or M4A file is fully covered when it has embedded plain lyrics and its adjacent
 `.lrc` contains timestamped lyric lines. MP3 keeps its existing synchronized
 embedded-lyrics requirement. A locally covered track may still show **Catalogue match:
 Unknown**; that only means automatic refresh cannot identify a safe catalogue
-record yet. It appears in Issues as an identity decision, not as a claim that
-the existing lyrics are broken.
+record yet; it does not mean the existing lyrics are broken.
 
 ## Check health
 
@@ -215,30 +165,6 @@ The apply command writes a timestamped `state.json.pre-clean-...bak` safety
 copy before an atomic state update. It removes no audio or LRC files. Ordinary
 missing relative entries are retained because they may describe music moved
 within the configured library.
-
-## Rebuild catalogue matches
-
-If older persisted matches were created by an outdated matcher, preview a full
-current-library rebuild:
-
-```bash
-999 state rebuild-identities
-```
-
-Apply it only after reviewing the counts:
-
-```bash
-999 state rebuild-identities --yes --details
-```
-
-Use `--refresh` as well when cached catalogue search responses must be fetched
-again. The rebuild reconsiders MP3, FLAC, and M4A files, preserves all lyric and
-other state fields, preserves valid manual locks, ignores stale external
-records, makes a complete state backup, and commits the result atomically.
-Ambiguous tracks become Unknown. The advanced `--include-locked` option is the
-explicit way to reconsider manual choices too.
-An individual API failure preserves that track's old identity; a catalogue-wide
-failure aborts without changing state.
 
 ## Find songs in the API catalogue
 

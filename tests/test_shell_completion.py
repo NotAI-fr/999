@@ -49,7 +49,6 @@ EXPECTED_COMMAND_PATHS = {
     ("cache", "clear"),
     ("state",),
     ("state", "clean"),
-    ("state", "rebuild-identities"),
 }
 
 
@@ -100,9 +99,9 @@ def test_generated_completion_is_deterministic_and_covers_commands_and_options(s
         )
         assert rendered in first
     expected_long_options = (
-        ("-l support-report", "-l save-report", "-l include-locked", "-l dry-run")
+        ("-l support-report", "-l save-report", "-l dry-run")
         if shell == "fish"
-        else ("--support-report", "--save-report", "--include-locked", "--dry-run")
+        else ("--support-report", "--save-report", "--dry-run")
     )
     assert all(option in first for option in expected_long_options)
     assert "--retry-all" not in first
@@ -176,7 +175,7 @@ COMP_CWORD=3
 _999_complete
 printf '%s\n' "${{COMPREPLY[@]}}"
 printf '%s\n' --separator--
-COMP_WORDS=(999 state rebuild-identities --d)
+COMP_WORDS=(999 state clean --y)
 COMP_CWORD=3
 _999_complete
 printf '%s\n' "${{COMPREPLY[@]}}"
@@ -192,5 +191,6 @@ printf '%s\n' "${{COMPREPLY[@]}}"
     )
 
     first, second = result.stdout.split("--separator--\n")
-    assert {"clean", "rebuild-identities"} <= set(first.splitlines())
-    assert second.splitlines() == ["--details"]
+    assert "clean" in set(first.splitlines())
+    assert "rebuild-identities" not in set(first.splitlines())
+    assert second.splitlines() == ["--yes"]

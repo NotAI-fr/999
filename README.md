@@ -109,11 +109,6 @@ update 999's local view of the collection. Sync reuses what it already knows
 about unchanged files and does not rewrite audio, embedded lyrics, sidecars,
 backups, downloads, or rmpc configuration.
 
-**Guided Maintenance** — Start one workflow to refresh the Library and handle
-unfinished work step by step. 999 takes you through uncertain matches, then
-checks for available lyrics and offers the existing safe preview before any
-write. Skip an item or stop and return later; completed work stays saved.
-
 **Lyrics and LRC Management** — Inspect, verify, preview, and explicitly apply
 supported lyric maintenance. 999 handles embedded plain and synchronized MP3
 lyrics, plain FLAC and M4A lyrics, and adjacent timed `.lrc` files where
@@ -124,28 +119,12 @@ queue, review them, then explicitly start one download or the eligible queue.
 Failed items remain visible for retry, and adding an item never starts a
 download. Acquisition and download post-processing are currently MP3-focused.
 
-**Library Issues** — See catalogue identity, lyric, verification, metadata,
-and state follow-ups together, with one combined entry per affected track.
-Warnings and Unknown identities may simply need review; they do not
-automatically mean the audio file is damaged.
-
 **Manual Catalogue Matching** — When automatic matching is uncertain, choose
 the correct catalogue recording yourself and lock that identity to the current
-file. Normal Sync preserves a valid manual choice until you explicitly unlock
-it or the audio is replaced.
-
-**Duplicate Detection** — Review exact file copies and conservative probable
-recording matches with the evidence and paths shown. Detection is read-only:
-999 never automatically deletes, merges, moves, retags, or replaces files.
+file. Normal Sync preserves a valid manual choice until the audio is replaced
+or you pick a different match.
 
 ### 🛡️ Repair and safety
-
-**Metadata Repair** — Preview supported title, artist, album, and track-number
-proposals for a confirmed track, then select only the fields you want to
-change. Applying a repair creates a full audio backup, writes and verifies a
-temporary copy, and preserves unrelated media data. Replacement and state
-updates use rollback safeguards; if automatic recovery cannot complete, the
-retained backup is clearly surfaced for recovery.
 
 **Backups and Restore** — Important media-mutation workflows create timestamped
 backups before changing a file. Browse valid backups in the Library and restore
@@ -201,7 +180,7 @@ Press `?` anywhere in the TUI for the complete key map. The usual Library
 routine is:
 
 ```text
-Library → m Maintenance
+Library → r Refresh Library
 ```
 
 To find a local track from remembered words:

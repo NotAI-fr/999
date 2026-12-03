@@ -5,6 +5,16 @@ Sync, manual catalogue locking, snapshot-backed Library Issues, read-only
 duplicate review, and safe metadata repair are integrated. Read the
 code and tests if a later working tree disagrees with this document.
 
+## Unreleased on `main` (December 2026)
+
+David decided to slim the Library down to acquisition plus lyrics. Guided
+Maintenance, Library Issues, Duplicates, Metadata Repair, catalogue identity
+rebuild (TUI and `999 state rebuild-identities`) and the manual-lock Unlock
+action were removed with their services and tests. `m` is no longer bound in
+the Library; whole-library lyric maintenance stays under More → `l`. Change Match,
+Missing Library, verification, backups, rmpc and Lyrics Search remain.
+Sections below that describe the removed tools are historical.
+
 ## Current published beta: 2.0.0b3
 
 Published beta `v2.0.0b3` is the current recommended GitHub prerelease. It

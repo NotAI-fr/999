@@ -33,20 +33,6 @@ from ...services.lyrics_search import (
     LyricsSearchResult,
     build_lyrics_search_index,
 )
-from ...services.library_issues import (
-    LibraryHealth,
-    LibraryIssue,
-    LibraryIssueAction,
-    LibraryIssueCategory,
-    LibraryIssueSeverity,
-    get_library_health,
-)
-from ...services.library_duplicates import (
-    DuplicateConfidence,
-    DuplicateGroup,
-    DuplicateReport,
-    detect_library_duplicates,
-)
 from .lyrics_updates import LyricsUpdatesDialog
 from ...services.missing_library import (
     CatalogueCoverage,
@@ -59,32 +45,15 @@ from ...services.download_queue import (
     add_batch_to_download_queue,
     plan_queue_batch_additions,
 )
-from ...services.metadata_audit import (
-    MetadataAudit,
-    MetadataProposalConfidence,
-    audit_track_metadata,
-)
-from ...services.metadata_repair import (
-    MetadataRepairPlan,
-    MetadataRepairResult,
-    execute_metadata_repair,
-    plan_metadata_repair,
-)
 from ...services.catalogue import (
     CataloguePage,
     CatalogueSearchResult,
     SongDetails,
     get_song_details_by_id,
 )
-from ...services.identity_rebuild import (
-    IdentityRebuildPlan,
-    IdentityRebuildProgress,
-    IdentityRebuildResult,
-)
 from ...services.manual_identity import (
     ManualIdentityResult,
     set_manual_identity,
-    unlock_manual_identity,
 )
 from ...services.library_sync import LibrarySyncPlan, MatchOutcome, SyncLyricType
 from ...services.library_sync import LibrarySyncResult, SyncEvent, SyncEventKind
@@ -96,13 +65,8 @@ SnapshotProvider = Callable[[Any], LibrarySnapshot]
 IdentityProvider = Callable[..., IdentityBackfillResult]
 IndexSyncProvider = Callable[..., LibraryIndexSyncResult]
 LyricsSearchProvider = Callable[..., LyricsSearchIndex]
-IdentityRebuildPlanProvider = Callable[..., IdentityRebuildPlan]
-IdentityRebuildExecutionProvider = Callable[..., IdentityRebuildResult]
 ManualSearchProvider = Callable[..., CataloguePage]
 ManualIdentityProvider = Callable[..., ManualIdentityResult]
-MetadataAuditProvider = Callable[..., MetadataAudit]
-MetadataRepairPlanProvider = Callable[..., MetadataRepairPlan]
-MetadataRepairExecutionProvider = Callable[..., MetadataRepairResult]
 MissingLibraryProvider = Callable[..., MissingLibraryReport]
 QueuePlanProvider = Callable[..., QueueAddResult | QueueBatchAddResult]
 QueueAddProvider = Callable[..., QueueAddResult | QueueBatchAddResult]
@@ -140,9 +104,8 @@ class LibraryInput(Input):
     """Local search input that preserves global section shortcuts."""
 
     def on_key(self, event: Key) -> None:
-        if not self.value and event.key in {"m", "f", "x"}:
+        if not self.value and event.key in {"f", "x"}:
             action = {
-                "m": self.screen._open_maintenance,
                 "f": self.screen._open_lyrics_search,
                 "x": self.screen._open_more,
             }[event.key]
@@ -192,9 +155,8 @@ class LibrarySelect(Select[str]):
     """Local status selector that preserves global section shortcuts."""
 
     def on_key(self, event: Key) -> None:
-        if not self.expanded and event.key in {"m", "f", "x"}:
+        if not self.expanded and event.key in {"f", "x"}:
             action = {
-                "m": self.screen._open_maintenance,
                 "f": self.screen._open_lyrics_search,
                 "x": self.screen._open_more,
             }[event.key]
@@ -250,27 +212,9 @@ class BackupOutcome:
 
 
 @dataclass(frozen=True, slots=True)
-class IdentityRebuildPlanOutcome:
-    plan: IdentityRebuildPlan | None = None
-    error: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class IdentityRebuildOutcome:
-    result: IdentityRebuildResult | None = None
-    error: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
 class ManualMatchChoice:
     song_id: Any
     api_name: str
-
-
-@dataclass(frozen=True, slots=True)
-class MaintenanceWizardChoice:
-    action: str
-    issue: LibraryIssue | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -278,31 +222,6 @@ class ManualIdentityOutcome:
     result: ManualIdentityResult | None = None
     error: str | None = None
     action: str = "match"
-
-
-@dataclass(frozen=True, slots=True)
-class MetadataAuditOutcome:
-    reference: str
-    audit: MetadataAudit | None = None
-    error: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class MetadataRepairPlanOutcome:
-    plan: MetadataRepairPlan | None = None
-    error: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class MetadataRepairOutcome:
-    result: MetadataRepairResult | None = None
-    error: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class LibraryIssueChoice:
-    reference: str
-    action: LibraryIssueAction
 
 
 class LibraryDialogAction(Static):
@@ -625,453 +544,6 @@ class ManualMatchDialog(ModalScreen[ManualMatchChoice | None]):
         event.stop()
 
 
-class LibraryIssuesDialog(ModalScreen[LibraryIssueChoice | None]):
-    """Cheap snapshot-backed list of tracks that still need user attention."""
-
-    def __init__(self, health: LibraryHealth, *, maintenance: bool = False) -> None:
-        super().__init__()
-        self.health = health
-        self.index = 0
-        self.maintenance = maintenance
-        self.skipped: set[int] = set()
-
-    @property
-    def selected_issue(self) -> LibraryIssue | None:
-        if not self.health.issues:
-            return None
-        return self.health.issues[self.index]
-
-    def compose(self) -> Iterable[Widget]:
-        with Container(id="library-issues-dialog"):
-            yield Static("Library Issues", id="library-dialog-title")
-            yield Static("", id="library-issues-summary", markup=False)
-            with Grid(id="library-issues-main"):
-                with VerticalScroll(id="library-issues-list-scroll"):
-                    yield Static("", id="library-issues-list", markup=False)
-                with VerticalScroll(id="library-issues-detail-scroll"):
-                    yield Static("", id="library-issues-detail", markup=False)
-            yield Static("", id="library-issues-help", markup=False)
-
-    def on_mount(self) -> None:
-        self._render_issues()
-
-    def _render_issues(self) -> None:
-        issues = self.health.issues
-        if self.maintenance:
-            needs_input = sum(
-                issue.severity is LibraryIssueSeverity.ERROR
-                or LibraryIssueCategory.CATALOGUE in issue.categories
-                for issue in issues
-            )
-            optional = len(issues) - needs_input
-            self.query_one("#library-dialog-title", Static).update("Maintenance")
-        self.query_one("#library-issues-summary", Static).update(
-            (
-                f"{self.health.snapshot.total_track_count} songs · "
-                f"{max(0, self.health.snapshot.total_track_count - needs_input)} ready · "
-                f"{needs_input} need your input · {optional} optional improvements"
-                if self.maintenance else
-                f"{self.health.snapshot.total_track_count} tracks · "
-                f"{self.health.healthy_count} issue-free · {self.health.issue_count} follow-ups"
-            )
-        )
-        if not issues:
-            self.query_one("#library-issues-list", Static).update(
-                "Everything looks ready" if self.maintenance else "No follow-ups"
-            )
-            self.query_one("#library-issues-detail", Static).update(
-                "No items need your attention right now.\n\nYour songs and files are unchanged."
-                if self.maintenance else
-                "No library issues found.\n\nSync Library will keep this view current."
-            )
-            self.query_one("#library-issues-help", Static).update(
-                "Enter / Esc Done" if self.maintenance else "Esc Close · ? Help"
-            )
-            return
-        lines = []
-        for index, issue in enumerate(issues):
-            marker = ">" if index == self.index else " "
-            lines.append(
-                f"{marker} {issue.track.title[:27]:27} · "
-                f"{issue.category_label:15} · {issue.severity.value.title()}"
-            )
-        self.query_one("#library-issues-list", Static).update(
-            Text("\n".join(lines), no_wrap=True, overflow="ellipsis")
-        )
-        issue = issues[self.index]
-        if self.maintenance:
-            self.query_one("#library-issues-detail", Static).update(
-                Text(
-                    f"Maintenance · {self.index + 1} of {len(issues)}\n\n"
-                    f"{issue.track.title}\n\n{_maintenance_issue_label(issue)}\n\n"
-                    f"{chr(10).join(issue.details)}\n\n"
-                    "Choose to open the safe next step. Skipping leaves it for later.",
-                    overflow="ellipsis",
-                )
-            )
-            self.query_one("#library-issues-help", Static).update(
-                "↑/↓ Choose · Enter Start · s Skip · Esc Stop"
-            )
-            return
-        detail_lines = [
-            issue.track.title,
-            "",
-            f"Issue          {issue.summary}",
-            f"Category       {issue.category_label}",
-            f"Severity       {issue.severity.value.title()}",
-            f"Format         {issue.track.media_format}",
-            f"Artist         {issue.track.artist or 'Not available'}",
-            f"Album          {issue.track.album or 'Not available'}",
-            f"Path           {issue.track.relative_path}",
-            "",
-            *issue.details,
-        ]
-        if issue.action is LibraryIssueAction.MANUAL_MATCH:
-            detail_lines.extend(("", "Next step: press c to choose a catalogue match."))
-        elif issue.action is LibraryIssueAction.REFRESH_LYRICS:
-            detail_lines.extend(("", "Next step: press l to preview a lyric refresh."))
-        elif issue.action is LibraryIssueAction.SYNC:
-            detail_lines.extend(("", "Next step: press s to Sync Library."))
-        else:
-            detail_lines.extend(("", "Next step: press v to verify the library again."))
-        if LibraryIssueCategory.METADATA in issue.categories:
-            detail_lines.extend(("", "Press e to review and select metadata repairs."))
-        self.query_one("#library-issues-detail", Static).update(
-            Text("\n".join(detail_lines), overflow="ellipsis")
-        )
-        available = ["↑/↓ Select"]
-        if LibraryIssueCategory.CATALOGUE in issue.categories:
-            available.append("c Match manually")
-        if LibraryIssueCategory.METADATA in issue.categories:
-            available.append("e Metadata repair")
-        if LibraryIssueCategory.LYRICS in issue.categories:
-            available.append("l Refresh lyrics")
-        available.extend(("v Verify", "s Sync Library", "Esc Close", "? Help"))
-        self.query_one("#library-issues-help", Static).update(" · ".join(available))
-        self.call_after_refresh(self._scroll_selection_into_view)
-
-    def _scroll_selection_into_view(self) -> None:
-        if not self.health.issues:
-            return
-        scroll = self.query_one("#library-issues-list-scroll", VerticalScroll)
-        scroll.scroll_to(y=self.index, animate=False, immediate=True)
-
-    def on_key(self, event: Key) -> None:
-        issue = self.selected_issue
-        if self.maintenance:
-            if event.key in {"escape", "q"}:
-                self.dismiss(None)
-            elif event.key in {"down", "j"} and issue is not None:
-                self.index = min(len(self.health.issues) - 1, self.index + 1)
-                self._render_issues()
-            elif event.key in {"up", "k"} and issue is not None:
-                self.index = max(0, self.index - 1)
-                self._render_issues()
-            elif event.key == "s" and issue is not None:
-                self.skipped.add(self.index)
-                next_index = next(
-                    (position for position in range(self.index + 1, len(self.health.issues))
-                     if position not in self.skipped),
-                    None,
-                )
-                if next_index is None:
-                    self.dismiss(None)
-                else:
-                    self.index = next_index
-                    self._render_issues()
-            elif event.key in {"enter", "space"} and issue is not None:
-                self._dismiss_issue(issue)
-            else:
-                return
-            event.prevent_default()
-            event.stop()
-            return
-        if event.key in {"escape", "a"}:
-            self.dismiss(None)
-        elif event.key == "question_mark":
-            self.app.action_show_help()
-        elif event.key in {"down", "j"} and issue is not None:
-            self.index = min(len(self.health.issues) - 1, self.index + 1)
-            self._render_issues()
-        elif event.key in {"up", "k"} and issue is not None:
-            self.index = max(0, self.index - 1)
-            self._render_issues()
-        elif event.key == "home" and issue is not None:
-            self.index = 0
-            self._render_issues()
-        elif event.key == "end" and issue is not None:
-            self.index = len(self.health.issues) - 1
-            self._render_issues()
-        elif (
-            event.key == "c"
-            and issue is not None
-            and LibraryIssueCategory.CATALOGUE in issue.categories
-        ):
-            self.dismiss(LibraryIssueChoice(issue.track.reference, LibraryIssueAction.MANUAL_MATCH))
-        elif event.key == "l" and issue is not None and LibraryIssueCategory.LYRICS in issue.categories:
-            self.dismiss(LibraryIssueChoice(issue.track.reference, LibraryIssueAction.REFRESH_LYRICS))
-        elif event.key == "e" and issue is not None and LibraryIssueCategory.METADATA in issue.categories:
-            self.dismiss(LibraryIssueChoice(issue.track.reference, LibraryIssueAction.METADATA_AUDIT))
-        elif event.key == "v":
-            self.dismiss(
-                LibraryIssueChoice(issue.track.reference if issue else "", LibraryIssueAction.VERIFY)
-            )
-        elif event.key == "s":
-            self.dismiss(
-                LibraryIssueChoice(issue.track.reference if issue else "", LibraryIssueAction.SYNC)
-            )
-        elif event.key in {"1", "2", "3", "4", "5"}:
-            pass
-        else:
-            return
-        event.prevent_default()
-        event.stop()
-
-    def _dismiss_issue(self, issue: LibraryIssue) -> None:
-        self.dismiss(LibraryIssueChoice(issue.track.reference, issue.action))
-
-
-def _maintenance_issue_label(issue: LibraryIssue) -> str:
-    if LibraryIssueCategory.CATALOGUE in issue.categories:
-        return "Catalogue match needs your choice."
-    if LibraryIssueCategory.METADATA in issue.categories:
-        return "Metadata can be reviewed; nothing is changed until you approve it."
-    if LibraryIssueCategory.LYRICS in issue.categories:
-        return "Lyrics are missing or could be refreshed. This is optional, not file damage."
-    if issue.severity is LibraryIssueSeverity.ERROR:
-        return "This needs a safety check before it can be marked ready."
-    return "This song may need a review."
-
-
-class MaintenanceWizardDialog(ModalScreen[MaintenanceWizardChoice | None]):
-    """One-step-at-a-time Library maintenance workflow."""
-
-    def __init__(
-        self,
-        health: LibraryHealth,
-        *,
-        phase: str,
-        issue: LibraryIssue | None = None,
-        position: int = 0,
-        total: int = 0,
-        skipped: int = 0,
-        matched: int = 0,
-        lyrics_resolved: int = 0,
-        message: str | None = None,
-    ) -> None:
-        super().__init__()
-        self.health = health
-        self.phase = phase
-        self.issue = issue
-        self.position = position
-        self.total = total
-        self.skipped = skipped
-        self.matched = matched
-        self.lyrics_resolved = lyrics_resolved
-        self.message = message
-
-    def compose(self) -> Iterable[Widget]:
-        with Container(id="library-dialog"):
-            yield Static("", id="library-dialog-title")
-            yield Static("", id="library-dialog-body", markup=False)
-            yield Static("", id="library-more-help", markup=False)
-
-    def on_mount(self) -> None:
-        health = self.health
-        errors = sum(
-            item.severity is LibraryIssueSeverity.ERROR for item in health.issues
-        )
-        optional = sum(_maintenance_optional(item) for item in health.issues)
-        required = len(health.issues) - optional
-        title = self.query_one("#library-dialog-title", Static)
-        body = self.query_one("#library-dialog-body", Static)
-        help_text = self.query_one("#library-more-help", Static)
-        if self.phase == "summary":
-            title.update("Maintenance")
-            notice = f"{self.message}\n\n" if self.message else ""
-            body.update(
-                f"{notice}✓ {health.healthy_count} ready\n"
-                f"? {required} need your input\n"
-                f"~ {optional} optional improvements\n"
-                f"! {errors} errors\n\n"
-                "Maintenance refreshes safely first, then walks through one item at a time."
-            )
-            help_text.update("Enter Start Maintenance · Esc Stop for now")
-        elif self.phase == "item" and self.issue is not None:
-            title.update(f"Maintenance — {self.position} of {self.total}")
-            prefix = f"{self.message}\n\n" if self.message else ""
-            body.update(
-                f"{prefix}{self.issue.track.title}\n\n"
-                f"{_maintenance_issue_label(self.issue)}\n\n"
-                f"{chr(10).join(self.issue.details)}"
-            )
-            verb = {
-                LibraryIssueAction.MANUAL_MATCH: "Choose Match",
-                LibraryIssueAction.REFRESH_LYRICS: "Add Lyrics",
-                LibraryIssueAction.METADATA_AUDIT: "Review Metadata",
-                LibraryIssueAction.VERIFY: "Verify",
-                LibraryIssueAction.SYNC: "Refresh",
-            }[self.issue.action]
-            help_text.update(f"Enter {verb} · s Skip · Esc Stop for now")
-        else:
-            ready = max(
-                0, health.snapshot.total_track_count - len(health.issues) - self.skipped
-            )
-            title.update("Maintenance complete")
-            notice = f"{self.message}\n\n" if self.message else ""
-            body.update(
-                f"{notice}{health.snapshot.total_track_count} tracks\n\n"
-                f"✓ {ready} ready\n"
-                f"? {self.skipped} skipped for later\n"
-                f"~ {optional} optional improvements\n"
-                f"! {errors} errors\n\n"
-                "This run:\n"
-                f"{self.matched} {'song' if self.matched == 1 else 'songs'} matched\n"
-                f"{self.lyrics_resolved} lyric {'issue' if self.lyrics_resolved == 1 else 'issues'} resolved"
-            )
-            help_text.update(
-                "o Review optional improvements · Enter Done"
-                if optional else "Enter Done"
-            )
-
-    def on_key(self, event: Key) -> None:
-        if event.key in {"escape", "q"}:
-            self.dismiss(None)
-        elif self.phase == "summary" and event.key in {"enter", "space"}:
-            self.dismiss(MaintenanceWizardChoice("start"))
-        elif self.phase == "item" and self.issue is not None:
-            if event.key in {"enter", "space"}:
-                self.dismiss(MaintenanceWizardChoice("act", self.issue))
-            elif event.key == "s":
-                self.dismiss(MaintenanceWizardChoice("skip", self.issue))
-            else:
-                return
-        elif self.phase == "complete":
-            if event.key in {"enter", "space"}:
-                self.dismiss(MaintenanceWizardChoice("done"))
-            elif event.key == "o":
-                self.dismiss(MaintenanceWizardChoice("optional"))
-            else:
-                return
-        else:
-            return
-        event.prevent_default()
-        event.stop()
-
-
-def _maintenance_optional(issue: LibraryIssue) -> bool:
-    return (
-        issue.severity is not LibraryIssueSeverity.ERROR
-        and LibraryIssueCategory.CATALOGUE not in issue.categories
-        and LibraryIssueCategory.LYRICS not in issue.categories
-    )
-
-
-class LibraryDuplicatesDialog(ModalScreen[None]):
-    """Read-only duplicate groups derived from the current Library snapshot."""
-
-    def __init__(self, report: DuplicateReport) -> None:
-        super().__init__()
-        self.report = report
-        self.index = 0
-
-    def compose(self) -> Iterable[Widget]:
-        with Container(id="library-duplicates-dialog"):
-            yield Static("Duplicate recordings", id="library-dialog-title")
-            yield Static("", id="library-duplicates-summary", markup=False)
-            with Grid(id="library-duplicates-main"):
-                with VerticalScroll(id="library-duplicates-list-scroll"):
-                    yield Static("", id="library-duplicates-list", markup=False)
-                with VerticalScroll(id="library-duplicates-detail-scroll"):
-                    yield Static("", id="library-duplicates-detail", markup=False)
-            yield Static("↑/↓ Select · Esc Close · ? Help", id="library-duplicates-help", markup=False)
-
-    def on_mount(self) -> None:
-        self._render_duplicates()
-
-    def _render_duplicates(self) -> None:
-        groups = self.report.groups
-        self.query_one("#library-duplicates-summary", Static).update(
-            f"{len(groups)} duplicate group{'s' if len(groups) != 1 else ''} · "
-            f"{self.report.file_count} file{'s' if self.report.file_count != 1 else ''}"
-        )
-        if not groups:
-            self.query_one("#library-duplicates-list", Static).update(
-                "No duplicate recordings found"
-            )
-            self.query_one("#library-duplicates-detail", Static).update(
-                "No exact or probable duplicate groups are present in the current Library snapshot."
-            )
-            return
-        lines = []
-        for index, group in enumerate(groups):
-            marker = ">" if index == self.index else " "
-            label = "Exact" if group.confidence is DuplicateConfidence.EXACT else "Probable"
-            lines.append(
-                f"{marker} {group.title[:27]:27} · {label:8} · {len(group.tracks)} files"
-            )
-        self.query_one("#library-duplicates-list", Static).update(
-            Text("\n".join(lines), no_wrap=True, overflow="ellipsis")
-        )
-        self._render_duplicate_detail(groups[self.index])
-        self.call_after_refresh(self._scroll_duplicate_selection_into_view)
-
-    def _render_duplicate_detail(self, group: DuplicateGroup) -> None:
-        label = "Exact duplicate audio" if group.confidence is DuplicateConfidence.EXACT else "Probable duplicate recording"
-        lines = [group.title, "", f"Assessment     {label}", "", "Evidence"]
-        lines.extend(f"- {item}" for item in group.evidence)
-        lines.extend(("", "Files"))
-        for track in group.tracks:
-            duration = _duration(track.duration_seconds)
-            catalogue = (
-                f" · catalogue {track.catalogue_id}"
-                if track.catalogue_id is not None
-                else ""
-            )
-            lines.extend(
-                (
-                    f"- {track.relative_path}",
-                    f"  {track.media_format} · {duration}{catalogue}",
-                )
-            )
-        lines.extend(("", "Review only — no files will be changed."))
-        self.query_one("#library-duplicates-detail", Static).update(
-            Text("\n".join(lines), overflow="ellipsis")
-        )
-
-    def _scroll_duplicate_selection_into_view(self) -> None:
-        if not self.report.groups:
-            return
-        self.query_one("#library-duplicates-list-scroll", VerticalScroll).scroll_to(
-            y=self.index, animate=False, immediate=True
-        )
-
-    def on_key(self, event: Key) -> None:
-        groups = self.report.groups
-        if event.key in {"escape", "d"}:
-            self.dismiss(None)
-        elif event.key == "question_mark":
-            self.app.action_show_help()
-        elif event.key in {"down", "j"} and groups:
-            self.index = min(len(groups) - 1, self.index + 1)
-            self._render_duplicates()
-        elif event.key in {"up", "k"} and groups:
-            self.index = max(0, self.index - 1)
-            self._render_duplicates()
-        elif event.key == "home" and groups:
-            self.index = 0
-            self._render_duplicates()
-        elif event.key == "end" and groups:
-            self.index = len(groups) - 1
-            self._render_duplicates()
-        elif event.key in {"1", "2", "3", "4", "5"}:
-            pass
-        else:
-            return
-        event.prevent_default()
-        event.stop()
-
-
 class MissingLibraryInput(Input):
     """Local filter input for the Missing Library modal."""
 
@@ -1271,232 +743,6 @@ class MissingLibraryDialog(ModalScreen[None]):
         event.stop()
 
 
-class MetadataAuditDialog(ModalScreen[tuple[str, ...] | None]):
-    """Select explicit fields from a before/after metadata preview."""
-
-    def __init__(self, audit: MetadataAudit) -> None:
-        super().__init__()
-        self.audit = audit
-        self.index = 0
-        self.selected: set[str] = set()
-        self._submitted = False
-
-    def compose(self) -> Iterable[Widget]:
-        with Container(id="metadata-audit-dialog"):
-            yield Static("Metadata repair preview", id="library-dialog-title")
-            with VerticalScroll(id="metadata-audit-scroll"):
-                yield Static(self._text(), id="metadata-audit-content", markup=False)
-            yield Static(self._help_text(), id="metadata-audit-help", markup=False)
-
-    def on_mount(self) -> None:
-        self.query_one("#metadata-audit-scroll", VerticalScroll).focus()
-
-    def _help_text(self) -> str:
-        if not self.audit.proposals:
-            return "No repairable fields · Esc Close"
-        return "↑↓ Choose · Space/Enter Select · a Review apply · Esc Cancel"
-
-    @property
-    def _ordered_proposals(self) -> tuple[Any, ...]:
-        return tuple(
-            proposal
-            for confidence in (
-                MetadataProposalConfidence.CONFIDENT,
-                MetadataProposalConfidence.REVIEW,
-            )
-            for proposal in self.audit.proposals
-            if proposal.confidence is confidence
-        )
-
-    def _text(self) -> Text:
-        audit = self.audit
-        track = audit.track
-        lines = [
-            track.title,
-            "",
-            f"Format         {track.media_format}",
-            f"Path           {track.relative_path}",
-            f"Catalogue ID   {track.catalogue_id or 'Unknown'}",
-            f"Identity       {'Manual lock' if track.identity_locked else 'Automatic' if track.catalogue_id is not None else 'Unknown'}",
-        ]
-        if audit.error:
-            lines.extend(("", f"Preview unavailable: {audit.error}"))
-        if audit.catalogue is not None:
-            lines.extend(
-                (
-                    f"Catalogue      {audit.catalogue.title or 'Not available'}",
-                    f"Category       {audit.catalogue.category or 'Not available'}",
-                    f"Era            {audit.catalogue.era or 'Not available'}",
-                    f"Duration       {audit.catalogue.length or 'Not available'}",
-                )
-            )
-        lines.extend(("", "Proposed metadata · nothing is selected by default"))
-        if not audit.proposals:
-            lines.append("No metadata changes proposed")
-        for confidence, heading in (
-            (MetadataProposalConfidence.CONFIDENT, "Confident recommendations"),
-            (MetadataProposalConfidence.REVIEW, "Review carefully"),
-        ):
-            proposals = tuple(
-                (index, proposal)
-                for index, proposal in enumerate(self._ordered_proposals)
-                if proposal.confidence is confidence
-            )
-            if not proposals:
-                continue
-            lines.extend(("", heading))
-            for index, proposal in proposals:
-                cursor = ">" if index == self.index else " "
-                checked = "x" if proposal.field in self.selected else " "
-                lines.extend(
-                    (
-                        f"{cursor} [{checked}] {proposal.label}",
-                        f"      {proposal.before or '(missing)'} → {proposal.after}",
-                        f"      {proposal.reason}",
-                    )
-                )
-        if audit.notes:
-            lines.extend(("", "Notes", *(f"- {note}" for note in audit.notes)))
-        return Text("\n".join(lines), overflow="ellipsis")
-
-    def _render_content(self) -> None:
-        self.query_one("#metadata-audit-content", Static).update(self._text())
-
-    def _toggle(self) -> None:
-        if not self.audit.proposals:
-            return
-        field = self._ordered_proposals[self.index].field
-        if field in self.selected:
-            self.selected.remove(field)
-        else:
-            self.selected.add(field)
-        self._render_content()
-
-    def on_key(self, event: Key) -> None:
-        if self._submitted:
-            event.prevent_default()
-            event.stop()
-            return
-        if event.key in {"escape", "e"}:
-            self._submitted = True
-            self.dismiss(None)
-        elif event.key in {"down", "j"} and self.audit.proposals:
-            self.index = min(len(self._ordered_proposals) - 1, self.index + 1)
-            self._render_content()
-        elif event.key in {"up", "k"} and self.audit.proposals:
-            self.index = max(0, self.index - 1)
-            self._render_content()
-        elif event.key in {"space", "enter"}:
-            self._toggle()
-        elif event.key == "a":
-            if not self.selected:
-                self.query_one("#metadata-audit-help", Static).update(
-                    "Select at least one field · No changes have been made"
-                )
-            else:
-                self._submitted = True
-                fields = tuple(
-                    proposal.field
-                    for proposal in self._ordered_proposals
-                    if proposal.field in self.selected
-                )
-                self.dismiss(fields)
-        elif event.key == "question_mark":
-            self.app.action_show_help()
-        elif event.key in {"1", "2", "3", "4", "5"}:
-            pass
-        else:
-            return
-        event.prevent_default()
-        event.stop()
-
-
-class MetadataRepairConfirmationDialog(ModalScreen[bool]):
-    """Cancel-first confirmation for one pinned metadata repair plan."""
-
-    def __init__(self, plan: MetadataRepairPlan) -> None:
-        super().__init__()
-        self.plan = plan
-        self._choice = "cancel"
-        self._submitted = False
-
-    def compose(self) -> Iterable[Widget]:
-        changes = "\n".join(
-            f"{proposal.label}: {proposal.before or '(missing)'} → {proposal.after}"
-            for proposal in self.plan.selected
-        )
-        body = (
-            f"{self.plan.reference}\n\n{changes}\n\n"
-            "A complete audio backup will be created first. Only the selected "
-            "metadata fields will change; audio, artwork, lyrics, and other tags "
-            "will be verified."
-        )
-        with Container(id="library-dialog"):
-            yield Static("Apply metadata repair?", id="library-dialog-title")
-            yield Static(body, id="library-dialog-body", markup=False)
-            with Grid(id="library-dialog-actions"):
-                yield LibraryDialogAction("Apply", "confirm", id="library-dialog-confirm")
-                yield LibraryDialogAction("Cancel", "cancel", id="library-dialog-cancel")
-
-    def on_mount(self) -> None:
-        self._render_choice()
-        self.call_after_refresh(
-            self.query_one("#library-dialog-cancel", LibraryDialogAction).focus
-        )
-
-    def _render_choice(self) -> None:
-        self.query_one("#library-dialog-confirm", Static).update(
-            "[Apply]" if self._choice == "confirm" else "Apply"
-        )
-        self.query_one("#library-dialog-cancel", Static).update(
-            "[Cancel]" if self._choice == "cancel" else "Cancel"
-        )
-
-    def _activate(self) -> None:
-        if self._submitted:
-            return
-        self._submitted = True
-        self.dismiss(self._choice == "confirm")
-
-    def on_library_dialog_action_activated(
-        self, event: LibraryDialogAction.Activated
-    ) -> None:
-        if self._submitted:
-            return
-        self._choice = event.action
-        self._render_choice()
-        self._activate()
-
-    def on_key(self, event: Key) -> None:
-        if self._submitted:
-            event.prevent_default()
-            event.stop()
-            return
-        if event.key in {"escape", "n"}:
-            self._choice = "cancel"
-            self._activate()
-        elif event.key == "y":
-            self._choice = "confirm"
-            self._activate()
-        elif event.key in {"left", "right", "tab", "shift+tab"}:
-            self._choice = "confirm" if self._choice == "cancel" else "cancel"
-            self._render_choice()
-            target = (
-                "#library-dialog-confirm"
-                if self._choice == "confirm"
-                else "#library-dialog-cancel"
-            )
-            self.query_one(target, LibraryDialogAction).focus()
-        elif event.key == "enter":
-            self._activate()
-        elif event.key in {"1", "2", "3", "4", "5"}:
-            pass
-        else:
-            return
-        event.prevent_default()
-        event.stop()
-
-
 class MaintenanceDialog(ModalScreen[LibrarySyncPlan | None]):
     """Cancel-first confirmation for an already non-mutating maintenance preview."""
 
@@ -1577,82 +823,6 @@ class MaintenanceDialog(ModalScreen[LibrarySyncPlan | None]):
 
     def _activate(self) -> None:
         if self._choice == "cancel" or not self.plan.ready_files:
-            self._confirmed = True
-            self.dismiss(None)
-        elif not self._confirmed:
-            self._confirmed = True
-            self.dismiss(self.plan)
-
-
-class IdentityRebuildDialog(ModalScreen[IdentityRebuildPlan | None]):
-    """Cancel-first confirmation for rebuilding catalogue identity state."""
-
-    def __init__(self, plan: IdentityRebuildPlan) -> None:
-        super().__init__()
-        self.plan = plan
-        self._choice = "cancel"
-        self._confirmed = False
-
-    def compose(self) -> Iterable[Widget]:
-        body = (
-            "This will re-identify your current library using the latest matcher.\n"
-            "Audio and lyrics will not be modified.\n\n"
-            f"Current tracks       {self.plan.current_tracks}\n"
-            f"Existing identities {self.plan.existing_identities}\n"
-            f"Manual locks kept   {self.plan.locked_identities}\n"
-            f"Currently unknown   {self.plan.currently_unknown}\n"
-            f"Stale records ignored {len(self.plan.stale_keys)}"
-        )
-        with Container(id="library-dialog"):
-            yield Static("Rebuild catalogue matches?", id="library-dialog-title")
-            yield Static(body, id="library-dialog-body", markup=False)
-            with Grid(id="library-dialog-actions"):
-                yield LibraryDialogAction("Rebuild matches", "confirm", id="library-dialog-confirm")
-                yield LibraryDialogAction("Cancel", "cancel", id="library-dialog-cancel")
-
-    def on_mount(self) -> None:
-        self._render_choice()
-        self.call_after_refresh(
-            self.query_one("#library-dialog-cancel", LibraryDialogAction).focus
-        )
-
-    def _render_choice(self) -> None:
-        self.query_one("#library-dialog-confirm", Static).update(
-            "[Rebuild matches]" if self._choice == "confirm" else "Rebuild matches"
-        )
-        self.query_one("#library-dialog-cancel", Static).update(
-            "[Cancel]" if self._choice == "cancel" else "Cancel"
-        )
-
-    def on_library_dialog_action_activated(self, event: LibraryDialogAction.Activated) -> None:
-        if not self._confirmed:
-            self._choice = event.action
-            self._render_choice()
-            self._activate()
-
-    def on_key(self, event: Key) -> None:
-        if self._confirmed:
-            event.prevent_default(); event.stop(); return
-        if event.key in {"escape", "n"}:
-            self._confirmed = True
-            self.dismiss(None)
-        elif event.key == "y":
-            self._choice = "confirm"; self._render_choice(); self._activate()
-        elif event.key in {"left", "right", "tab", "shift+tab"}:
-            self._choice = "confirm" if self._choice == "cancel" else "cancel"
-            self._render_choice()
-            target = "#library-dialog-confirm" if self._choice == "confirm" else "#library-dialog-cancel"
-            self.query_one(target, LibraryDialogAction).focus()
-        elif event.key == "enter":
-            self._activate()
-        elif event.key in {"1", "2", "3", "4", "5"}:
-            pass
-        else:
-            return
-        event.prevent_default(); event.stop()
-
-    def _activate(self) -> None:
-        if self._choice == "cancel":
             self._confirmed = True
             self.dismiss(None)
         elif not self._confirmed:
@@ -1804,11 +974,8 @@ class LibraryMoreDialog(ModalScreen[str | None]):
     """Secondary tools stay available without crowding normal Library use."""
 
     _OPTIONS = (
-        ("a", "Issues"), ("d", "Duplicates"), ("g", "Missing Library"),
-        ("n", "Lyric updates"),
-        ("e", "Metadata Repair"), ("v", "Verify Library"), ("b", "Backups"),
-        ("p", "Player integration"), ("i", "Rebuild catalogue matches"),
-        ("l", "Maintain lyrics"), ("u", "Unlock a manual catalogue choice"),
+        ("n", "Lyric updates"), ("g", "Missing Library"), ("v", "Verify Library"),
+        ("b", "Backups"), ("p", "Player integration"), ("l", "Maintain lyrics"),
     )
 
     def __init__(self) -> None:
@@ -1895,8 +1062,6 @@ class LibraryScreen(HubScreen):
         snapshot_provider: SnapshotProvider,
         index_sync_provider: IndexSyncProvider,
         identity_provider: IdentityProvider,
-        identity_rebuild_plan_provider: IdentityRebuildPlanProvider,
-        identity_rebuild_execution_provider: IdentityRebuildExecutionProvider,
         preview_provider: PreviewProvider,
         execution_provider: ExecutionProvider,
         backup_provider: BackupProvider,
@@ -1905,11 +1070,7 @@ class LibraryScreen(HubScreen):
         rmpc_setup_provider: RmpcSetupProvider,
         manual_search_provider: ManualSearchProvider,
         catalogue_details_provider: CatalogueDetailsProvider = get_song_details_by_id,
-        metadata_audit_provider: MetadataAuditProvider = audit_track_metadata,
-        metadata_repair_plan_provider: MetadataRepairPlanProvider = plan_metadata_repair,
-        metadata_repair_execution_provider: MetadataRepairExecutionProvider = execute_metadata_repair,
         manual_identity_provider: ManualIdentityProvider = set_manual_identity,
-        manual_unlock_provider: ManualIdentityProvider = unlock_manual_identity,
         missing_library_provider: MissingLibraryProvider = get_missing_library,
         queue_plan_provider: QueuePlanProvider = plan_queue_batch_additions,
         queue_add_provider: QueueAddProvider = add_batch_to_download_queue,
@@ -1920,8 +1081,6 @@ class LibraryScreen(HubScreen):
         self._snapshot_provider = snapshot_provider
         self._index_sync_provider = index_sync_provider
         self._identity_provider = identity_provider
-        self._identity_rebuild_plan_provider = identity_rebuild_plan_provider
-        self._identity_rebuild_execution_provider = identity_rebuild_execution_provider
         self._preview_provider = preview_provider
         self._execution_provider = execution_provider
         self._backup_provider = backup_provider
@@ -1930,11 +1089,7 @@ class LibraryScreen(HubScreen):
         self._rmpc_setup_provider = rmpc_setup_provider
         self._manual_search_provider = manual_search_provider
         self._catalogue_details_provider = catalogue_details_provider
-        self._metadata_audit_provider = metadata_audit_provider
-        self._metadata_repair_plan_provider = metadata_repair_plan_provider
-        self._metadata_repair_execution_provider = metadata_repair_execution_provider
         self._manual_identity_provider = manual_identity_provider
-        self._manual_unlock_provider = manual_unlock_provider
         self._missing_library_provider = missing_library_provider
         self._queue_plan_provider = queue_plan_provider
         self._queue_add_provider = queue_add_provider
@@ -1949,8 +1104,6 @@ class LibraryScreen(HubScreen):
         self._identity_worker: Worker[IdentityOutcome] | None = None
         self._index_sync_worker: Worker[LibraryIndexSyncResult] | None = None
         self._pending_index_sync: LibraryIndexSyncResult | None = None
-        self._identity_rebuild_plan_worker: Worker[IdentityRebuildPlanOutcome] | None = None
-        self._identity_rebuild_worker: Worker[IdentityRebuildOutcome] | None = None
         self._preview_worker: Worker[PreviewOutcome] | None = None
         self._pending_snapshot: SnapshotOutcome | None = None
         self._pending_identity: IdentityOutcome | None = None
@@ -1966,24 +1119,8 @@ class LibraryScreen(HubScreen):
         self._maintenance_total = 0
         self._completion_message: tuple[str, bool] | None = None
         self._identify_requested = False
-        self._identity_rebuild_completed = 0
         self._manual_identity_worker: Worker[ManualIdentityOutcome] | None = None
         self._manual_track: LibraryTrack | None = None
-        self._metadata_audit_worker: Worker[MetadataAuditOutcome] | None = None
-        self._pending_metadata_audit: MetadataAuditOutcome | None = None
-        self._metadata_audit_cache: dict[tuple[str, str | None, str], MetadataAudit] = {}
-        self._metadata_repair_plan_worker: Worker[MetadataRepairPlanOutcome] | None = None
-        self._metadata_repair_worker: Worker[MetadataRepairOutcome] | None = None
-        self._maintenance_requested = False
-        self._maintenance_active = False
-        self._maintenance_started = False
-        self._maintenance_skipped: set[str] = set()
-        self._maintenance_initial_total = 0
-        self._maintenance_matched = 0
-        self._maintenance_lyrics_resolved = 0
-        self._maintenance_last_message: str | None = None
-        self._maintenance_current_reference: str | None = None
-        self._maintenance_lyrics_offer_reference: str | None = None
 
     def compose_content(self) -> Iterable[Widget]:
         yield Static(
@@ -2010,8 +1147,8 @@ class LibraryScreen(HubScreen):
                 yield Static("Track details", classes="panel-title")
                 with VerticalScroll(id="library-details-scroll"):
                     yield Static("Select a track to inspect it.", id="library-details", markup=False)
-        yield Static("Refresh and Maintenance never silently change audio, tags, or lyrics.", id="library-preview", markup=False)
-        yield Static("/ Search · f Search Lyrics · r Refresh Library · m Maintenance · ↑↓ Move · Enter Open Song · ? Help", id="library-position", markup=False)
+        yield Static("Refresh never silently changes audio, tags, or lyrics.", id="library-preview", markup=False)
+        yield Static("/ Search · f Search Lyrics · r Refresh Library · ↑↓ Move · Enter Open Song · ? Help", id="library-position", markup=False)
 
     def action_focus_search(self) -> None:
         self.query_one("#library-query", Input).focus()
@@ -2032,9 +1169,6 @@ class LibraryScreen(HubScreen):
         if self._pending_identity is not None:
             outcome, self._pending_identity = self._pending_identity, None
             self._apply_identity(outcome)
-        if self._pending_metadata_audit is not None:
-            outcome, self._pending_metadata_audit = self._pending_metadata_audit, None
-            self._apply_metadata_audit(outcome)
 
     def refresh_snapshot(self, *, identify: bool = True) -> None:
         if self._index_sync_worker is not None and not self._index_sync_worker.is_finished:
@@ -2054,15 +1188,8 @@ class LibraryScreen(HubScreen):
         self.preview = None
         self._snapshot_worker = None
         self._identity_worker = None
-        self._identity_rebuild_plan_worker = None
-        self._identity_rebuild_worker = None
         self._manual_identity_worker = None
         self._manual_track = None
-        self._metadata_audit_worker = None
-        self._pending_metadata_audit = None
-        self._metadata_audit_cache.clear()
-        self._metadata_repair_plan_worker = None
-        self._metadata_repair_worker = None
         self._preview_worker = None
         self._pending_snapshot = None
         self._pending_identity = None
@@ -2084,135 +1211,8 @@ class LibraryScreen(HubScreen):
     def _apply_index_sync(self, result: LibraryIndexSyncResult) -> None:
         self._index_sync_worker = None
         self._identify_requested = False
-        if self._maintenance_requested:
-            self._maintenance_requested = False
-            self._maintenance_active = True
-            if result.error or result.failed:
-                self._maintenance_last_message = (
-                    "Catalogue is temporarily unavailable. Existing matches are safe. "
-                    "Online matching was skipped."
-                )
-                self._maintenance_skipped.update(
-                    track.reference
-                    for track in result.snapshot.tracks
-                    if track.match_status is LibraryMatchStatus.UNMATCHED
-                )
         self._apply_snapshot(SnapshotOutcome(result.snapshot))
         self._set_status(result.summary, error=bool(result.error or result.failed))
-
-    def _open_maintenance(self) -> None:
-        if self.snapshot is None:
-            self._set_status("Load the Library before starting Maintenance.", error=True)
-            return
-        self._maintenance_requested = True
-        self._maintenance_active = False
-        self._maintenance_started = False
-        self._maintenance_skipped.clear()
-        self._maintenance_initial_total = 0
-        self._maintenance_matched = 0
-        self._maintenance_lyrics_resolved = 0
-        self._maintenance_last_message = None
-        self._maintenance_current_reference = None
-        self._maintenance_lyrics_offer_reference = None
-        self._set_status("Refreshing changed songs before Maintenance…")
-        self.sync_library()
-
-    def _show_maintenance(self) -> None:
-        if self.snapshot is None:
-            return
-        self._maintenance_active = True
-        full_health = get_library_health(self.snapshot)
-        health = LibraryHealth(
-            full_health.snapshot,
-            tuple(
-                issue for issue in full_health.issues
-                if issue.track.reference not in self._maintenance_skipped
-            ),
-        )
-        required = tuple(
-            issue for issue in health.issues
-            if not _maintenance_optional(issue)
-        )
-        if not self._maintenance_started:
-            self._maintenance_initial_total = len(required)
-            phase = "summary"
-            issue = None
-        elif required:
-            phase = "item"
-            issue = required[0]
-            self._maintenance_current_reference = issue.track.reference
-        else:
-            phase = "complete"
-            issue = None
-        self.app.push_screen(
-            MaintenanceWizardDialog(
-                health,
-                phase=phase,
-                issue=issue,
-                position=(
-                    self._maintenance_initial_total - len(required) + 1
-                    if issue is not None else 0
-                ),
-                total=self._maintenance_initial_total,
-                skipped=len(self._maintenance_skipped),
-                matched=self._maintenance_matched,
-                lyrics_resolved=self._maintenance_lyrics_resolved,
-                message=self._maintenance_last_message,
-            ),
-            self._maintenance_wizard_closed,
-        )
-        self._maintenance_last_message = None
-
-    def _offer_lyrics_after_match(self) -> None:
-        reference, self._maintenance_lyrics_offer_reference = (
-            self._maintenance_lyrics_offer_reference,
-            None,
-        )
-        track = next(
-            (
-                item for item in self.snapshot.tracks
-                if item.reference == reference
-            ),
-            None,
-        ) if self.snapshot is not None else None
-        if track is not None and track.lyric_status is LibraryLyricStatus.NONE:
-            self._maintenance_current_reference = track.reference
-            self.generate_preview(action="selected", selected_path=track.path)
-            return
-        self._show_maintenance()
-
-    def _maintenance_wizard_closed(
-        self, choice: MaintenanceWizardChoice | None
-    ) -> None:
-        if choice is None or choice.action == "done":
-            self._maintenance_active = False
-            self._maintenance_started = False
-            self._set_status(
-                "Maintenance complete."
-                if choice is not None and choice.action == "done"
-                else "Maintenance stopped. Completed work is saved."
-            )
-            return
-        if choice.action == "start":
-            self._maintenance_started = True
-            self._show_maintenance()
-            return
-        if choice.action == "optional":
-            self._maintenance_active = False
-            self._maintenance_started = False
-            self._open_issues()
-            return
-        issue = choice.issue
-        if issue is None:
-            return
-        if choice.action == "skip":
-            self._maintenance_skipped.add(issue.track.reference)
-            self._maintenance_last_message = f"Skipped {issue.track.title} for later."
-            self._show_maintenance()
-            return
-        self._issue_action_selected(
-            LibraryIssueChoice(issue.track.reference, issue.action)
-        )
 
     def _open_more(self) -> None:
         self.app.push_screen(LibraryMoreDialog(), self._more_selected)
@@ -2220,19 +1220,14 @@ class LibraryScreen(HubScreen):
     def _more_selected(self, key: str | None) -> None:
         if key is None:
             return
-        if key == "a": self._open_issues()
-        elif key == "n": self._open_lyrics_updates()
-        elif key == "d": self._open_duplicates()
+        if key == "n": self._open_lyrics_updates()
         elif key == "g": self._open_missing_library()
-        elif key == "e" and self.selected_track is not None: self._open_metadata_audit(self.selected_track)
         elif key == "v":
             self._snapshot_action = "verify"
             self.refresh_snapshot(identify=False)
         elif key == "b": self._open_backups()
         elif key == "p": self._check_rmpc()
-        elif key == "i": self._preview_identity_rebuild()
         elif key == "l": self.generate_preview(action="maintain")
-        elif key == "u": self._unlock_manual_match()
 
     @work(thread=True, exclusive=True, group="library-snapshot", exit_on_error=False)
     def _load_snapshot(self) -> SnapshotOutcome:
@@ -2313,51 +1308,12 @@ class LibraryScreen(HubScreen):
                     self._apply_identity(outcome)
                 else:
                     self._pending_identity = outcome
-        elif event.worker is self._identity_rebuild_plan_worker:
-            if event.state is WorkerState.SUCCESS:
-                self._apply_identity_rebuild_plan(event.worker.result)
-            elif event.state is WorkerState.ERROR:
-                self._apply_identity_rebuild_plan(
-                    IdentityRebuildPlanOutcome(error="Catalogue rebuild preview stopped unexpectedly")
-                )
-        elif event.worker is self._identity_rebuild_worker:
-            if event.state is WorkerState.SUCCESS:
-                self._apply_identity_rebuild(event.worker.result)
-            elif event.state is WorkerState.ERROR:
-                self._apply_identity_rebuild(
-                    IdentityRebuildOutcome(error="Catalogue rebuild stopped unexpectedly")
-                )
         elif event.worker is self._manual_identity_worker:
             if event.state is WorkerState.SUCCESS:
                 self._apply_manual_identity(event.worker.result)
             elif event.state is WorkerState.ERROR:
                 self._apply_manual_identity(
                     ManualIdentityOutcome(error="Catalogue match update stopped safely.")
-                )
-        elif event.worker is self._metadata_audit_worker:
-            if event.state is WorkerState.SUCCESS:
-                outcome = event.worker.result
-                if self._can_render():
-                    self._apply_metadata_audit(outcome)
-                else:
-                    self._pending_metadata_audit = outcome
-            elif event.state is WorkerState.ERROR:
-                self._apply_metadata_audit(
-                    MetadataAuditOutcome("", error="Metadata preview stopped safely.")
-                )
-        elif event.worker is self._metadata_repair_plan_worker:
-            if event.state is WorkerState.SUCCESS:
-                self._apply_metadata_repair_plan(event.worker.result)
-            elif event.state is WorkerState.ERROR:
-                self._apply_metadata_repair_plan(
-                    MetadataRepairPlanOutcome(error="Metadata repair planning stopped safely.")
-                )
-        elif event.worker is self._metadata_repair_worker:
-            if event.state is WorkerState.SUCCESS:
-                self._apply_metadata_repair(event.worker.result)
-            elif event.state is WorkerState.ERROR:
-                self._apply_metadata_repair(
-                    MetadataRepairOutcome(error="Metadata repair stopped safely.")
                 )
         elif event.worker is self._preview_worker:
             if event.state is WorkerState.SUCCESS:
@@ -2442,14 +1398,10 @@ class LibraryScreen(HubScreen):
         elif completion is not None:
             self._set_status(completion[0], error=completion[1])
         elif action == "verify":
-            health = get_library_health(outcome.snapshot)
-            errors = sum(
-                issue.severity is LibraryIssueSeverity.ERROR
-                for issue in health.issues
-            )
+            marks = [_attention(track) for track in outcome.snapshot.tracks]
             self._set_status(
-                f"Verification complete · {health.issue_count} follow-ups · "
-                f"{errors} errors"
+                f"Verification complete · {sum(mark != ' ' for mark in marks)} follow-ups · "
+                f"{marks.count('!')} errors"
             )
             if outcome.snapshot.needs_attention_count:
                 self.query_one("#library-filter", Select).value = LibraryFilter.ATTENTION.value
@@ -2472,13 +1424,6 @@ class LibraryScreen(HubScreen):
                 f"Identifying {len(unknown)} catalogue entr{'y' if len(unknown) == 1 else 'ies'}…"
             )
             self._identity_worker = self._identify_unknown(unknown)
-        elif self._maintenance_active:
-            callback = (
-                self._offer_lyrics_after_match
-                if self._maintenance_lyrics_offer_reference is not None
-                else self._show_maintenance
-            )
-            self.call_after_refresh(callback)
 
     @work(thread=True, exclusive=True, group="library-identity", exit_on_error=False)
     def _identify_unknown(self, tracks: tuple[LibraryTrack, ...]) -> IdentityOutcome:
@@ -2495,8 +1440,6 @@ class LibraryScreen(HubScreen):
                 "Catalogue identification unavailable · Local library health is still available",
                 error=True,
             )
-            if self._maintenance_active:
-                self.call_after_refresh(self._show_maintenance)
             return
         result = outcome.result
         if result.identified:
@@ -2522,8 +1465,6 @@ class LibraryScreen(HubScreen):
                 f"Library refreshed · {count} song{'s' if count != 1 else ''} found · "
                 f"{result.unknown} catalogue match{'es' if result.unknown != 1 else ''} remain unknown"
             )
-        if self._maintenance_active:
-            self.call_after_refresh(self._show_maintenance)
 
     def _apply_preview(self, outcome: PreviewOutcome) -> None:
         if outcome.error or outcome.plan is None:
@@ -2533,9 +1474,6 @@ class LibraryScreen(HubScreen):
             )
             self._set_status("Maintenance preview unavailable.", error=True)
             self._render_details()
-            if self._maintenance_active:
-                self._maintenance_last_message = "Lyrics could not be checked. No files were changed."
-                self.call_after_refresh(self._show_maintenance)
             return
         self.preview = outcome.plan
         plan = outcome.plan
@@ -2578,30 +1516,9 @@ class LibraryScreen(HubScreen):
         self._render_details()
         action, self._preview_action = self._preview_action, None
         if action in {"maintain", "selected"} and self.app.screen is self:
-            if self._maintenance_active and action == "selected" and not plan.ready_files:
-                if self._maintenance_current_reference:
-                    self._maintenance_skipped.add(self._maintenance_current_reference)
-                result_message = (
-                    "No lyrics were found. The song was left unchanged."
-                    if plan.no_lyrics_files or plan.unresolved_files else
-                    "This song is already up to date."
-                )
-                self._maintenance_last_message = "\n".join(
-                    message for message in (self._maintenance_last_message, result_message)
-                    if message
-                )
-                self.call_after_refresh(self._show_maintenance)
-                return
             if plan.ready_files or plan.unresolved_files or plan.no_lyrics_files or plan.analysis_failures:
-                message = self._maintenance_last_message if self._maintenance_active else None
-                if self._maintenance_active:
-                    self._maintenance_last_message = None
                 self.app.push_screen(
-                    MaintenanceDialog(
-                        plan,
-                        lyrics_offer=self._maintenance_active and action == "selected",
-                        message=message,
-                    ),
+                    MaintenanceDialog(plan, lyrics_offer=action == "selected"),
                     self._maintenance_dialog_closed,
                 )
             else:
@@ -2617,21 +1534,14 @@ class LibraryScreen(HubScreen):
         snapshot = self.snapshot
         if snapshot is None:
             return
-        health = get_library_health(snapshot)
-        errors = sum(
-            issue.severity is LibraryIssueSeverity.ERROR for issue in health.issues
-        )
-        needs_input = sum(
-            issue.severity is LibraryIssueSeverity.ERROR
-            or LibraryIssueCategory.CATALOGUE in issue.categories
-            for issue in health.issues
-        )
-        optional = max(0, health.issue_count - needs_input)
-        ready = max(0, snapshot.total_track_count - health.issue_count)
+        marks = [_attention(track) for track in snapshot.tracks]
+        errors = marks.count("!")
+        follow_ups = marks.count("~")
+        ready = snapshot.total_track_count - errors - follow_ups
         song_word = "song" if snapshot.total_track_count == 1 else "songs"
         self.query_one("#library-summary", Static).update(
             f"{snapshot.total_track_count} {song_word} · {ready} ready · "
-            f"{needs_input} need your input · {optional} optional · {errors} errors\n"
+            f"{follow_ups} need attention · {errors} errors\n"
             f"MP3 {snapshot.format_count('MP3')} · "
             f"FLAC {snapshot.format_count('FLAC')} · M4A {snapshot.format_count('M4A')}"
         )
@@ -2677,18 +1587,9 @@ class LibraryScreen(HubScreen):
             self.query_one("#library-tracks", Static).update(message)
             return
         lines = []
-        issues_by_reference = {
-            issue.track.reference: issue
-            for issue in get_library_health(self.snapshot).issues
-        } if self.snapshot is not None else {}
         for index, track in enumerate(self.filtered_tracks):
             marker = ">" if index == self.selected_index else " "
-            issue = issues_by_reference.get(track.reference)
-            attention = (
-                "!"
-                if issue is not None and issue.severity is LibraryIssueSeverity.ERROR
-                else "~" if issue is not None else " "
-            )
+            attention = _attention(track)
             lines.append(
                 f"{marker}{attention} {track.title[:30]:30} · {_match_label(track):9} · "
                 f"{_lyric_label(track.lyric_status):13} · LRC {_lrc_label(track.lrc_status)}"
@@ -2704,14 +1605,6 @@ class LibraryScreen(HubScreen):
         if track is None:
             details.update("No track selected.")
             return
-        issue = next(
-            (
-                item
-                for item in get_library_health(self.snapshot).issues
-                if item.track.reference == track.reference
-            ),
-            None,
-        ) if self.snapshot is not None else None
         lines = [
             track.title,
             "",
@@ -2734,10 +1627,6 @@ class LibraryScreen(HubScreen):
                 f"  {'>' if self._details_mode and self._details_action_index == 1 else ' '} "
                 + ("[View / Replace Lyrics]" if track.lyric_status is not LibraryLyricStatus.NONE else "[Add Lyrics]")
             ),
-            "",
-            "Metadata",
-            f"  {'~ Review available' if issue is not None and LibraryIssueCategory.METADATA in issue.categories else '✓ Good'}",
-            f"  {'>' if self._details_mode and self._details_action_index == 2 else ' '} [Review Metadata]",
         ]
         if track.lrc_status is not LibraryLrcStatus.MISSING or track.lrc_path:
             lines.append(f"Lyrics source  {_lrc_label(track.lrc_status)} · {track.lrc_path or 'embedded'}")
@@ -2747,7 +1636,7 @@ class LibraryScreen(HubScreen):
             lines.extend(("", "Use Change Match to choose the correct recording, or leave it unresolved."))
         lines.extend((
             "",
-            f"  {'>' if self._details_mode and self._details_action_index == 3 else ' '} [More / Advanced]",
+            f"  {'>' if self._details_mode and self._details_action_index == 2 else ' '} [More / Advanced]",
         ))
         if self.preview is not None:
             lines.extend(("", "Preview · no changes until confirmed", _track_preview_text(self.preview, track.path)))
@@ -2755,9 +1644,9 @@ class LibraryScreen(HubScreen):
 
     def _update_position(self) -> None:
         if not self.filtered_tracks:
-            self.query_one("#library-position", Static).update("/ Search · f Search Lyrics · r Refresh Library · m Maintenance · x More · ? Help")
+            self.query_one("#library-position", Static).update("/ Search · f Search Lyrics · r Refresh Library · x More · ? Help")
             return
-        suffix = "↑↓ Choose · Enter Open · Esc Back · ? Help" if self._details_mode else "/ Search · f Search Lyrics · r Refresh Library · m Maintenance · x More · ↑↓ Move · Enter Open Song · ? Help"
+        suffix = "↑↓ Choose · Enter Open · Esc Back · ? Help" if self._details_mode else "/ Search · f Search Lyrics · r Refresh Library · x More · ↑↓ Move · Enter Open Song · ? Help"
         self.query_one("#library-position", Static).update(
             f"Track {self.selected_index + 1} of {len(self.filtered_tracks)} · {suffix}"
         )
@@ -2772,26 +1661,16 @@ class LibraryScreen(HubScreen):
             return
         if event.key in {"r", "s"}:
             self.sync_library()
-        elif event.key == "m" and not self._details_mode:
-            self._open_maintenance()
         elif event.key == "x":
             self._open_more()
         elif event.key == "f":
             self._open_lyrics_search()
         elif event.key == "a" and self._details_mode and self.selected_track is not None:
             self.generate_preview(action="selected", selected_path=self.selected_track.path)
-        elif event.key == "a":
-            self._open_issues()
-        elif event.key == "d":
-            self._open_duplicates()
         elif event.key == "g":
             self._open_missing_library()
         elif event.key == "n":
             self._open_lyrics_updates()
-        elif event.key == "e" and self.selected_track is not None:
-            self._open_metadata_audit(self.selected_track)
-        elif event.key == "m":
-            self.generate_preview(action="maintain")
         elif event.key == "v":
             self._snapshot_action = "verify"
             self.refresh_snapshot()
@@ -2799,12 +1678,8 @@ class LibraryScreen(HubScreen):
             self._open_backups()
         elif event.key == "p":
             self._check_rmpc()
-        elif event.key == "i":
-            self._preview_identity_rebuild()
         elif event.key == "c" and self.selected_track is not None:
             self._change_match()
-        elif event.key == "u" and self.selected_track is not None:
-            self._unlock_manual_match()
         elif event.key == "l" and self.selected_track is not None:
             self.generate_preview(action="selected", selected_path=self.selected_track.path)
         elif event.key == "escape" and self._details_mode:
@@ -2813,7 +1688,7 @@ class LibraryScreen(HubScreen):
             self._render_details()
             self._update_position()
         elif event.key in ("down", "j") and self._details_mode:
-            self._details_action_index = min(3, self._details_action_index + 1)
+            self._details_action_index = min(2, self._details_action_index + 1)
             self._render_details()
         elif event.key in ("up", "k") and self._details_mode:
             self._details_action_index = max(0, self._details_action_index - 1)
@@ -2823,8 +1698,6 @@ class LibraryScreen(HubScreen):
                 self._change_match()
             elif self._details_action_index == 1:
                 self.generate_preview(action="selected", selected_path=self.selected_track.path)
-            elif self._details_action_index == 2:
-                self._open_metadata_audit(self.selected_track)
             else:
                 self._open_more()
         elif event.key == "enter" and self.selected_track is not None:
@@ -2896,28 +1769,6 @@ class LibraryScreen(HubScreen):
         self._update_position()
         self._set_status(f"Opened {self.selected_track.title} from Lyrics Search.")
 
-    def _open_issues(self) -> None:
-        if self.snapshot is None:
-            self._set_status("Load the library before viewing Issues.", error=True)
-            return
-        self.app.push_screen(
-            LibraryIssuesDialog(get_library_health(self.snapshot)),
-            self._issue_action_selected,
-        )
-
-    def _open_duplicates(self) -> None:
-        if self.snapshot is None:
-            self._set_status("Load the library before viewing duplicates.", error=True)
-            return
-        self.app.push_screen(
-            LibraryDuplicatesDialog(
-                detect_library_duplicates(
-                    self.snapshot,
-                    duration_tolerance=self.settings.duration_tolerance,
-                )
-            )
-        )
-
     def _open_missing_library(self) -> None:
         if self.snapshot is None:
             self._set_status("Load the library before checking Missing Library.", error=True)
@@ -2931,197 +1782,6 @@ class LibraryScreen(HubScreen):
                 queue_add_provider=self._queue_add_provider,
             )
         )
-
-    def _issue_action_selected(self, choice: LibraryIssueChoice | None) -> None:
-        if choice is None:
-            if self._maintenance_active:
-                self._maintenance_active = False
-                self._set_status("Maintenance stopped. Completed work is saved.")
-            else:
-                self._set_status("Issues closed. No files were changed.")
-            return
-        track = next(
-            (
-                item
-                for item in self.snapshot.tracks
-                if item.reference == choice.reference
-            ),
-            None,
-        ) if self.snapshot is not None else None
-        if choice.action is LibraryIssueAction.SYNC:
-            self.sync_library()
-        elif choice.action is LibraryIssueAction.VERIFY:
-            self._snapshot_action = "verify"
-            self.refresh_snapshot(identify=False)
-        elif track is None:
-            self._set_status("That track is no longer in the current Library view.", error=True)
-        elif choice.action is LibraryIssueAction.MANUAL_MATCH:
-            self._change_match(track)
-        elif choice.action is LibraryIssueAction.REFRESH_LYRICS:
-            self.generate_preview(action="selected", selected_path=track.path)
-        elif choice.action is LibraryIssueAction.METADATA_AUDIT:
-            self._open_metadata_audit(track)
-
-    def _metadata_cache_key(self, track: LibraryTrack) -> tuple[str, str | None, str]:
-        return track.reference, track.content_sha256, str(track.catalogue_id)
-
-    def _open_metadata_audit(self, track: LibraryTrack) -> None:
-        if (
-            self._metadata_repair_plan_worker is not None
-            and not self._metadata_repair_plan_worker.is_finished
-        ) or (
-            self._metadata_repair_worker is not None
-            and not self._metadata_repair_worker.is_finished
-        ):
-            self._set_status("A metadata repair is already running.")
-            return
-        if self._metadata_audit_worker is not None and not self._metadata_audit_worker.is_finished:
-            self._set_status("A metadata preview is already being prepared.")
-            return
-        cached = self._metadata_audit_cache.get(self._metadata_cache_key(track))
-        if cached is not None:
-            self._show_metadata_audit(cached)
-            return
-        self._set_status("Preparing metadata repair preview… · No files are being changed")
-        self._metadata_audit_worker = self._load_metadata_audit(track)
-
-    @work(thread=True, exclusive=True, group="metadata-audit", exit_on_error=False)
-    def _load_metadata_audit(self, track: LibraryTrack) -> MetadataAuditOutcome:
-        try:
-            return MetadataAuditOutcome(
-                track.reference,
-                self._metadata_audit_provider(
-                    self.settings,
-                    track,
-                    details_provider=self._catalogue_details_provider,
-                ),
-            )
-        except Exception as exc:
-            return MetadataAuditOutcome(
-                track.reference,
-                error=str(exc) or type(exc).__name__,
-            )
-
-    def _apply_metadata_audit(self, outcome: MetadataAuditOutcome) -> None:
-        self._metadata_audit_worker = None
-        track = next(
-            (item for item in self.snapshot.tracks if item.reference == outcome.reference),
-            None,
-        ) if self.snapshot is not None else None
-        if outcome.error or outcome.audit is None:
-            self._set_status(
-                f"Metadata preview unavailable: {outcome.error or 'Unknown error'}",
-                error=True,
-            )
-            return
-        if track is None or self._metadata_cache_key(track) != self._metadata_cache_key(outcome.audit.track):
-            self._set_status("The selected track changed; refresh and preview it again.", error=True)
-            return
-        self._metadata_audit_cache[self._metadata_cache_key(track)] = outcome.audit
-        self._set_status("Metadata repair preview ready · No files were changed")
-        self._show_metadata_audit(outcome.audit)
-
-    def _show_metadata_audit(self, audit: MetadataAudit) -> None:
-        self.app.push_screen(
-            MetadataAuditDialog(audit),
-            lambda fields: self._metadata_selection_closed(audit, fields),
-        )
-
-    def _metadata_selection_closed(
-        self, audit: MetadataAudit, fields: tuple[str, ...] | None
-    ) -> None:
-        if fields is None:
-            self._set_status("Metadata repair cancelled. No files were changed.")
-            return
-        if not fields:
-            self._set_status("Select at least one metadata field.", error=True)
-            return
-        if (
-            self._metadata_repair_plan_worker is not None
-            and not self._metadata_repair_plan_worker.is_finished
-        ) or (
-            self._metadata_repair_worker is not None
-            and not self._metadata_repair_worker.is_finished
-        ):
-            self._set_status("A metadata repair is already running.")
-            return
-        self._set_status("Checking selected metadata fields… · No files are being changed")
-        self._metadata_repair_plan_worker = self._plan_metadata_repair(audit, fields)
-
-    @work(thread=True, exclusive=True, group="metadata-repair-plan", exit_on_error=False)
-    def _plan_metadata_repair(
-        self, audit: MetadataAudit, fields: tuple[str, ...]
-    ) -> MetadataRepairPlanOutcome:
-        try:
-            return MetadataRepairPlanOutcome(
-                self._metadata_repair_plan_provider(self.settings, audit, fields)
-            )
-        except Exception as exc:
-            return MetadataRepairPlanOutcome(error=str(exc) or type(exc).__name__)
-
-    def _apply_metadata_repair_plan(self, outcome: MetadataRepairPlanOutcome) -> None:
-        self._metadata_repair_plan_worker = None
-        if outcome.error or outcome.plan is None:
-            self._set_status(
-                f"Metadata repair unavailable: {outcome.error or 'Unknown error'}",
-                error=True,
-            )
-            return
-        self._set_status("Metadata repair ready for confirmation · No files were changed")
-        self.app.push_screen(
-            MetadataRepairConfirmationDialog(outcome.plan),
-            lambda confirmed: self._metadata_repair_confirmation_closed(
-                outcome.plan, confirmed
-            ),
-        )
-
-    def _metadata_repair_confirmation_closed(
-        self, plan: MetadataRepairPlan, confirmed: bool
-    ) -> None:
-        if not confirmed:
-            self._set_status("Metadata repair cancelled. No files were changed.")
-            return
-        if self._metadata_repair_worker is not None and not self._metadata_repair_worker.is_finished:
-            self._set_status("A metadata repair is already running.")
-            return
-        self._set_status("Applying metadata repair… · 0 / 1 · Creating a backup first")
-        self._metadata_repair_worker = self._execute_metadata_repair(plan)
-
-    @work(thread=True, exclusive=True, group="metadata-repair-apply", exit_on_error=False)
-    def _execute_metadata_repair(
-        self, plan: MetadataRepairPlan
-    ) -> MetadataRepairOutcome:
-        try:
-            return MetadataRepairOutcome(
-                self._metadata_repair_execution_provider(plan, confirmed=True)
-            )
-        except BaseException as exc:
-            return MetadataRepairOutcome(error=str(exc) or type(exc).__name__)
-
-    def _apply_metadata_repair(self, outcome: MetadataRepairOutcome) -> None:
-        self._metadata_repair_worker = None
-        if outcome.error or outcome.result is None:
-            message = outcome.error or "Unknown error"
-            if "rollback failed" in message.casefold():
-                self._set_status(
-                    f"Metadata repair needs recovery: {message} · The backup was retained",
-                    error=True,
-                )
-            else:
-                self._set_status(
-                    f"Metadata repair failed safely: {message} · Existing data was preserved or restored",
-                    error=True,
-                )
-            return
-        result = outcome.result
-        fields = ", ".join(result.fields)
-        self._metadata_audit_cache.clear()
-        self._completion_message = (
-            f"Metadata repaired · {fields} · Backup: {result.backup_path}",
-            False,
-        )
-        self._set_status("Metadata repair complete · Refreshing Library health…")
-        self.refresh_snapshot(identify=False)
 
     def _open_manual_match(self, track: LibraryTrack | None = None) -> None:
         track = track or self.selected_track
@@ -3152,26 +1812,12 @@ class LibraryScreen(HubScreen):
         track, self._manual_track = self._manual_track, None
         if choice is None:
             self._set_status("Manual catalogue matching cancelled. No changes were made.")
-            if self._maintenance_active:
-                self.call_after_refresh(self._show_maintenance)
             return
         if track is None:
             self._set_status("The selected track is no longer available.", error=True)
             return
         self._set_status("Saving manual catalogue match…")
         self._manual_identity_worker = self._save_manual_identity(track, choice)
-
-    def _unlock_manual_match(self) -> None:
-        track = self.selected_track
-        if track is None:
-            return
-        if not track.identity_locked:
-            self._set_status("This track does not have a manual catalogue lock.")
-            return
-        if self._manual_identity_worker is not None and not self._manual_identity_worker.is_finished:
-            return
-        self._set_status("Unlocking catalogue match…")
-        self._manual_identity_worker = self._unlock_identity(track)
 
     @work(thread=True, exclusive=True, group="manual-identity-write", exit_on_error=False)
     def _save_manual_identity(
@@ -3192,16 +1838,6 @@ class LibraryScreen(HubScreen):
         except Exception as exc:
             return ManualIdentityOutcome(error=str(exc) or type(exc).__name__, action="match")
 
-    @work(thread=True, exclusive=True, group="manual-identity-write", exit_on_error=False)
-    def _unlock_identity(self, track: LibraryTrack) -> ManualIdentityOutcome:
-        try:
-            return ManualIdentityOutcome(
-                self._manual_unlock_provider(self.settings, track),
-                action="unlock",
-            )
-        except Exception as exc:
-            return ManualIdentityOutcome(error=str(exc) or type(exc).__name__, action="unlock")
-
     def _apply_manual_identity(self, outcome: ManualIdentityOutcome) -> None:
         self._manual_identity_worker = None
         if outcome.error or outcome.result is None:
@@ -3210,14 +1846,7 @@ class LibraryScreen(HubScreen):
                 error=True,
             )
             return
-        if outcome.action == "unlock":
-            message = "Manual catalogue match unlocked and cleared · Sync Library may identify it again"
-        else:
-            message = f"Manual catalogue match saved and locked · {outcome.result.api_name}"
-            if self._maintenance_active:
-                self._maintenance_matched += 1
-                self._maintenance_last_message = "✓ Match saved"
-                self._maintenance_lyrics_offer_reference = outcome.result.reference
+        message = f"Manual catalogue match saved and locked · {outcome.result.api_name}"
         self._completion_message = (message, False)
         self.refresh_snapshot(identify=False)
 
@@ -3249,8 +1878,6 @@ class LibraryScreen(HubScreen):
     def _maintenance_dialog_closed(self, plan: LibrarySyncPlan | None) -> None:
         if plan is None:
             self._set_status("Library maintenance cancelled. No files were changed.")
-            if self._maintenance_active:
-                self.call_after_refresh(self._show_maintenance)
             return
         if self._execution_worker is not None:
             return
@@ -3258,87 +1885,6 @@ class LibraryScreen(HubScreen):
         self._maintenance_total = plan.ready_files
         self._set_status(f"Maintaining library… 0 / {plan.ready_files} songs")
         self._execution_worker = self._execute_maintenance(plan)
-
-    def _preview_identity_rebuild(self) -> None:
-        if self._identity_rebuild_plan_worker is not None or self._identity_rebuild_worker is not None:
-            return
-        self._set_status("Preparing catalogue rebuild preview…")
-        self._identity_rebuild_plan_worker = self._load_identity_rebuild_plan()
-
-    @work(thread=True, exclusive=True, group="library-identity-rebuild-plan", exit_on_error=False)
-    def _load_identity_rebuild_plan(self) -> IdentityRebuildPlanOutcome:
-        try:
-            return IdentityRebuildPlanOutcome(self._identity_rebuild_plan_provider(self.settings))
-        except Exception as exc:
-            return IdentityRebuildPlanOutcome(error=str(exc) or type(exc).__name__)
-
-    def _apply_identity_rebuild_plan(self, outcome: IdentityRebuildPlanOutcome) -> None:
-        self._identity_rebuild_plan_worker = None
-        if outcome.error or outcome.plan is None:
-            self._set_status(
-                f"Catalogue rebuild preview unavailable: {outcome.error or 'Unknown error'}",
-                error=True,
-            )
-            return
-        self.app.push_screen(IdentityRebuildDialog(outcome.plan), self._identity_rebuild_confirmed)
-
-    def _identity_rebuild_confirmed(self, plan: IdentityRebuildPlan | None) -> None:
-        if plan is None:
-            self._set_status("Catalogue rebuild cancelled. No state was changed.")
-            return
-        if self._identity_rebuild_worker is not None:
-            return
-        self._identity_rebuild_completed = 0
-        self._set_status(f"Rebuilding catalogue matches… 0 / {plan.current_tracks}")
-        self._identity_rebuild_worker = self._execute_identity_rebuild(plan)
-
-    @work(thread=True, exclusive=True, group="library-identity-rebuild", exit_on_error=False)
-    def _execute_identity_rebuild(self, plan: IdentityRebuildPlan) -> IdentityRebuildOutcome:
-        try:
-            return IdentityRebuildOutcome(
-                self._identity_rebuild_execution_provider(
-                    plan,
-                    progress=self._identity_rebuild_progress,
-                )
-            )
-        except Exception as exc:
-            return IdentityRebuildOutcome(error=str(exc) or type(exc).__name__)
-
-    def _identity_rebuild_progress(self, event: IdentityRebuildProgress) -> None:
-        self._identity_rebuild_completed = event.completed
-        try:
-            self.app.call_from_thread(
-                self._set_status,
-                f"Rebuilding catalogue matches… {event.completed} / {event.total} · {event.path.stem}",
-            )
-        except RuntimeError:
-            pass
-
-    def _apply_identity_rebuild(self, outcome: IdentityRebuildOutcome) -> None:
-        self._identity_rebuild_worker = None
-        if outcome.error or outcome.result is None:
-            self._set_status(
-                f"Catalogue rebuild failed safely: {outcome.error or 'Unknown error'}",
-                error=True,
-            )
-            return
-        result = outcome.result
-        if result.aborted:
-            self._set_status(
-                f"Catalogue rebuild aborted safely · {result.abort_reason}",
-                error=True,
-            )
-            return
-        message = (
-            f"Catalogue rebuild complete · {result.matched} matched · "
-            f"{result.unknown} unknown · {result.changed_identities} changed"
-        )
-        if result.failed_preserved:
-            message += f" · {result.failed_preserved} preserved after errors"
-        self._completion_message = (message, bool(result.failed_preserved))
-        self.snapshot = None
-        self._snapshot_action = "scan"
-        self.refresh_snapshot(identify=False)
 
     @work(thread=True, exclusive=True, group="library-maintenance", exit_on_error=False)
     def _execute_maintenance(self, plan: LibrarySyncPlan) -> ExecutionOutcome:
@@ -3374,9 +1920,6 @@ class LibraryScreen(HubScreen):
         if result.warnings:
             message += f" · {result.warnings[0]}"
         self._completion_message = (message, bool(result.failed_files))
-        if self._maintenance_active and result.updated_files:
-            self._maintenance_lyrics_resolved += result.updated_files
-            self._maintenance_last_message = "✓ Lyrics added"
         self.snapshot = None
         self.preview = None
         self._snapshot_action = "scan"
@@ -3462,6 +2005,26 @@ class LibraryScreen(HubScreen):
         self.set_class(event.size.height <= 30, "-library-compact")
         if self.filtered_tracks:
             self.call_after_refresh(self._scroll_selection_into_view)
+
+
+def _attention(track: LibraryTrack) -> str:
+    """Row marker: "!" for an error, "~" for something worth a look, else " "."""
+
+    verification = (track.verification_error or "").casefold()
+    if track.state_status is LibraryStateStatus.INVALID or (
+        verification
+        and not verification.startswith("no embedded ")
+        and verification != "no managed lyrics frame"
+    ):
+        return "!"
+    if track.match_status is LibraryMatchStatus.UNMATCHED:
+        return "~"
+    if not track.fully_covered and (
+        track.lyric_status is LibraryLyricStatus.NONE
+        or track.state_status in {LibraryStateStatus.NEW, LibraryStateStatus.CHANGED}
+    ):
+        return "~"
+    return " "
 
 
 def _matches_filter(track: LibraryTrack, selected: LibraryFilter) -> bool:

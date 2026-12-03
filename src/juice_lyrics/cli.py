@@ -321,10 +321,6 @@ from .services.state_maintenance import (
     execute_stale_state_cleanup,
     plan_stale_state_cleanup,
 )
-from .services.identity_rebuild import (
-    execute_catalogue_identity_rebuild,
-    plan_catalogue_identity_rebuild,
-)
 from .services.doctor import (
     DoctorStatus,
     render_support_report,
@@ -791,45 +787,6 @@ def command_state(args: argparse.Namespace, settings: Settings, use_color: bool)
         print(f"\nRemoved: {result.removed_count}")
         print(f"State backup: {result.backup_path}")
         print("Audio and LRC files were not changed.")
-        return 0
-    if args.action == "rebuild-identities":
-        plan = plan_catalogue_identity_rebuild(settings, state_file=STATE_FILE)
-        print_header("Catalogue Identity Rebuild", use_color)
-        print(f"State:               {plan.state_file}")
-        print(f"Current tracks:      {plan.current_tracks}")
-        print(f"Existing identities: {plan.existing_identities}")
-        print(f"Currently unknown:   {plan.currently_unknown}")
-        print(f"Manual locks kept:   {plan.locked_identities}")
-        print(f"Stale records ignored: {len(plan.stale_keys)}")
-        if not args.yes:
-            print("\nNo changes made. Run `999 state rebuild-identities --yes` to rebuild safely.")
-            return 0
-        result = execute_catalogue_identity_rebuild(
-            plan,
-            refresh=args.refresh,
-            include_locked=args.include_locked,
-        )
-        if result.aborted:
-            print(f"\nRebuild aborted safely: {result.abort_reason}")
-            return 1
-        print("\nCatalogue rebuild complete")
-        print(f"Matched:              {result.matched}")
-        print(f"Unknown:              {result.unknown}")
-        print(f"Changed identities:   {result.changed_identities}")
-        print(f"Unchanged identities: {result.unchanged_identities}")
-        print(f"Failed, preserved:    {result.failed_preserved}")
-        print(f"Stale ignored:        {result.stale_ignored}")
-        print(f"State backup:         {result.backup_path or 'Not needed'}")
-        changes = result.changes if args.details else result.changes[:10]
-        if changes:
-            print("\nIdentity changes:")
-            for change in changes:
-                old = f"{change.old_song_id} ({change.old_api_name or 'Unknown'})" if change.old_song_id is not None else "Unknown"
-                new = f"{change.new_song_id} ({change.new_api_name or 'Unknown'})" if change.new_song_id is not None else "Unknown"
-                print(f"  {change.path}: {old} -> {new}")
-            if not args.details and len(result.changes) > len(changes):
-                print(f"  … {len(result.changes) - len(changes)} more; rerun with --details to show all")
-        print("Audio, embedded lyrics, sidecars, and rmpc configuration were not changed.")
         return 0
     raise RuntimeError("Unknown state action")
 
@@ -1447,18 +1404,6 @@ def build_parser() -> argparse.ArgumentParser:
     state_sub = state.add_subparsers(dest="action", required=True)
     state_clean = state_sub.add_parser("clean", help="Preview clearly stale external state records.")
     state_clean.add_argument("--yes", action="store_true", help="Back up state and remove the listed stale records.")
-    rebuild = state_sub.add_parser(
-        "rebuild-identities",
-        help="Preview re-identifying current library files with the latest matcher.",
-    )
-    rebuild.add_argument("--yes", action="store_true", help="Back up state and apply the identity rebuild.")
-    rebuild.add_argument("--refresh", action="store_true", help="Refresh catalogue search responses instead of using valid cache entries.")
-    rebuild.add_argument("--details", action="store_true", help="Show every changed identity mapping.")
-    rebuild.add_argument(
-        "--include-locked",
-        action="store_true",
-        help="Advanced: reconsider manual locked identities too.",
-    )
     return parser
 
 
