@@ -1,0 +1,90 @@
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+
+from textual.app import App
+from textual.widgets import Static
+
+from juice_lyrics.services.library_status import LibrarySnapshot
+from juice_lyrics.services.lyrics_updates import (
+    LyricsApplyItem,
+    LyricsApplyResult,
+    LyricsUpdate,
+    LyricsUpdateKind,
+    LyricsUpdateReport,
+)
+from juice_lyrics.tui.screens.lyrics_updates import LyricsUpdatesDialog
+
+
+def _update(name: str, kind=LyricsUpdateKind.CHANGED) -> LyricsUpdate:
+    return LyricsUpdate(
+        path=Path(f"/music/{name}.mp3"),
+        reference=f"{name}.mp3",
+        title=name,
+        song_id="1",
+        kind=kind,
+        embedded_changed=True,
+        lrc_changed=True,
+        diff=("-old words", "+new words"),
+        lines_added=1,
+        lines_removed=1,
+    )
+
+
+def _text(app: App, selector: str) -> str:
+    return str(app.screen.query_one(selector, Static).render())
+
+
+def test_dialog_lists_updates_shows_diff_and_applies_only_selected():
+    report = LyricsUpdateReport(
+        (_update("Alpha"), _update("Beta"), _update("Gamma", LyricsUpdateKind.CURRENT)),
+        identified_tracks=3,
+        unidentified_tracks=2,
+        requests=3,
+        strategy="per-song",
+    )
+    applied: list[tuple[LyricsUpdate, ...]] = []
+    closed: list[bool] = []
+
+    def apply(settings, chosen, progress=None):
+        applied.append(chosen)
+        return LyricsApplyResult(tuple(LyricsApplyItem(u.path, True, "ok") for u in chosen), Path("/backups/x"))
+
+    class Host(App):
+        def on_mount(self) -> None:
+            self.push_screen(
+                LyricsUpdatesDialog(
+                    object(),
+                    LibrarySnapshot(Path("/music"), True, ()),
+                    check_provider=lambda settings, snapshot, progress: report,
+                    apply_provider=apply,
+                ),
+                closed.append,
+            )
+
+    async def scenario():
+        app = Host()
+        async with app.run_test(size=(140, 40)) as pilot:
+            await app.screen._check_worker.wait()
+            await pilot.pause()
+            assert "2 update(s) available" in _text(app, "#lyrics-updates-summary")
+            listing = _text(app, "#lyrics-updates-list")
+            assert "[x] Alpha" in listing and "[x] Beta" in listing and "Gamma" not in listing
+            assert "+new words" in _text(app, "#lyrics-updates-detail")
+
+            await pilot.press("space")  # deselect Alpha
+            assert "[ ] Alpha" in _text(app, "#lyrics-updates-list")
+            await pilot.press("y")
+            assert "Apply 1 update(s)?" in _text(app, "#lyrics-updates-summary")
+            await pilot.press("y")
+            await app.screen._apply_worker.wait()
+            await pilot.pause()
+            assert [u.title for u in applied[0]] == ["Beta"]
+            assert "Updated 1" in _text(app, "#lyrics-updates-summary")
+            assert "Beta" not in _text(app, "#lyrics-updates-list")
+            await pilot.press("escape")
+            await pilot.pause()
+            assert closed == [True]
+
+    asyncio.run(scenario())

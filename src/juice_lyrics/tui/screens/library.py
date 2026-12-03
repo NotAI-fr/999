@@ -47,6 +47,7 @@ from ...services.library_duplicates import (
     DuplicateReport,
     detect_library_duplicates,
 )
+from .lyrics_updates import LyricsUpdatesDialog
 from ...services.missing_library import (
     CatalogueCoverage,
     MissingLibraryReport,
@@ -1804,6 +1805,7 @@ class LibraryMoreDialog(ModalScreen[str | None]):
 
     _OPTIONS = (
         ("a", "Issues"), ("d", "Duplicates"), ("g", "Missing Library"),
+        ("n", "Lyric updates"),
         ("e", "Metadata Repair"), ("v", "Verify Library"), ("b", "Backups"),
         ("p", "Player integration"), ("i", "Rebuild catalogue matches"),
         ("l", "Maintain lyrics"), ("u", "Unlock a manual catalogue choice"),
@@ -2219,6 +2221,7 @@ class LibraryScreen(HubScreen):
         if key is None:
             return
         if key == "a": self._open_issues()
+        elif key == "n": self._open_lyrics_updates()
         elif key == "d": self._open_duplicates()
         elif key == "g": self._open_missing_library()
         elif key == "e" and self.selected_track is not None: self._open_metadata_audit(self.selected_track)
@@ -2783,6 +2786,8 @@ class LibraryScreen(HubScreen):
             self._open_duplicates()
         elif event.key == "g":
             self._open_missing_library()
+        elif event.key == "n":
+            self._open_lyrics_updates()
         elif event.key == "e" and self.selected_track is not None:
             self._open_metadata_audit(self.selected_track)
         elif event.key == "m":
@@ -2861,6 +2866,19 @@ class LibraryScreen(HubScreen):
             ),
             self._lyrics_search_closed,
         )
+
+    def _open_lyrics_updates(self) -> None:
+        if self.snapshot is None:
+            self._set_status("Load the library before checking for lyric updates.", error=True)
+            return
+        self.app.push_screen(LyricsUpdatesDialog(self.settings, self.snapshot), self._lyrics_updates_closed)
+
+    def _lyrics_updates_closed(self, changed: bool | None) -> None:
+        if changed:
+            self._set_status("Lyric updates applied. Refreshing the Library…")
+            self.refresh_snapshot(identify=False)
+        else:
+            self._set_status("Lyric Updates closed. No files were changed.")
 
     def _lyrics_search_closed(self, reference: str | None) -> None:
         if reference is None:
