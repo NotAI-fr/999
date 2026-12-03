@@ -77,7 +77,7 @@ For a deterministic pipx installation that does not depend on the checkout
 after installation:
 
 ```bash
-pipx install --force "git+https://github.com/NotAI-fr/juice-lyrics.git@v2.0.0b3"
+pipx install --force "git+https://github.com/NotAI-fr/999.git@v2.0.0b3"
 hash -r
 command -v 999
 999 --version
