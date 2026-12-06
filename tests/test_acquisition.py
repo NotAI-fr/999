@@ -1303,3 +1303,116 @@ def test_state_synchronization_failure_marks_acquisition_item_failed(tmp_path, m
     assert loaded is not None
     assert loaded.items[0].state is AcquisitionState.FAILED
     assert "Failed to synchronize library state" in (loaded.items[0].error or "")
+
+
+def test_duplicate_ignores_non_audio_files_named_like_the_song(tmp_path):
+    (tmp_path / "Rental.lrc").write_text("[00:01.00] hi", encoding="utf-8")
+
+    item = AcquisitionItem(
+        identifier="rental",
+        title="Rental",
+        url="https://example.invalid/rental.mp3",
+        destination=tmp_path / "Rental.mp3",
+    )
+
+    assert find_duplicate(item) is None
+
+
+def test_duplicate_finds_same_filename_in_a_subfolder(tmp_path):
+    moved = tmp_path / "Era" / "Juice WRLD - Rental (prod. X).mp3"
+    moved.parent.mkdir()
+    moved.write_bytes(b"audio")
+
+    item = AcquisitionItem(
+        identifier="rental",
+        title="Rental",
+        url="https://example.invalid/rental.mp3",
+        destination=tmp_path / "Juice WRLD - Rental (prod. X).mp3",
+    )
+
+    match = find_duplicate(item, search_dir=tmp_path)
+    assert match is not None
+    assert match.path == moved
+    assert match.reason == "matching filename"
+
+
+def test_duplicate_can_reuse_one_library_scan(tmp_path):
+    from juice_lyrics.acquisition.duplicates import scan_library_files
+
+    (tmp_path / "Rental.mp3").write_bytes(b"audio")
+    files = scan_library_files(tmp_path)
+    (tmp_path / "Rental.mp3").unlink()
+
+    item = AcquisitionItem(
+        identifier="rental",
+        title="Rental",
+        url="https://example.invalid/rental.mp3",
+        destination=tmp_path / "other.mp3",
+    )
+
+    # The pre-scanned listing is used as-is rather than walking the tree again.
+    assert find_duplicate(item, search_dir=tmp_path, files=files) is not None
+
+
+def test_job_store_save_entry_keeps_queue_edits_made_during_a_download(tmp_path):
+    store = JobStore(tmp_path / "jobs.json")
+    first = _job_item(tmp_path, "One.mp3")
+    second = AcquisitionItem(
+        identifier="two",
+        title="Two",
+        url="https://example.invalid/two.mp3",
+        destination=tmp_path / "Two.mp3",
+    )
+    job = store.create([first, second])
+
+    # A running download holds its own copy of the job...
+    running = store.get(job.job_id)
+    # ...while the user removes the other song and adds a new job.
+    edited = store.get(job.job_id)
+    edited.items.pop(1)
+    store.save(edited)
+    other = store.create([second])
+
+    running.items[0].state = AcquisitionState.DOWNLOADING
+    running.items[0].bytes_written = 2
+    assert store.save_entry(running, 0) is True
+
+    stored = store.get(job.job_id)
+    assert [entry.item.identifier for entry in stored.items] == ["rental"]
+    assert stored.items[0].state is AcquisitionState.DOWNLOADING
+    assert store.get(other.job_id) is not None
+
+
+def test_job_store_save_entry_skips_removed_items(tmp_path):
+    store = JobStore(tmp_path / "jobs.json")
+    job = store.create([_job_item(tmp_path)])
+    running = store.get(job.job_id)
+    store.delete(job.job_id)
+
+    assert store.save_entry(running, 0) is False
+    assert store.get(job.job_id) is None
+
+
+def test_job_store_concurrent_writers_do_not_lose_jobs(tmp_path):
+    import threading
+
+    store = JobStore(tmp_path / "jobs.json")
+    job = store.create([_job_item(tmp_path)])
+    running = store.get(job.job_id)
+    stop = threading.Event()
+
+    def progress_saves():
+        while not stop.is_set():
+            running.items[0].bytes_written += 1
+            store.save_entry(running, 0)
+
+    worker = threading.Thread(target=progress_saves)
+    worker.start()
+    try:
+        created = [store.create([_job_item(tmp_path, f"song-{i}.mp3")]).job_id for i in range(30)]
+    finally:
+        stop.set()
+        worker.join()
+
+    stored_ids = {item.job_id for item in store.list()}
+    assert set(created) <= stored_ids

@@ -3,8 +3,9 @@ from __future__ import annotations
 import re
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, quote, unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
+from ..api.client import build_download_url
 from ..config.settings import DEFAULT_API_BASE
 from .models import AcquisitionItem
 
@@ -115,12 +116,7 @@ def resolve_resource(
     if raw_url is None:
         path_val = _first_value(resource, ("path", "file_path"))
         if path_val not in (None, ""):
-            path_str = str(path_val).strip()
-            parsed_path = urlparse(path_str)
-            if parsed_path.scheme in {"http", "https"} and parsed_path.netloc:
-                raw_url = path_str
-            else:
-                raw_url = f"{api_base.rstrip('/')}/files/download/?path={quote(path_str)}"
+            raw_url = build_download_url(api_base, str(path_val))
 
     if raw_url is None:
         raise ResourceResolutionError("Selected resource has no downloadable URL or path")
