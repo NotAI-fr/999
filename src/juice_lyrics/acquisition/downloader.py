@@ -119,7 +119,7 @@ def download_to(
         resume_from = partial.stat().st_size if policy.resume and partial.exists() else 0
         try:
             headers = {
-                "User-Agent": "juice-lyrics-acquisition/1.0",
+                "User-Agent": "999-acquisition/1.0",
                 "Accept": "audio/mpeg,application/octet-stream;q=0.9,*/*;q=0.1",
             }
             if resume_from > 0:

@@ -229,11 +229,14 @@ Future redesigns should build on these systems rather than replacing them.
 - Product name: `999`
 - Primary executable: `999`
 - Legacy compatibility executable: `juice-lyrics`
-- Python package: `juice_lyrics`
-- Distribution name: `juice-wrld-lyrics`
-- XDG storage namespace: `juice-lyrics`
+- Python package: `juice_lyrics` (internal only)
+- Distribution name: `999` (was `juice-wrld-lyrics` until 2026-12)
+- XDG storage namespace: `999` (was `juice-lyrics` until 2026-12)
 
 Both executable names call the same CLI implementation. Existing configuration,
-cache, state, queue records, and backups are not renamed or duplicated. Normal
+cache, state, queue records, and backups are never duplicated: a legacy
+`juice-lyrics` folder is renamed to `999` in place on first start, with a
+`juice-lyrics` symlink left so recorded paths still resolve. If the rename
+fails, the legacy folder keeps being used. Normal
 startup never rewrites rmpc configuration. Only explicit `999 rmpc setup` or
 the cancel-first **Library → Player → Set up rmpc** action may do that.

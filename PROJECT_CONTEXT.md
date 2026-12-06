@@ -20,13 +20,14 @@ XDG state. Tests use temporary HOME/XDG roots.
 ## Product identity
 
 - Product and primary executable: `999`
-- Legacy executable: `juice-lyrics`
-- Python package: `juice_lyrics`
-- Distribution: `juice-wrld-lyrics`
-- Existing storage namespace: `juice-lyrics`
+- Distribution: `999` (was `juice-wrld-lyrics`)
+- Storage namespace: `999` (was `juice-lyrics`)
+- Legacy executable: `juice-lyrics` (kept as an alias)
+- Python package: `juice_lyrics` (internal only)
 
-The internal and storage names intentionally remain stable. Do not create a
-second `999` state tree or silently migrate user data.
+Legacy `juice-lyrics` XDG folders are renamed to `999` in place on first start,
+with a symlink left at the old name. Never create a second state tree or copy
+user data.
 
 ## Product principles
 

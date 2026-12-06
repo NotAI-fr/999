@@ -19,7 +19,7 @@ def _pyproject() -> dict:
 def test_distribution_metadata_has_one_version_authority_and_current_entry_points():
     project = _pyproject()
 
-    assert project["project"]["name"] == "juice-wrld-lyrics"
+    assert project["project"]["name"] == "999"
     assert project["project"]["dynamic"] == ["version"]
     assert "version" not in project["project"]
     assert project["tool"]["setuptools"]["dynamic"]["version"] == {

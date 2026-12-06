@@ -64,16 +64,17 @@ rmpc, and recovery tooling with arrow/Enter navigation.
 
 ## Repository checkpoint
 
-- Repository: the current `juice-lyrics` checkout
+- Repository: `NotAI-fr/999`
 - Active product branch: `main`.
 - Accepted Lyrics Search history: `feature/lyrics-search` remains available
   temporarily as a reference branch.
 - Previous stable tag: `v1.4.0-backend-complete`
 - Product/primary executable: `999`
+- Distribution: `999` (was `juice-wrld-lyrics`)
+- XDG storage namespace: `999`; legacy `juice-lyrics` folders are renamed to
+  `999` on first start with a `juice-lyrics` symlink left behind
 - Compatibility executable: `juice-lyrics`
-- Python package: `juice_lyrics`
-- Distribution: `juice-wrld-lyrics`
-- XDG storage namespace: `juice-lyrics`
+- Python package: `juice_lyrics` (internal only)
 - Current recommended beta: `2.0.0b3`, annotated tag `v2.0.0b3` on the
   accepted `main` release commit, published as a GitHub pre-release.
 - Previous fallback: `2.0.0b2`, annotated tag `v2.0.0b2`, published as a
@@ -521,9 +522,12 @@ shell's completion directory and regenerate it after CLI upgrades.
 
 ## Packaging and clean installation
 
-The installable distribution remains `juice-wrld-lyrics`; its primary console
-script is `999`, the `juice-lyrics` console script remains a compatibility
-alias, and the import/XDG namespaces remain `juice_lyrics` and `juice-lyrics`.
+The installable distribution is `999` (renamed from `juice-wrld-lyrics`); its
+primary console script is `999` and the `juice-lyrics` console script remains a
+compatibility alias. XDG data lives under `999`; `config.settings.storage_dir`
+adopts a legacy `juice-lyrics` folder once by renaming it in place and leaving
+a symlink, and keeps using the legacy folder if the rename fails. The internal
+import package is still `juice_lyrics`.
 The package version has one code authority (`juice_lyrics.__version__`) and is
 resolved dynamically into wheel/sdist metadata. Current version `2.0.0b3` is
 published from `main` at tag `v2.0.0b3`; `v2.0.0b2` and `v2.0.0b1` remain
@@ -541,7 +545,9 @@ The recommended beta pipx install uses the immutable `v2.0.0b3` Git tag;
 branch is for users who want unreleased development code. Repeat an install
 command with `--force` to switch an installed snapshot. Editable installation
 is a development workflow only. Installing or uninstalling the distribution
-does not rename or intentionally delete existing `juice-lyrics` XDG user data.
+does not intentionally delete XDG user data. Users of the old
+`juice-wrld-lyrics` distribution run `pipx uninstall juice-wrld-lyrics` once
+before installing `999`.
 
 Acceptance also corrected Doctor's executable-location probe: an explicitly
 invoked isolated `999`/`juice-lyrics` script is now reported instead of a stale
@@ -640,7 +646,7 @@ advanced repair/recovery must not overwhelm normal use.
 ## Resume safely
 
 ```bash
-cd /path/to/juice-lyrics
+cd /path/to/999
 git switch main
 git status --short
 pytest -q

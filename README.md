@@ -48,7 +48,17 @@ pipx install --force "git+https://github.com/NotAI-fr/999.git@v2.0.0b1"
 Use `pipx install --force` with either command to switch between versions.
 Some pipx versions that use the `uv` backend do not replace an existing Git
 tag install in place. If pipx reports that it cannot switch, run
-`pipx uninstall juice-wrld-lyrics`, then install the other tag command.
+`pipx uninstall 999` (or `pipx uninstall juice-wrld-lyrics` for v2.0.0b3 and
+earlier, which still used the old name), then install the other tag command.
+If you installed 999 back when it was called `juice-wrld-lyrics`, remove that
+install once before installing a current build (your settings, library data
+and backups are kept):
+
+```bash
+pipx uninstall juice-wrld-lyrics
+pipx install "git+https://github.com/NotAI-fr/999.git"
+```
+
 For the newest unreleased code, install the moving `main` branch instead:
 
 ```bash
@@ -259,11 +269,11 @@ For deeper detail, see the [user guide](docs/USER_GUIDE.md),
 ## Uninstall
 
 ```bash
-pipx uninstall juice-wrld-lyrics
+pipx uninstall 999
 ```
 
 Uninstalling the pipx app removes the command and its isolated environment. It
-does not intentionally remove your music or normal `juice-lyrics` library,
+does not intentionally remove your music or your 999 library data,
 configuration, state, cache, or backups.
 
 ## Reporting bugs

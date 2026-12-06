@@ -47,7 +47,7 @@ def _retry_after(exc: HTTPError) -> float | None:
 def api_get(url: str, timeout: int) -> Any:
     """GET JSON, retrying briefly on rate limits, server errors and timeouts."""
 
-    request = Request(url, headers={"User-Agent": f"juice-lyrics/{__version__}", "Accept": "application/json"})
+    request = Request(url, headers={"User-Agent": f"999/{__version__}", "Accept": "application/json"})
     for attempt in range(API_RETRIES + 1):
         try:
             with urlopen(request, timeout=timeout) as response:
@@ -274,7 +274,7 @@ def get_cover_art(settings: Settings, media_path: str, *, refresh: bool = False)
             if existing.stat().st_size > 0:
                 return existing
     url = f"{settings.api_base.rstrip('/')}/files/cover-art/?path={quote(path_text)}"
-    request = Request(url, headers={"User-Agent": f"juice-lyrics/{__version__}", "Accept": "image/*"})
+    request = Request(url, headers={"User-Agent": f"999/{__version__}", "Accept": "image/*"})
     try:
         with urlopen(request, timeout=settings.timeout) as response:
             data = response.read(MAX_COVER_BYTES + 1)

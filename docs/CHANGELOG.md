@@ -6,6 +6,15 @@ published.
 
 ## [Unreleased]
 
+### Naming
+
+- Removed the remaining juice-wrld-lyrics naming. The pipx/pip distribution is
+  now `999` (`pipx uninstall juice-wrld-lyrics` once, then install again), and
+  data lives in `~/.config/999`, `~/.cache/999` and `~/.local/share/999`.
+  Existing `juice-lyrics` folders are renamed in place on first start, with a
+  `juice-lyrics` link left behind; nothing is copied or deleted. The
+  `juice-lyrics` command keeps working as an alias.
+
 ### Acquisition
 
 - Added session edits (all takes combined) and studio session files

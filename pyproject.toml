@@ -3,7 +3,7 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "juice-wrld-lyrics"
+name = "999"
 dynamic = ["version"]
 description = "999: a Juice WRLD music hub for Linux"
 readme = "README.md"
@@ -15,7 +15,7 @@ dependencies = [
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [
-  { name = "juice-wrld-lyrics contributors" }
+  { name = "999 contributors" }
 ]
 keywords = ["juice-wrld", "lyrics", "mp3", "flac", "m4a", "id3", "sylt", "uslt", "rmpc"]
 classifiers = [

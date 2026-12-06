@@ -7,10 +7,12 @@ the other `docs/` files for architecture, decisions, workflows, and UI detail.
 ## Identity and purpose
 
 - Product and primary command: `999`
-- Legacy command alias: `juice-lyrics`
-- Python package: `juice_lyrics`
-- Distribution: `juice-wrld-lyrics`
-- XDG storage namespace: `juice-lyrics` (do not rename or duplicate it)
+- Legacy command alias: `juice-lyrics` (keep it working)
+- Python package: `juice_lyrics` (internal only)
+- Distribution: `999` (was `juice-wrld-lyrics`)
+- XDG storage namespace: `999`. Legacy `juice-lyrics` folders are adopted by
+  an in-place rename plus symlink in `config.settings.storage_dir`; never
+  duplicate or copy user data, and keep that fallback working.
 - Current beta release: `2.0.0b3` / tag `v2.0.0b3`
 - Previous fallback releases: `2.0.0b2` and `2.0.0b1`
 - Active development branch: `main`

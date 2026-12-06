@@ -20,7 +20,7 @@ def notify_rmpc_index(paths:list[Path])->int:
 def patch_rmpc_config(config_path:Path,music_root:Path)->Path:
     if not config_path.exists(): raise RuntimeError(f"rmpc config not found: {config_path}")
     original=config_path.read_text(encoding="utf-8")
-    backup=config_path.with_name(f"{config_path.name}.juice-lyrics-{datetime.now().strftime('%Y%m%d-%H%M%S')}.bak")
+    backup=config_path.with_name(f"{config_path.name}.999-{datetime.now().strftime('%Y%m%d-%H%M%S')}.bak")
     shutil.copy2(config_path,backup)
     escaped=str(music_root).replace("\\","\\\\").replace('"','\\"')
     replacement=f'    lyrics_dir: Some("{escaped}"),'

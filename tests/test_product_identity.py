@@ -14,6 +14,7 @@ from juice_lyrics.config import settings as config_settings
 from juice_lyrics.identity import (
     DIST_NAME,
     LEGACY_COMMAND,
+    LEGACY_STORAGE_NAMESPACE,
     PRIMARY_COMMAND,
     PRODUCT_NAME,
     STORAGE_NAMESPACE,
@@ -33,8 +34,8 @@ def test_primary_and_legacy_console_scripts_share_one_cli_implementation():
     scripts = _project_scripts()
 
     assert PRODUCT_NAME == PRIMARY_COMMAND == "999"
-    assert LEGACY_COMMAND == STORAGE_NAMESPACE == "juice-lyrics"
-    assert DIST_NAME == "juice-wrld-lyrics"
+    assert DIST_NAME == STORAGE_NAMESPACE == "999"
+    assert LEGACY_COMMAND == LEGACY_STORAGE_NAMESPACE == "juice-lyrics"
     assert scripts[PRIMARY_COMMAND] == "juice_lyrics.cli:main"
     assert scripts[LEGACY_COMMAND] == scripts[PRIMARY_COMMAND]
 
@@ -106,7 +107,7 @@ def test_999_status_dispatch_works_with_an_isolated_empty_library(tmp_path, caps
     assert "Audio files:          0" in output
 
 
-def test_existing_juice_lyrics_config_and_storage_paths_remain_authoritative(
+def test_999_config_and_storage_paths_are_authoritative(
     tmp_path, monkeypatch
 ):
     config = tmp_path / ".config" / STORAGE_NAMESPACE / "config.toml"
@@ -139,3 +140,53 @@ def test_setup_help_keeps_config_and_rmpc_responsibilities_explicit():
     )
     assert parser.parse_args(["rmpc", "setup"]).action == "setup"
     assert parser.parse_args(["setup"]).command == "setup"
+
+
+def test_legacy_storage_folder_is_adopted_without_losing_data(tmp_path):
+    legacy = tmp_path / LEGACY_STORAGE_NAMESPACE
+    (legacy / "backups" / "20260101").mkdir(parents=True)
+    (legacy / "state.json").write_text('{"files": {}}', encoding="utf-8")
+
+    resolved = config_settings.storage_dir(tmp_path)
+
+    assert resolved == tmp_path / STORAGE_NAMESPACE
+    assert (resolved / "state.json").read_text(encoding="utf-8") == '{"files": {}}'
+    assert (resolved / "backups" / "20260101").is_dir()
+    # The old name still resolves to the same data for anything that recorded it.
+    assert legacy.is_symlink()
+    assert (legacy / "state.json").resolve() == (resolved / "state.json").resolve()
+    # Running again is a no-op.
+    assert config_settings.storage_dir(tmp_path) == resolved
+    assert legacy.is_symlink()
+
+
+def test_existing_999_folder_wins_and_legacy_folder_is_left_alone(tmp_path):
+    current = tmp_path / STORAGE_NAMESPACE
+    legacy = tmp_path / LEGACY_STORAGE_NAMESPACE
+    current.mkdir()
+    legacy.mkdir()
+    (legacy / "config.toml").write_text("old", encoding="utf-8")
+
+    assert config_settings.storage_dir(tmp_path) == current
+    assert not legacy.is_symlink()
+    assert (legacy / "config.toml").read_text(encoding="utf-8") == "old"
+
+
+def test_storage_dir_creates_nothing_on_a_fresh_install(tmp_path):
+    assert config_settings.storage_dir(tmp_path) == tmp_path / STORAGE_NAMESPACE
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_unmovable_legacy_folder_keeps_being_used(tmp_path, monkeypatch):
+    legacy = tmp_path / LEGACY_STORAGE_NAMESPACE
+    legacy.mkdir()
+    (legacy / "config.toml").write_text("kept", encoding="utf-8")
+
+    def refuse(*args, **kwargs):
+        raise PermissionError("read-only")
+
+    monkeypatch.setattr(config_settings.os, "rename", refuse)
+
+    assert config_settings.storage_dir(tmp_path) == legacy
+    assert (legacy / "config.toml").read_text(encoding="utf-8") == "kept"
+    assert not (tmp_path / STORAGE_NAMESPACE).exists()
