@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
+from pathlib import Path
 from typing import Any
 
 from rich.text import Text
@@ -26,6 +27,12 @@ from ...services.lyrics_updates import (
 
 LyricsUpdateCheckProvider = Callable[..., LyricsUpdateReport]
 LyricsUpdateApplyProvider = Callable[..., LyricsApplyResult]
+
+def _home(path: object) -> str:
+    text = str(path)
+    home = str(Path.home())
+    return "~" + text[len(home):] if text.startswith(home + "/") else text
+
 
 _KIND_LABEL = {
     LyricsUpdateKind.CHANGED: "changed",
@@ -104,12 +111,12 @@ class LyricsUpdatesDialog(ModalScreen[bool]):
                     yield Static("Checking…", id="lyrics-updates-list", markup=False)
                 with VerticalScroll(id="lyrics-updates-detail-scroll"):
                     yield Static(
-                        "Only songs with a confirmed catalogue match are checked. Nothing is changed until you apply.",
+                        "Songs are recognised by their site file name, or title and length. Nothing is changed until you apply.",
                         id="lyrics-updates-detail",
                         markup=False,
                     )
             yield Static(
-                "↑/↓ Select · Space Toggle · a All/none · y Apply selected · Esc Close",
+                "↑/↓ Select · Space Toggle · a All/none · y Apply selected · s Skipped songs · Esc Close",
                 id="lyrics-updates-help",
                 markup=False,
             )
@@ -193,6 +200,22 @@ class LyricsUpdatesDialog(ModalScreen[bool]):
             immediate=True,
         )
 
+    def _show_skipped(self) -> None:
+        report = self.report
+        assert report is not None
+        detail = self.query_one("#lyrics-updates-detail", Static)
+        if not report.skipped:
+            detail.update("No songs were skipped.")
+            return
+        text = Text()
+        text.append(f"{len(report.skipped)} skipped: not recognised in the catalogue\n", style="bold")
+        text.append("They are left alone so lyrics never go to the wrong song.\n\n", style="dim")
+        for skipped in report.skipped:
+            text.append(f"{skipped.reference}\n")
+            text.append(f"  {skipped.reason}\n", style="dim")
+        detail.update(text)
+        self.query_one("#lyrics-updates-detail-scroll", VerticalScroll).scroll_home(animate=False)
+
     @staticmethod
     def _detail_text(update: LyricsUpdate) -> Text:
         text = Text()
@@ -218,7 +241,7 @@ class LyricsUpdatesDialog(ModalScreen[bool]):
         self.index = min(self.index, max(0, len(self.updates) - 1))
         lines = [f"Updated {result.updated} · not updated {result.failed}"]
         if result.backup_path:
-            lines.append(f"Backup: {result.backup_path}")
+            lines.append(f"Originals backed up in {_home(result.backup_path)}")
         lines.extend(f"{'✓' if item.updated else '✗'} {item.path.name}: {item.message}" for item in result.items)
         lines.extend(result.warnings)
         if self.updates:
@@ -226,6 +249,11 @@ class LyricsUpdatesDialog(ModalScreen[bool]):
         else:
             self.query_one("#lyrics-updates-list", Static).update("All selected updates handled.")
         self._set_summary(lines[0] + (f" · {lines[1]}" if result.backup_path else ""))
+        if result.backup_path:
+            self.app.notify(
+                f"Originals backed up in {_home(result.backup_path)} (restore from Library → x More → b Backups).",
+                timeout=12,
+            )
         self.query_one("#lyrics-updates-detail", Static).update("\n".join(lines))
 
     # -- keys ----------------------------------------------------------------
@@ -249,6 +277,8 @@ class LyricsUpdatesDialog(ModalScreen[bool]):
             self.dismiss(self.changed_files)
         elif key == "question_mark":
             self.app.action_show_help()
+        elif key == "s" and self.report is not None and not self.busy:
+            self._show_skipped()
         elif self.busy or not self.updates:
             pass
         elif key in {"down", "j"}:

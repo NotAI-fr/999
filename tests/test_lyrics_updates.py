@@ -396,3 +396,44 @@ def test_check_skips_songs_it_cannot_recognise_with_certainty(tmp_path):
     report = check_lyrics_updates(Settings(music_dir=root), snapshot=LibrarySnapshot(root, True, (track,)), dependencies=deps)
     assert report.identified_tracks == 0 and report.unidentified_tracks == 1 and not report.updates
     assert "1 skipped: not recognised in the catalogue" in report.summary
+
+
+def test_report_lists_skipped_songs_with_a_reason_and_cli_shows_them(tmp_path, monkeypatch, capsys):
+    root = tmp_path / "music"
+    song = _mp3(root / "Purple Potion.mp3")
+    deps = _deps({})
+    deps.page_fetcher = _catalogue_pages(dict(_record(1, name="Other"), path="Compilation/Other.mp3", length="0:01"))
+    report = check_lyrics_updates(
+        Settings(music_dir=root), snapshot=LibrarySnapshot(root, True, (_track(song, root, None),)), dependencies=deps
+    )
+    [skipped] = report.skipped
+    assert skipped.reference == "Purple Potion.mp3"
+    assert "no site song has this file name" in skipped.reason
+
+    from juice_lyrics import cli, cli_lyrics_updates
+
+    monkeypatch.setattr(cli_lyrics_updates, "check_lyrics_updates", lambda settings, progress=None: report)
+    assert cli.main(["--path", str(root), "lyrics-updates", "--skipped"]) == 0
+    out = capsys.readouterr().out
+    assert "Purple Potion.mp3" in out and "no site song has this file name" in out
+
+
+def test_unrecognised_session_edit_is_checked_through_the_session_listing(tmp_path):
+    from juice_lyrics.services.session_media import SessionAsset, SessionAssetKind
+
+    root = tmp_path / "music"
+    song = _mp3(root / "Bout That [Session Edit].mp3", lrc=None)
+    deps = _deps({})
+    deps.page_fetcher = _catalogue_pages(
+        dict(_record(5, name="Bout That"), path="Compilation/Bout That.mp3", length="9:00", era={"name": "JUTE"})
+    )
+    deps.session_assets_loader = lambda settings: [SessionAsset(
+        SessionAssetKind.EDIT, "Bout That [Session Edit].mp3",
+        "Session Edits/1. JUICED UP THE EP (Sessions)/Bout That [Session Edit].mp3", 1, "1. JUICED UP THE EP (Sessions)")]
+    deps.era_loader = lambda settings: {"JUTE": "JUICED UP THE EP"}
+    report = check_lyrics_updates(
+        Settings(music_dir=root), snapshot=LibrarySnapshot(root, True, (_track(song, root, None),)), dependencies=deps
+    )
+    assert report.unidentified_tracks == 0 and report.recognised_tracks == 1
+    [update] = report.updates
+    assert update.song_id == "5" and update.identity_method == "session edit"

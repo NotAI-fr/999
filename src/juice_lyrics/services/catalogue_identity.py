@@ -187,6 +187,52 @@ class CatalogueIndex:
         record = _pick(list(found.values()))
         return CatalogueMatch(record, IDENTITY_BY_TITLE) if record is not None else None
 
+    def explain(
+        self,
+        path: Path,
+        *,
+        titles: Sequence[str] = (),
+        duration: float | None,
+        tolerance: float,
+    ) -> str:
+        """Say in plain words why :meth:`identify` did not recognise a file."""
+
+        def seconds(value: float | None) -> str:
+            if value is None:
+                return "unknown length"
+            whole = int(round(value))
+            return f"{whole // 60}:{whole % 60:02d}"
+
+        def describe(song_ids: Iterable[str]) -> str:
+            shown = []
+            for song_id in list(song_ids)[:4]:
+                record = self.records[song_id]
+                shown.append(f"{record.get('name') or '?'} (id {song_id}, {seconds(_record_seconds(record))})")
+            return "; ".join(shown)
+
+        local = f"your file is {seconds(duration)}"
+        ids = list(dict.fromkeys(self._by_filename.get(filename_key(path.name), ())))
+        if len(ids) == 1:
+            return f"site file with this name has a different length: {describe(ids)}, {local}"
+        if ids:
+            return f"{len(ids)} site songs share this file name and length does not single one out: {describe(ids)}; {local}"
+        if duration is None:
+            return "no site file has this name, and the length of your file could not be read"
+        candidates: dict[str, None] = {}
+        for title in dict.fromkeys([path.stem, *titles]):
+            key = title_key(title)
+            for song_id in self._by_title.get(key, ()) if key else ():
+                candidates[song_id] = None
+        if not candidates:
+            return "no site song has this file name, title or other name"
+        agreeing = [
+            song_id for song_id in candidates
+            if _duration_agrees(duration, _record_seconds(self.records[song_id]), tolerance)
+        ]
+        if not agreeing:
+            return f"same title on the site but no length match: {describe(candidates)}; {local}"
+        return f"title fits more than one site song (or a different version/variant): {describe(agreeing)}; {local}"
+
     def _by_hosted_filename(self, path: Path, duration: float | None, tolerance: float) -> CatalogueMatch | None:
         ids = list(dict.fromkeys(self._by_filename.get(filename_key(path.name), ())))
         if not ids:
@@ -260,3 +306,57 @@ def load_catalogue_records(
             break
         page += 1
     return records, requests
+
+
+IDENTITY_BY_SESSION_EDIT = "session edit"
+
+
+def identify_session_edit(
+    index: CatalogueIndex,
+    path: Path,
+    session_assets: Sequence[Any],
+    eras: Mapping[str, str],
+) -> CatalogueMatch | None:
+    """Recognise a downloaded session edit by its hosted file name.
+
+    Session edits live outside the song catalogue (``Session Edits/<era>/``).
+    The file name must equal exactly one hosted session edit, and exactly one
+    catalogue song must claim that file the same way Browse pairs songs with
+    session media (title, version and era).
+    """
+
+    from .session_media import SessionAssetKind, SessionIndex, match_song
+
+    key = filename_key(path.name)
+    assets = [
+        asset for asset in session_assets
+        if getattr(asset, "kind", None) is SessionAssetKind.EDIT and filename_key(asset.name) == key
+    ]
+    if len(assets) != 1:
+        return None
+    asset = assets[0]
+    single = SessionIndex((asset,))
+    stem_key = title_key(asset.stem)
+    owners: dict[str, Mapping[str, Any]] = {}
+    for song_id, record in index.records.items():
+        names = _record_names(record)
+        if not any(title_key(name) == stem_key for name in names):
+            continue
+        era = record.get("era")
+        era_name = str(era.get("name") or "") if isinstance(era, Mapping) else str(era or "")
+        media = match_song(
+            single,
+            title=str(record.get("name") or ""),
+            alternate_titles=names[1:],
+            era=eras.get(era_name, era_name) or None,
+        )
+        if media.edits:
+            owners[song_id] = record
+    # The same song can be listed again as a recording-session entry without
+    # lyrics; only entries that carry lyrics can be the source of an update.
+    with_lyrics = [
+        record for record in owners.values()
+        if str(record.get("synced_lyrics") or "").strip() or str(record.get("lyrics") or "").strip()
+    ]
+    record = _pick(with_lyrics)
+    return CatalogueMatch(record, IDENTITY_BY_SESSION_EDIT) if record is not None else None

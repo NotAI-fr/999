@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from pathlib import Path
 
 from .config.settings import Settings
 from .services.lyrics_updates import (
@@ -36,6 +37,11 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     )
     parser.add_argument("--apply", action="store_true", help="Write the updates (backups are made first).")
     parser.add_argument("--yes", action="store_true", help="With --apply, do not ask for confirmation.")
+    parser.add_argument(
+        "--skipped",
+        action="store_true",
+        help="List the songs that could not be recognised in the catalogue, with the reason for each.",
+    )
 
 
 def _progress(enabled: bool):
@@ -55,6 +61,16 @@ def _matches(update: LyricsUpdate, filters: list[str]) -> bool:
         return True
     haystack = f"{update.title} {update.reference}".casefold()
     return any(value.casefold() in haystack for value in filters)
+
+
+def _matches_text(text: str, filters: list[str]) -> bool:
+    return not filters or any(value.casefold() in text.casefold() for value in filters)
+
+
+def _home(path: object) -> str:
+    text = str(path)
+    home = str(Path.home())
+    return "~" + text[len(home):] if text.startswith(home + "/") else text
 
 
 def command_lyrics_updates(args: argparse.Namespace, settings: Settings, use_color: bool) -> int:
@@ -101,6 +117,12 @@ def command_lyrics_updates(args: argparse.Namespace, settings: Settings, use_col
             f"\n{report.unidentified_tracks} track(s) were skipped because they could not be recognised"
             " in the catalogue with certainty (lyrics are never written to a song that might be wrong)."
         )
+        if getattr(args, "skipped", False):
+            for skipped in report.skipped:
+                if _matches_text(f"{skipped.reference}", args.only):
+                    print(f"  - {skipped.reference}\n      {skipped.reason}")
+        else:
+            print("Run `999 lyrics-updates --skipped` to see which ones and why.")
 
     if not updates:
         return 0
@@ -124,7 +146,8 @@ def command_lyrics_updates(args: argparse.Namespace, settings: Settings, use_col
         print(f"  {mark} {item.path.name}: {item.message}")
     print(f"\nUpdated {result.updated}, not updated {result.failed}.")
     if result.backup_path:
-        print(f"Backup: {result.backup_path}")
+        print(f"Originals backed up in: {_home(result.backup_path)}")
+        print("(999 keeps the newest 10 backups; restore one from Library → x More → b Backups.)")
     for warning in result.warnings:
         print(f"Warning: {warning}")
     return 0 if not result.failed else 1
