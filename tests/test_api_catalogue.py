@@ -93,3 +93,73 @@ def test_api_metadata_shapes_and_era_pagination(tmp_path, monkeypatch):
     assert categories["categories"][1] == {"value": "unreleased", "label": "Unreleased"}
     assert [(era["id"], era["name"]) for era in eras] == [(109, "WOD"), (110, "DRFL"), (130, "DRFL (TV)")]
     assert len([url for url in urls if "/eras/" in url]) == 2
+
+
+def test_expired_cache_is_used_when_the_api_is_unreachable(tmp_path, monkeypatch):
+    import os
+    import time as _time
+
+    monkeypatch.setattr(client, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(client.time, "sleep", lambda seconds: None)
+    settings = Settings(music_dir=tmp_path, delay=0)
+    monkeypatch.setattr(client, "api_get", lambda url, timeout: {"count": 1, "results": [{"id": 1}]})
+    assert client.search_songs(settings, "Rental")["count"] == 1
+
+    for path in tmp_path.iterdir():
+        old = _time.time() - 10 * 24 * 3600
+        os.utime(path, (old, old))
+
+    def offline(url, timeout):
+        raise RuntimeError("Could not reach the Juice WRLD API: offline")
+
+    monkeypatch.setattr(client, "api_get", offline)
+    assert client.search_songs(settings, "Rental")["results"] == [{"id": 1}]
+
+
+def test_api_get_retries_rate_limits_then_succeeds(monkeypatch):
+    from urllib.error import HTTPError
+
+    calls = []
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self):
+            return b'{"ok": true}'
+
+    def fake_urlopen(request, timeout):
+        calls.append(request.full_url)
+        if len(calls) == 1:
+            raise HTTPError(request.full_url, 429, "Too Many Requests", {}, None)
+        return Response()
+
+    monkeypatch.setattr(client, "urlopen", fake_urlopen)
+    monkeypatch.setattr(client.time, "sleep", lambda seconds: None)
+
+    assert client.api_get("https://example.invalid/songs/", 5) == {"ok": True}
+    assert len(calls) == 2
+
+
+def test_api_get_does_not_retry_not_found(monkeypatch):
+    from urllib.error import HTTPError
+
+    calls = []
+
+    def fake_urlopen(request, timeout):
+        calls.append(1)
+        raise HTTPError(request.full_url, 404, "Not Found", {}, None)
+
+    monkeypatch.setattr(client, "urlopen", fake_urlopen)
+    monkeypatch.setattr(client.time, "sleep", lambda seconds: None)
+
+    try:
+        client.api_get("https://example.invalid/songs/1/", 5)
+    except RuntimeError as exc:
+        assert "404" in str(exc)
+    else:
+        raise AssertionError("expected an error")
+    assert calls == [1]

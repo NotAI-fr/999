@@ -294,7 +294,13 @@ def _app(tmp_path: Path, snapshot_provider, preview_provider=None, **providers) 
 
 
 def _text(app: JuiceLyricsApp, selector: str) -> str:
-    return str(app.query_one(selector).render())
+    widget = app.query_one(selector)
+    content = getattr(widget, "content", None)
+    if content is None:
+        content = getattr(widget, "renderable", None)
+    # Static.render() returns a RichVisual whose repr is truncated, so read the
+    # widget's content directly to get the full plain text.
+    return str(content) if content is not None else str(widget.render())
 
 
 async def _open_library(app: JuiceLyricsApp, pilot):

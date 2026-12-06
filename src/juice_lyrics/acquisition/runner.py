@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import hashlib
+import time
 from pathlib import Path
 from typing import Callable, Any
 
@@ -32,6 +33,18 @@ class AcquisitionRunSummary:
 
 
 ItemProgressCallback = Callable[[int, int, int, int | None], None]
+
+# Byte progress is only informational, so write it to disk at most this often.
+# State changes (resolved, failed, complete) are always saved immediately.
+PROGRESS_SAVE_INTERVAL = 1.0
+
+
+def _persist_entry(store: JobStore, job: AcquisitionJob, index: int) -> None:
+    save_entry = getattr(store, "save_entry", None)
+    if save_entry is not None:
+        save_entry(job, index)
+    else:
+        store.save(job)
 PostprocessCallback = Callable[[AcquisitionResult], Any]
 
 
@@ -122,12 +135,12 @@ def run_job(
                 if postprocess is not None:
                     postprocess(result)
                 job.record_result(index, result)
-                store.save(job)
+                _persist_entry(store, job, index)
             except AcquisitionPostProcessingError as exc:
                 _record_postprocessing_failure(entry, exc)
                 entry.error = f"Post-processing retry from existing finalized file failed: {entry.error}"
                 job.touch()
-                store.save(job)
+                _persist_entry(store, job, index)
             except Exception as exc:
                 entry.state = AcquisitionState.FAILED
                 entry.error = f"Post-processing retry from existing finalized file failed: {exc}"
@@ -135,7 +148,7 @@ def run_job(
                 entry.retry_file_size = None
                 entry.retry_file_sha256 = None
                 job.touch()
-                store.save(job)
+                _persist_entry(store, job, index)
             continue
 
         entry.error = None
@@ -145,7 +158,7 @@ def run_job(
         entry.state = AcquisitionState.CHECKING_EXISTING
         entry.resumed = False
         job.touch()
-        store.save(job)
+        _persist_entry(store, job, index)
 
         try:
             duplicate = find_duplicate(entry.item)
@@ -155,17 +168,23 @@ def run_job(
                 entry.error = None
                 entry.failure_stage = None
                 job.touch()
-                store.save(job)
+                _persist_entry(store, job, index)
                 continue
 
             entry.state = AcquisitionState.RESOLVED
             job.touch()
-            store.save(job)
+            _persist_entry(store, job, index)
+
+            last_progress_save = 0.0
 
             def item_progress(written: int, remote_total: int | None) -> None:
+                nonlocal last_progress_save
                 entry.bytes_written = written
-                job.touch()
-                store.save(job)
+                now = time.monotonic()
+                if now - last_progress_save >= PROGRESS_SAVE_INTERVAL:
+                    last_progress_save = now
+                    job.touch()
+                    _persist_entry(store, job, index)
                 report(index, written, remote_total)
 
             result: AcquisitionResult = download_to(
@@ -181,7 +200,7 @@ def run_job(
                     entry.resumed = result.resumed
                     _record_postprocessing_failure(entry, exc)
                     job.touch()
-                    store.save(job)
+                    _persist_entry(store, job, index)
                     continue
                 except Exception as exc:
                     entry.state = AcquisitionState.FAILED
@@ -192,10 +211,10 @@ def run_job(
                     entry.retry_file_size = None
                     entry.retry_file_sha256 = None
                     job.touch()
-                    store.save(job)
+                    _persist_entry(store, job, index)
                     continue
             job.record_result(index, result)
-            store.save(job)
+            _persist_entry(store, job, index)
         except Exception as exc:  # keep one bad item from killing the whole job
             entry.state = AcquisitionState.FAILED
             entry.error = str(exc)
@@ -203,7 +222,7 @@ def run_job(
             entry.retry_file_size = None
             entry.retry_file_sha256 = None
             job.touch()
-            store.save(job)
+            _persist_entry(store, job, index)
 
     return _summary(job)
 

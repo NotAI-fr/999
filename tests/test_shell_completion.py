@@ -116,8 +116,10 @@ def test_completion_command_skips_settings_state_and_catalogue(shell, tmp_path, 
         "load_settings",
         lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("settings loaded")),
     )
+    import juice_lyrics.api.client as api_client
+
     monkeypatch.setattr(
-        cli,
+        api_client,
         "api_get",
         lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("catalogue accessed")),
     )
