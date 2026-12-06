@@ -1297,6 +1297,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("tui", help="Launch the 999 terminal interface.")
 
+    from .cli_lyrics_updates import add_parser as _add_lyrics_updates_parser
+    _add_lyrics_updates_parser(sub)
+
     search = sub.add_parser("search", help="Search the public Juice WRLD song catalogue.")
     search.add_argument("query")
     search.add_argument("--category")
@@ -1406,6 +1409,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "doctor": return command_doctor(args, settings, use_color)
         if args.command == "guide": return command_guide()
         if args.command == "tui": return command_tui(settings)
+        if args.command == "lyrics-updates":
+            from .cli_lyrics_updates import command_lyrics_updates
+            return command_lyrics_updates(args, settings, use_color)
         if args.command == "search": return command_search(args, settings, use_color)
         if args.command == "info": return command_info(args, settings, use_color)
         if args.command == "acquire": return command_acquire(args, settings, use_color)

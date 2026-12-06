@@ -2264,3 +2264,26 @@ def test_identity_rebuild_is_cancel_first_and_executes_off_event_loop(tmp_path):
     asyncio.run(scenario())
     assert plan_threads and all(thread != main_thread for thread in plan_threads)
     assert execution_threads and all(thread != main_thread for thread in execution_threads)
+
+
+def test_n_opens_lyric_updates_without_api_calls_for_unidentified_tracks(tmp_path):
+    root = tmp_path / "music"
+
+    async def scenario():
+        app = _app(
+            tmp_path,
+            lambda settings: _snapshot(root, _track(root, "Unknown.mp3", matched=False)),
+        )
+        async with app.run_test(size=(120, 40)) as pilot:
+            screen = await _open_library(app, pilot)
+            await pilot.press("n")
+            await pilot.pause()
+            assert app.screen.__class__.__name__ == "LyricsUpdatesDialog"
+            await app.screen._check_worker.wait(); await pilot.pause()
+            summary = _text(app, "#lyrics-updates-summary")
+            assert "0 update(s) available" in summary and "1 unidentified skipped" in summary
+            await pilot.press("escape"); await pilot.pause()
+            assert app.screen is screen
+            assert "No files were changed" in _text(app, "#library-status")
+
+    asyncio.run(scenario())
