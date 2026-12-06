@@ -86,6 +86,7 @@ def _deps(records: dict[int, dict], calls: list | None = None, **overrides) -> L
             raise RuntimeError("API returned HTTP 404: Not Found")
         return records[song_id]
 
+    overrides.setdefault("page_fetcher", lambda settings, query, **kwargs: {"count": 0, "next": None, "results": []})
     return LyricsUpdateDependencies(song_fetcher=fetch, sleeper=lambda _: None, **overrides)
 
 
@@ -313,9 +314,85 @@ def test_cli_previews_by_default_and_applies_filtered_selection_with_yes(tmp_pat
 
     assert cli.main(["--path", str(tmp_path / "music"), "lyrics-updates", "--diff"]) == 0
     out = capsys.readouterr().out
-    assert "2 update(s) available" in out and "+b" in out and "No files changed" in out
+    assert "2 updates available" in out and "+b" in out and "No files changed" in out
     assert not applied
 
     assert cli.main(["--path", str(tmp_path / "music"), "lyrics-updates", "--apply", "--yes", "--only", "beta"]) == 0
     assert [u.title for u in applied[0]] == ["Beta"]
     assert "Updated 1" in capsys.readouterr().out
+
+
+# --------------------------------------------------------------------------
+# Plain -> synced upgrades
+
+
+def test_plain_mp3_gets_synced_upgrade_when_site_adds_timing(tmp_path):
+    song = _mp3(tmp_path / "Song.mp3", synced=None, plain="I still see your shadows\nin my room", lrc=None)
+    kind, details = compare_track(song, _record())
+    assert kind is LyricsUpdateKind.SYNCED and details["embedded_changed"] and details["lrc_changed"]
+
+
+def test_plain_mp3_with_changed_words_and_new_timing_is_still_an_upgrade(tmp_path):
+    song = _mp3(tmp_path / "Song.mp3", synced=None, plain="old words\nin my room", lrc=None)
+    kind, details = compare_track(song, _record(lyrics=""))
+    assert kind is LyricsUpdateKind.SYNCED
+    assert "+I still see your shadows" in details["diff"]
+
+
+def test_plain_flac_gets_synced_upgrade_as_lrc(tmp_path):
+    song = _flac(tmp_path / "Rental.flac", "I still see your shadows\nin my room")
+    kind, details = compare_track(song, _record())
+    assert kind is LyricsUpdateKind.SYNCED and details["lrc_changed"]
+
+
+# --------------------------------------------------------------------------
+# Recognising songs that have no stored identity (for example edited tags)
+
+
+def _catalogue_pages(*records):
+    def fetch(settings, query, *, page, page_size, refresh):
+        return {"count": len(records), "next": None, "results": list(records)}
+
+    return fetch
+
+
+def test_check_recognises_edited_files_by_site_filename_and_apply_records_identity(tmp_path):
+    root = tmp_path / "music"
+    song = _mp3(root / "Unreleased" / "24 Hours.mp3", synced=None, plain="I still see your shadows\nin my room", lrc=None)
+    state_file = tmp_path / "state.json"
+    # 999 downloaded it, then the tags were edited: the stored hash no longer matches.
+    state_file.write_text(json.dumps({"files": {"Unreleased/24 Hours.mp3": {"sha256": "old", "song_id": 1}}}), encoding="utf-8")
+    track = _track(song, root, None)
+    record = dict(_record(94760, name="24 Hours"), path="Compilation/2. Unreleased/24 Hours.mp3", length="0:01")
+    decoy = dict(_record(5, name="24 Hours (Remix)"), path="Compilation/24 Hours (Remix).mp3", length="0:01")
+    deps = _backup_deps(tmp_path, {})
+    deps.page_fetcher = _catalogue_pages(record, decoy)
+    settings = Settings(music_dir=root)
+
+    report = check_lyrics_updates(settings, snapshot=LibrarySnapshot(root, True, (track,)), state_file=state_file, dependencies=deps)
+    assert report.identified_tracks == 1 and report.unidentified_tracks == 0 and report.recognised_tracks == 1
+    [update] = report.actionable
+    assert update.song_id == "94760" and update.kind is LyricsUpdateKind.SYNCED
+    assert update.identity_method == "catalogue filename"
+
+    result = apply_lyrics_updates(settings, report.actionable, state_file=state_file, dependencies=deps)
+    assert result.updated == 1
+    entry = json.loads(state_file.read_text(encoding="utf-8"))["files"]["Unreleased/24 Hours.mp3"]
+    assert entry["song_id"] == 94760 and entry["api_name"] == "24 Hours"
+    assert entry["sha256"] == sha256_file(song) and entry["identity_source"] == "catalogue filename"
+    assert song.with_suffix(".lrc").is_file()
+
+
+def test_check_skips_songs_it_cannot_recognise_with_certainty(tmp_path):
+    root = tmp_path / "music"
+    song = _mp3(root / "Lucid Dreams (Edited).mp3")
+    track = _track(song, root, None)
+    records = (
+        dict(_record(1, name="Lucid Dreams"), path="Compilation/Lucid Dreams.mp3", length="0:01"),
+        dict(_record(2, name="lucid dreams (forget me)", synced="[00:01.00] other words"), path="Compilation/lucid dreams (forget me).mp3", length="0:01"),
+    )
+    deps = _deps({})
+    deps.page_fetcher = _catalogue_pages(*records)
+    report = check_lyrics_updates(Settings(music_dir=root), snapshot=LibrarySnapshot(root, True, (track,)), dependencies=deps)
+    assert report.identified_tracks == 0 and report.unidentified_tracks == 1 and not report.updates
+    assert "1 skipped: not recognised in the catalogue" in report.summary

@@ -40,7 +40,9 @@ from ..state import (
     sha256_file,
     write_state_file,
 )
+from .catalogue_identity import CatalogueIndex, load_catalogue_records
 from .library_status import LibrarySnapshot, LibraryTrack, get_library_snapshot
+from .manual_identity import IDENTITY_LOCK_FIELD, IDENTITY_SOURCE_FIELD
 
 # Fetching one song costs one request; one catalogue page holds up to
 # ``CATALOGUE_PAGE_SIZE`` songs. Up to this many identified songs, per-song
@@ -54,6 +56,7 @@ class LyricsUpdateKind(str, Enum):
     CHANGED = "changed"  # lyric text differs
     TIMING = "timing"  # same words, corrected timestamps
     ADDED = "added"  # the site now has lyrics this file does not
+    SYNCED = "synced"  # the site replaced plain lyrics with synced (timed) lyrics
     CURRENT = "current"
     NO_SITE_LYRICS = "no_site_lyrics"  # nothing to apply; local lyrics kept
     NOT_IN_CATALOGUE = "not_in_catalogue"
@@ -61,7 +64,12 @@ class LyricsUpdateKind(str, Enum):
 
     @property
     def actionable(self) -> bool:
-        return self in {LyricsUpdateKind.CHANGED, LyricsUpdateKind.TIMING, LyricsUpdateKind.ADDED}
+        return self in {
+            LyricsUpdateKind.CHANGED,
+            LyricsUpdateKind.TIMING,
+            LyricsUpdateKind.ADDED,
+            LyricsUpdateKind.SYNCED,
+        }
 
 
 SyncedLines = tuple[tuple[str, int], ...]
@@ -88,6 +96,9 @@ class LyricsUpdate:
     content_fingerprint: tuple[int, ...] | None = None
     sidecar_fingerprint: tuple[int, ...] | None = None
     error: str | None = None
+    # How the song was recognised when the Library had no stored identity
+    # (for example after its tags were edited); None when it already had one.
+    identity_method: str | None = None
 
     @property
     def actionable(self) -> bool:
@@ -98,6 +109,8 @@ class LyricsUpdate:
         parts: list[str] = []
         if self.kind is LyricsUpdateKind.ADDED:
             parts.append("lyrics now available")
+        elif self.kind is LyricsUpdateKind.SYNCED:
+            parts.append("synced lyrics now available")
         if self.lines_added or self.lines_removed:
             parts.append(f"+{self.lines_added}/-{self.lines_removed} lines")
         if self.timing_changes:
@@ -116,6 +129,7 @@ class LyricsUpdateReport:
     requests: int
     strategy: str
     warnings: tuple[str, ...] = ()
+    recognised_tracks: int = 0  # identified during this check (no stored identity)
 
     @property
     def actionable(self) -> tuple[LyricsUpdate, ...]:
@@ -126,11 +140,19 @@ class LyricsUpdateReport:
 
     @property
     def summary(self) -> str:
-        return (
-            f"{len(self.actionable)} update(s) available · {self.count(LyricsUpdateKind.CURRENT)} up to date · "
-            f"{self.count(LyricsUpdateKind.FAILED) + self.count(LyricsUpdateKind.NOT_IN_CATALOGUE)} not checked · "
-            f"{self.unidentified_tracks} unidentified skipped"
-        )
+        parts = [
+            f"{len(self.actionable)} update{'s' if len(self.actionable) != 1 else ''} available",
+            f"{self.count(LyricsUpdateKind.CURRENT)} up to date",
+        ]
+        no_site = self.count(LyricsUpdateKind.NO_SITE_LYRICS)
+        if no_site:
+            parts.append(f"{no_site} without lyrics on the site")
+        failed = self.count(LyricsUpdateKind.FAILED) + self.count(LyricsUpdateKind.NOT_IN_CATALOGUE)
+        if failed:
+            parts.append(f"{failed} could not be checked")
+        if self.unidentified_tracks:
+            parts.append(f"{self.unidentified_tracks} skipped: not recognised in the catalogue")
+        return " · ".join(parts)
 
 
 @dataclass(frozen=True, slots=True)
@@ -295,12 +317,14 @@ def compare_track(path: Path, record: Mapping[str, Any]) -> tuple[LyricsUpdateKi
 
     if not old_lines and not embedded_present:
         kind = LyricsUpdateKind.ADDED
+    elif synced and not old_timed:
+        # The file only has plain lyrics (or none timed) and the site now has
+        # synced lyrics: an upgrade, whether or not the words changed too.
+        kind = LyricsUpdateKind.SYNCED
     elif sidecar is None and synced and not embedded_changed:
         kind = LyricsUpdateKind.ADDED  # only the .lrc is missing
     elif added or removed:
         kind = LyricsUpdateKind.CHANGED
-    elif synced and not old_timed:
-        kind = LyricsUpdateKind.ADDED  # same words, timing newly available
     else:
         kind = LyricsUpdateKind.TIMING
     return kind, {
@@ -415,7 +439,14 @@ def check_lyrics_updates(
     dependencies: LyricsUpdateDependencies | None = None,
     progress: ProgressCallback | None = None,
 ) -> LyricsUpdateReport:
-    """Compare every identified local track with the catalogue. Never writes."""
+    """Compare every recognisable local track with the catalogue. Never writes.
+
+    Tracks with a stored catalogue identity are checked directly. Tracks
+    without one (never identified, or whose tags were edited since) are
+    recognised against the whole catalogue by their hosted filename, or by
+    title plus length; see :mod:`catalogue_identity`. Anything that does not
+    point at exactly one song is skipped.
+    """
 
     dependencies = dependencies or LyricsUpdateDependencies()
     if snapshot is None:
@@ -427,26 +458,74 @@ def check_lyrics_updates(
         selected = {Path(path).resolve() for path in selected_paths}
         tracks = [track for track in tracks if track.path.resolve() in selected]
     identified = [track for track in tracks if track.catalogue_id is not None]
-    unidentified = len(tracks) - len(identified)
+    unknown = [track for track in tracks if track.catalogue_id is None]
+    warnings = list(snapshot.warnings)
 
-    records, errors, requests, strategy = fetch_song_records(
-        settings,
-        [str(track.catalogue_id) for track in identified],
-        dependencies=dependencies,
-        progress=progress,
-    )
+    song_ids: dict[Path, str] = {track.path: str(track.catalogue_id) for track in identified}
+    methods: dict[Path, str] = {}
+    records: dict[str, Mapping[str, Any]] = {}
+    errors: dict[str, str] = {}
+    requests = 0
+    strategy = "per-song"
 
+    if unknown:
+        # Recognising songs needs the whole catalogue; the same walk then
+        # supplies fresh records for the already-identified songs too.
+        strategy = "full catalogue"
+        try:
+            catalogue, requests = load_catalogue_records(
+                settings, page_fetcher=dependencies.page_fetcher, progress=progress
+            )
+        except Exception as exc:
+            catalogue = []
+            warnings.append(f"Could not read the catalogue to recognise songs: {str(exc) or type(exc).__name__}")
+        index = CatalogueIndex(catalogue)
+        records = dict(index.records)
+        tolerance = float(getattr(settings, "duration_tolerance", 3.0) or 3.0)
+        for position, track in enumerate(unknown, start=1):
+            if progress:
+                progress("Recognising songs", position, len(unknown))
+            if not index:
+                break
+            match = index.identify(
+                track.path,
+                titles=(track.title,) if track.title else (),
+                duration=track.duration_seconds,
+                tolerance=tolerance,
+            )
+            if match is not None:
+                song_ids[track.path] = match.song_id
+                methods[track.path] = match.method
+        missing = list(dict.fromkeys(song_id for song_id in song_ids.values() if song_id not in records))
+        if missing:
+            # Only songs a partial or failed walk did not cover; ask for each.
+            fetched, errors, extra, _ = fetch_song_records(
+                settings, missing, dependencies=dependencies, progress=progress,
+                per_song_limit=len(missing),
+            )
+            records.update(fetched)
+            requests += extra
+    elif identified:
+        records, errors, requests, strategy = fetch_song_records(
+            settings,
+            [str(track.catalogue_id) for track in identified],
+            dependencies=dependencies,
+            progress=progress,
+        )
+
+    checked = [track for track in tracks if track.path in song_ids]
     updates: list[LyricsUpdate] = []
-    for index, track in enumerate(identified, start=1):
+    for index_position, track in enumerate(checked, start=1):
         if progress:
-            progress("Comparing lyrics", index, len(identified))
-        song_id = str(track.catalogue_id)
+            progress("Comparing lyrics", index_position, len(checked))
+        song_id = song_ids[track.path]
         record = records.get(song_id)
         base = {
             "path": track.path,
             "reference": track.reference,
             "title": str((record or {}).get("name") or track.matched_title or track.title),
             "song_id": song_id,
+            "identity_method": methods.get(track.path),
         }
         if record is None:
             error = errors.get(song_id, "no catalogue response")
@@ -474,8 +553,15 @@ def check_lyrics_updates(
 
     order = {kind: position for position, kind in enumerate(LyricsUpdateKind)}
     updates.sort(key=lambda update: (order[update.kind], update.title.casefold()))
-    warnings = tuple(snapshot.warnings)
-    return LyricsUpdateReport(tuple(updates), len(identified), unidentified, requests, strategy, warnings)
+    return LyricsUpdateReport(
+        tuple(updates),
+        len(checked),
+        len(tracks) - len(checked),
+        requests,
+        strategy,
+        tuple(warnings),
+        recognised_tracks=len(methods),
+    )
 
 
 def _state_lyric_type(path: Path, synced: bool) -> str:
@@ -524,7 +610,19 @@ def apply_lyrics_updates(
             relative = path.relative_to(music_dir)
             state_key, entry = resolve_state_entry(state_files, relative)
             hash_before = dependencies.hasher(path)
-            if entry is None or entry.get("sha256") != hash_before:
+            if update.identity_method is not None:
+                # Recognised during the check; the unchanged fingerprint above
+                # proves this is the file that was recognised. Its old record
+                # (if any) belonged to different bytes, so start a fresh one.
+                entry = {
+                    key: value
+                    for key, value in (entry or {}).items()
+                    if key not in {"lyric_type", "lrc", IDENTITY_SOURCE_FIELD, IDENTITY_LOCK_FIELD, "catalogue_checked_at", "catalogue_check_version"}
+                }
+                song_id: int | str = int(update.song_id) if update.song_id.isdigit() else update.song_id
+                entry.update({"song_id": song_id, IDENTITY_SOURCE_FIELD: update.identity_method})
+                state_key = str(relative)
+            elif entry is None or entry.get("sha256") != hash_before:
                 items.append(LyricsApplyItem(path, False, "library state changed; refresh the Library first"))
                 continue
         except (OSError, ValueError) as exc:

@@ -42,3 +42,15 @@ def _offline_catalogue_extras(monkeypatch):
 
     monkeypatch.setattr(tui_app, "get_catalogue_stats", offline)
     monkeypatch.setattr(tui_app, "get_cover_art", offline)
+
+
+@pytest.fixture(autouse=True)
+def _no_live_api(monkeypatch):
+    """No test may reach juicewrldapi.com; tests that need responses patch urlopen."""
+
+    from juice_lyrics.api import client
+
+    def offline(request, timeout=None):
+        raise RuntimeError("The catalogue API is offline in tests")
+
+    monkeypatch.setattr(client, "urlopen", offline)

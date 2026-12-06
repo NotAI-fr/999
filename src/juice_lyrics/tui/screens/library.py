@@ -1148,7 +1148,7 @@ class LibraryScreen(HubScreen):
                 with VerticalScroll(id="library-details-scroll"):
                     yield Static("Select a track to inspect it.", id="library-details", markup=False)
         yield Static("Refresh never silently changes audio, tags, or lyrics.", id="library-preview", markup=False)
-        yield Static("/ Search · f Search Lyrics · r Refresh Library · ↑↓ Move · Enter Open Song · ? Help", id="library-position", markup=False)
+        yield Static("/ Search · f Search Lyrics · n Lyric Updates · r Refresh Library · ↑↓ Move · Enter Open Song · ? Help", id="library-position", markup=False)
 
     def action_focus_search(self) -> None:
         self.query_one("#library-query", Input).focus()
@@ -1644,9 +1644,9 @@ class LibraryScreen(HubScreen):
 
     def _update_position(self) -> None:
         if not self.filtered_tracks:
-            self.query_one("#library-position", Static).update("/ Search · f Search Lyrics · r Refresh Library · x More · ? Help")
+            self.query_one("#library-position", Static).update("/ Search · f Search Lyrics · n Lyric Updates · r Refresh Library · x More · ? Help")
             return
-        suffix = "↑↓ Choose · Enter Open · Esc Back · ? Help" if self._details_mode else "/ Search · f Search Lyrics · r Refresh Library · x More · ↑↓ Move · Enter Open Song · ? Help"
+        suffix = "↑↓ Choose · Enter Open · Esc Back · ? Help" if self._details_mode else "/ Search · f Search Lyrics · n Lyric Updates · r Refresh Library · x More · ↑↓ Move · Enter Open Song · ? Help"
         self.query_one("#library-position", Static).update(
             f"Track {self.selected_index + 1} of {len(self.filtered_tracks)} · {suffix}"
         )

@@ -1368,7 +1368,7 @@ def build_parser() -> argparse.ArgumentParser:
     kind_group = acx.add_mutually_exclusive_group()
     kind_group.add_argument("--files", action="store_true", help="Queue the studio session files (zip) instead of the session edit.")
     kind_group.add_argument("--all", action="store_true", help="Queue both the session edit and the session files.")
-    acx.add_argument("--destination", help="Library root (defaults to the configured library); files go under Session Edits/ or Studio Sessions/.")
+    acx.add_argument("--destination", help="Download folder (defaults to the configured library, where normal songs go).")
     acx.add_argument("--refresh", action="store_true")
     ac.add_parser("jobs", help="List persistent acquisition jobs.")
     acr = ac.add_parser("run", help="Run one persistent acquisition job.")

@@ -319,22 +319,51 @@ state, lyrics, sidecars, backups, or rmpc configuration.
 
 ## Lyric Updates
 
-`n` in Library (also in More) and `999 lyrics-updates` compare every track
-with a confirmed `song_id` against fresh catalogue `lyrics`/`synced_lyrics`
-(`services/lyrics_updates.py`). The comparison is against what 999 would write
-today: managed SYLT/USLT for MP3, the plain lyric field for FLAC/M4A, and the
-adjacent `.lrc` at centisecond precision. Results are `changed`, `timing`,
-`added` (site gained lyrics or the `.lrc` is missing), `current`,
-`no_site_lyrics` (local lyrics are kept, never removed), `not_in_catalogue`, or
-`failed`. A synced MP3 is never downgraded to plain text.
+`n` in Library (also in More, and shown in the Library footer) and
+`999 lyrics-updates` compare library tracks against fresh catalogue
+`lyrics`/`synced_lyrics` (`services/lyrics_updates.py`). The comparison is
+against what 999 would write today: managed SYLT/USLT for MP3, the plain lyric
+field for FLAC/M4A, and the adjacent `.lrc` at centisecond precision. Results
+are `changed`, `timing`, `added` (site gained lyrics or the `.lrc` is missing),
+`synced` (the file has only plain lyrics and the site now has synced lyrics:
+an upgrade), `current`, `no_site_lyrics` (local lyrics are kept, never
+removed), `not_in_catalogue`, or `failed`. A synced MP3 is never downgraded to
+plain text.
 
-Fetching: up to 40 identified songs use `/songs/{id}/`; larger libraries walk
-`/songs/?page_size=100` (refreshing the shared page cache) and stop as soon as
-every wanted id is seen, falling back to per-song requests only if the walk
-fails. Checking never writes. Applying re-checks file and sidecar fingerprints
-and the state hash, backs up the audio and old `.lrc`, embeds, verifies with
+Which songs are checked: tracks with a stored `song_id` whose state hash still
+matches, plus tracks recognised during the check by
+`services/catalogue_identity.py`. That module walks the whole catalogue once
+(`/songs/?page_size=100`, about 30 requests) and recognises a file only when
+the evidence points at exactly one song: (1) its hosted filename (the last part
+of the record's `path`), with any known duration agreeing, duplicate filenames
+resolved only by duration; or (2) its filename/title tag equal to the song's
+name or one of its `track_titles`, same version and variant words, and a known
+duration within tolerance + 1 s (site lengths are whole seconds), with exactly
+one song left. Most users' files come from the site but have edited tags, so
+the stored hash alone is not enough. Anything else is reported as "skipped: not
+recognised in the catalogue".
+
+Fetching: when every checked track already has an identity, up to 40 songs use
+`/songs/{id}/` and larger sets walk the pages with early stop. Checking never
+writes. Applying re-checks file and sidecar fingerprints and the state hash
+(or, for a recognised track, that the file is unchanged since the check, then
+records the new identity with `identity_source` = `catalogue filename` /
+`catalogue title`), backs up the audio and old `.lrc`, embeds, verifies with
 restore on failure, writes the `.lrc` atomically, then updates the state entry
 hash (manual locks stay valid) and notifies rmpc best-effort.
+
+Library Sync identification (`library_identity.py`) tries the same catalogue
+index (cached pages) before per-song searches; `catalogue_check_version` makes
+previously unknown files get one immediate re-check when identification
+improves.
+
+## Session media
+
+Browse `a` on a song without main audio queues its session edit; `s`/`S` still
+queue the session edit / session files explicitly. Session media is saved in
+the normal download folder (`<music>/<hosted file name>`); files in the old
+`<music>/Session Edits|Studio Sessions/<era>/` location still count as already
+downloaded.
 
 ## Metadata repair audit and safe apply
 

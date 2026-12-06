@@ -1329,8 +1329,19 @@ def test_restore_failure_is_reported_safely_without_refreshing_library(tmp_path)
     asyncio.run(scenario())
 
 
-def test_n_opens_lyric_updates_without_api_calls_for_unidentified_tracks(tmp_path):
+def test_n_opens_lyric_updates_and_skips_songs_the_catalogue_cannot_recognise(tmp_path, monkeypatch):
     root = tmp_path / "music"
+    from juice_lyrics.api import client as api_client
+
+    pages = []
+
+    def fake_cached_get(settings, url, cache_name, refresh):
+        pages.append(url)
+        return {"count": 1, "next": None, "results": [
+            {"id": 7, "name": "Something Else", "path": "Compilation/Something Else.mp3", "length": "3:00"},
+        ]}
+
+    monkeypatch.setattr(api_client, "_cached_get", fake_cached_get)
 
     async def scenario():
         app = _app(
@@ -1344,7 +1355,8 @@ def test_n_opens_lyric_updates_without_api_calls_for_unidentified_tracks(tmp_pat
             assert app.screen.__class__.__name__ == "LyricsUpdatesDialog"
             await app.screen._check_worker.wait(); await pilot.pause()
             summary = _text(app, "#lyrics-updates-summary")
-            assert "0 update(s) available" in summary and "1 unidentified skipped" in summary
+            assert "0 updates available" in summary and "1 skipped: not recognised in the catalogue" in summary
+            assert len(pages) == 1
             await pilot.press("escape"); await pilot.pause()
             assert app.screen is screen
             assert "No files were changed" in _text(app, "#library-status")

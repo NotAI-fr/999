@@ -565,10 +565,34 @@ class BrowseScreen(HubScreen):
             if session_kind is not None and self._session_plan_provider is not None:
                 result = self._session_plan_provider(self.settings, selections, session_kind)
             else:
-                result = self._queue_plan_provider(self.settings, selections)
+                result = self._plan_media_or_session_edit(selections)
             return QueuePlanOutcome(selections, result, marked, session_kind=session_kind)
         except Exception as exc:
             return QueuePlanOutcome(selections, marked=marked, error=str(exc) or type(exc).__name__, session_kind=session_kind)
+
+    def _plan_media_or_session_edit(self, selections: tuple[CatalogueSearchResult, ...]) -> QueuePlanResult:
+        """Plan an ``a`` press: songs with media download normally, songs without
+        media fall back to their session edit so no extra key press is needed."""
+
+        if self._session_plan_provider is None:
+            return self._queue_plan_provider(self.settings, selections)
+        media = tuple(selection for selection in selections if selection.downloadable and selection.media_path)
+        sessions = tuple(selection for selection in selections if not (selection.downloadable and selection.media_path))
+        if not sessions:
+            return self._queue_plan_provider(self.settings, selections)
+        session_result = self._session_plan_provider(self.settings, sessions, SessionAssetKind.EDIT)
+        if not media:
+            return session_result
+        media_result = self._queue_plan_provider(self.settings, media)
+        if not isinstance(media_result, QueueBatchAddResult) or media_result.plan is None:
+            return media_result
+        if session_result.plan is None:
+            return media_result if media_result.plan.eligible else session_result
+        plan = QueueBatchAddPlan(media_result.plan.items + session_result.plan.items)
+        if plan.eligible:
+            return QueueBatchAddResult(QueueBatchAddStatus.READY, "Ready to add selected songs.", plan=plan)
+        reasons = sorted({item.message for item in plan.items}) or ["Nothing to add."]
+        return QueueBatchAddResult(QueueBatchAddStatus.NOTHING_TO_ADD, " · ".join(reasons), plan=plan)
 
     def on_worker_state_changed(self, event: Worker.StateChanged) -> None:
         if event.worker is self._filters_worker:
@@ -794,7 +818,11 @@ class BrowseScreen(HubScreen):
             self._queue_plan_worker = self._plan_queue_add(selections, marked, session_kind)
             return
         if not marked and not selections[0].downloadable:
-            self._set_status("Media unavailable; this song cannot be added to the queue. Press s or S for session media.", error=True)
+            if self._session_plan_provider is None:
+                self._set_status("Media unavailable; this song cannot be added to the queue.", error=True)
+                return
+            self._set_status("No main audio for this song; looking up its session edit on the site…")
+            self._queue_plan_worker = self._plan_queue_add(selections, marked)
             return
         count = len(selections)
         self._set_status(
@@ -1022,7 +1050,11 @@ class BrowseScreen(HubScreen):
                 f"Press a to add {len(self.marked)} selected song{'s' if len(self.marked) != 1 else ''} to Downloads."
                 if self.marked
                 else "Press a to add this song to Downloads."
-            ) if result.downloadable else "Media unavailable.",
+            ) if result.downloadable else (
+                "No main audio. Press a to add its session edit."
+                if self._session_plan_provider is not None
+                else "Media unavailable."
+            ),
             "Press s for the session edit or S for session files (Enter shows what the site has)."
             if self._session_plan_provider is not None
             else "",

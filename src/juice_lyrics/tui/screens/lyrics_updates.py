@@ -31,6 +31,7 @@ _KIND_LABEL = {
     LyricsUpdateKind.CHANGED: "changed",
     LyricsUpdateKind.TIMING: "timing",
     LyricsUpdateKind.ADDED: "added",
+    LyricsUpdateKind.SYNCED: "now synced",
 }
 
 

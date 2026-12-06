@@ -1430,7 +1430,7 @@ def test_details_list_session_edit_and_session_files(tmp_path):
     asyncio.run(scenario())
 
 
-def test_s_and_shift_s_queue_session_media_even_when_song_audio_is_unavailable(tmp_path):
+def test_a_s_and_shift_s_queue_session_media_when_song_audio_is_unavailable(tmp_path):
     from juice_lyrics.services.session_media import SessionAssetKind
 
     song = _result(1, "Rental", downloadable=False)
@@ -1455,17 +1455,22 @@ def test_s_and_shift_s_queue_session_media_even_when_song_audio_is_unavailable(t
             await _open_browse(app, pilot)
             await _submit(app, pilot, "rental")
             browse = app.screen
+            # `a` on a song without main audio queues its session edit directly.
             await pilot.press("a")
-            await pilot.pause()
-            assert "Press s or S for session media" in _text(app, "#browse-status")
+            await browse._queue_plan_worker.wait()
+            await _wait_queue_add(browse, pilot)
             await pilot.press("s")
             await browse._queue_plan_worker.wait()
             await _wait_queue_add(browse, pilot)
             await pilot.press("S")
             await browse._queue_plan_worker.wait()
             await _wait_queue_add(browse, pilot)
-            assert plan_calls == [(("Rental",), SessionAssetKind.EDIT), (("Rental",), SessionAssetKind.FILES)]
-            assert len(created) == 2
+            assert plan_calls == [
+                (("Rental",), SessionAssetKind.EDIT),
+                (("Rental",), SessionAssetKind.EDIT),
+                (("Rental",), SessionAssetKind.FILES),
+            ]
+            assert len(created) == 3
             assert "not started" in _text(app, "#browse-status")
 
     asyncio.run(scenario())
