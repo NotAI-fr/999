@@ -1356,7 +1356,7 @@ def test_n_opens_lyric_updates_and_skips_songs_the_catalogue_cannot_recognise(tm
             await app.screen._check_worker.wait(); await pilot.pause()
             summary = _text(app, "#lyrics-updates-summary")
             assert "0 updates available" in summary and "1 skipped: not recognised in the catalogue" in summary
-            assert len(pages) == 1
+            assert len([url for url in pages if "/songs/" in url]) == 1
             await pilot.press("escape"); await pilot.pause()
             assert app.screen is screen
             assert "No files were changed" in _text(app, "#library-status")

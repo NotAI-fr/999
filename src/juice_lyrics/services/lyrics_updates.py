@@ -40,7 +40,7 @@ from ..state import (
     sha256_file,
     write_state_file,
 )
-from .catalogue_identity import CatalogueIndex, load_catalogue_records
+from .catalogue_identity import CatalogueIndex, identify_session_edit, load_catalogue_records
 from .library_status import LibrarySnapshot, LibraryTrack, get_library_snapshot
 from .manual_identity import IDENTITY_LOCK_FIELD, IDENTITY_SOURCE_FIELD
 
@@ -122,6 +122,15 @@ class LyricsUpdate:
 
 
 @dataclass(frozen=True, slots=True)
+class SkippedTrack:
+    """A library file the check could not tie to exactly one catalogue song."""
+
+    path: Path
+    reference: str
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
 class LyricsUpdateReport:
     updates: tuple[LyricsUpdate, ...]
     identified_tracks: int
@@ -130,6 +139,7 @@ class LyricsUpdateReport:
     strategy: str
     warnings: tuple[str, ...] = ()
     recognised_tracks: int = 0  # identified during this check (no stored identity)
+    skipped: tuple[SkippedTrack, ...] = ()
 
     @property
     def actionable(self) -> tuple[LyricsUpdate, ...]:
@@ -197,6 +207,20 @@ class LyricsUpdateDependencies:
     restorer: Callable[[Path, Path], None] = restore_file
     manifest_writer: Callable[[Path, list[dict[str, Any]]], None] = write_manifest
     rmpc_notifier: Callable[[list[Path]], int] = notify_rmpc_index
+    session_assets_loader: Callable[[Settings], Sequence[Any]] | None = None
+    era_loader: Callable[[Settings], Mapping[str, str]] | None = None
+
+
+def _load_session_assets(settings: Settings) -> Sequence[Any]:
+    from .session_media import load_session_index
+
+    return load_session_index(settings).assets
+
+
+def _load_eras(settings: Settings) -> Mapping[str, str]:
+    from .session_media import era_descriptions
+
+    return era_descriptions(settings)
 
 
 # --------------------------------------------------------------------------
@@ -463,6 +487,7 @@ def check_lyrics_updates(
 
     song_ids: dict[Path, str] = {track.path: str(track.catalogue_id) for track in identified}
     methods: dict[Path, str] = {}
+    reasons: dict[Path, str] = {}
     records: dict[str, Mapping[str, Any]] = {}
     errors: dict[str, str] = {}
     requests = 0
@@ -496,6 +521,30 @@ def check_lyrics_updates(
             if match is not None:
                 song_ids[track.path] = match.song_id
                 methods[track.path] = match.method
+            else:
+                reasons[track.path] = index.explain(
+                    track.path,
+                    titles=(track.title,) if track.title else (),
+                    duration=track.duration_seconds,
+                    tolerance=tolerance,
+                )
+        leftovers = [track for track in unknown if track.path not in song_ids]
+        if leftovers and index:
+            assets_loader = dependencies.session_assets_loader
+            if assets_loader is None and dependencies.page_fetcher is search_songs:
+                assets_loader = _load_session_assets
+            try:
+                assets = list(assets_loader(settings)) if assets_loader is not None else []
+                eras = dict((dependencies.era_loader or _load_eras)(settings)) if assets else {}
+            except Exception as exc:
+                assets, eras = [], {}
+                warnings.append(f"Could not read the site's session edits: {str(exc) or type(exc).__name__}")
+            for track in leftovers if assets else ():
+                match = identify_session_edit(index, track.path, assets, eras)
+                if match is not None:
+                    song_ids[track.path] = match.song_id
+                    methods[track.path] = match.method
+                    reasons.pop(track.path, None)
         missing = list(dict.fromkeys(song_id for song_id in song_ids.values() if song_id not in records))
         if missing:
             # Only songs a partial or failed walk did not cover; ask for each.
@@ -561,6 +610,11 @@ def check_lyrics_updates(
         strategy,
         tuple(warnings),
         recognised_tracks=len(methods),
+        skipped=tuple(
+            SkippedTrack(track.path, track.reference, reasons.get(track.path, "the catalogue could not be read"))
+            for track in tracks
+            if track.path not in song_ids
+        ),
     )
 
 

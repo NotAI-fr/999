@@ -88,3 +88,32 @@ def test_dialog_lists_updates_shows_diff_and_applies_only_selected():
             assert closed == [True]
 
     asyncio.run(scenario())
+
+
+def test_s_shows_skipped_songs_with_reasons():
+    from juice_lyrics.services.lyrics_updates import SkippedTrack
+
+    report = LyricsUpdateReport(
+        (), identified_tracks=0, unidentified_tracks=1, requests=1, strategy="full catalogue",
+        skipped=(SkippedTrack(Path("/music/Purple Potion.mp3"), "Purple Potion.mp3", "no site song has this file name"),),
+    )
+
+    class Host(App):
+        def on_mount(self) -> None:
+            self.push_screen(LyricsUpdatesDialog(
+                object(), LibrarySnapshot(Path("/music"), True, ()),
+                check_provider=lambda settings, snapshot, progress: report,
+            ))
+
+    async def scenario():
+        app = Host()
+        async with app.run_test(size=(140, 40)) as pilot:
+            await app.screen._check_worker.wait()
+            await pilot.pause()
+            assert "s Skipped songs" in _text(app, "#lyrics-updates-help")
+            await pilot.press("s")
+            await pilot.pause()
+            detail = _text(app, "#lyrics-updates-detail")
+            assert "Purple Potion.mp3" in detail and "no site song has this file name" in detail
+
+    asyncio.run(scenario())

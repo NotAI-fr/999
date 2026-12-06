@@ -117,3 +117,36 @@ def test_song_listed_twice_with_identical_lyrics_counts_as_one():
     assert identify(index, "renamed.mp3", 170.0, titles=("Armed and Dangerous",)).song_id == "94059"
     # Different lyrics: still refused.
     assert identify(index, "Lean Wit Me.mp3", 175.0) is None
+
+
+def test_explain_says_why_a_file_was_not_recognised(index):
+    def why(name, duration, titles=()):
+        return index.explain(Path("/m") / name, titles=titles, duration=duration, tolerance=3.0)
+
+    assert "different length" in why("24 Hours.mp3", 200.0)
+    assert "share this file name" in why("Twin.mp3", 150.0)
+    assert "no site song has this file name, title or other name" in why("Purple Potion.mp3", 100.0)
+    assert "no length match" in why("Secure the Bag.mp3", 100.0)
+    assert "more than one site song" in why("x.mp3", 239.0, ("Lucid Dreams",))
+    assert "could not be read" in why("x.mp3", None)
+
+
+def test_session_edit_is_recognised_through_its_hosted_file():
+    from juice_lyrics.services.catalogue_identity import identify_session_edit
+    from juice_lyrics.services.session_media import SessionAsset, SessionAssetKind
+
+    lyrics = {"lyrics": "", "synced_lyrics": "[00:01.00] words"}
+    index = CatalogueIndex([
+        dict(rec(5, "Bout That", "Compilation/Bout That.mp3", "2:00"), era={"name": "JUTE"}, **lyrics),
+        dict(rec(6, "Bout That", "", ""), era={"name": "JUTE"}, category="recording_session"),
+        dict(rec(7, "Bout That", "Compilation/Other/Bout That.mp3", "3:00"), era={"name": "DRFL"}, **lyrics),
+    ])
+    assets = [
+        SessionAsset(SessionAssetKind.EDIT, "Bout That [Session Edit].mp3",
+                     "Session Edits/1. JUICED UP THE EP (Sessions)/Bout That [Session Edit].mp3", 1,
+                     "1. JUICED UP THE EP (Sessions)"),
+    ]
+    eras = {"JUTE": "JUICED UP THE EP", "DRFL": "Death Race For Love"}
+    match = identify_session_edit(index, Path("/m/Bout That [Session Edit].mp3"), assets, eras)
+    assert match.song_id == "5" and match.method == "session edit"
+    assert identify_session_edit(index, Path("/m/Other [Session Edit].mp3"), assets, eras) is None
