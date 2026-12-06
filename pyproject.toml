@@ -32,6 +32,11 @@ classifiers = [
   "Topic :: Multimedia :: Sound/Audio",
 ]
 
+[project.optional-dependencies]
+# Optional: preview cover art inside the terminal. Without it, covers open in
+# the desktop image viewer instead.
+covers = ["Pillow>=10"]
+
 [project.scripts]
 999 = "juice_lyrics.cli:main"
 juice-lyrics = "juice_lyrics.cli:main"
