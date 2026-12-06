@@ -532,7 +532,7 @@ def command_status(settings: Settings, use_color: bool) -> int:
 
 def command_scan(args: argparse.Namespace, settings: Settings, use_color: bool) -> int:
     files = find_mp3s(settings)
-    print_header("Juice WRLD Lyrics Scanner", use_color)
+    print_header("999 Lyrics Scanner", use_color)
     counts = {"SYNCED": 0, "PLAIN": 0, "NONE": 0, "?": 0}
     for index, path in enumerate(files, 1):
         print(f"\rScanning: [{index:>2}/{len(files)}] {path.name:<42}", end="", flush=True)

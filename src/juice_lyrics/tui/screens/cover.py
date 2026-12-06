@@ -22,7 +22,7 @@ CoverArtProvider = Callable[..., Path]
 
 PILLOW_HINT = (
     "Install Pillow to preview covers here, for example:\n"
-    "  pipx inject juice-wrld-lyrics Pillow"
+    "  pipx inject 999 Pillow"
 )
 
 

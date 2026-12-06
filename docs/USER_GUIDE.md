@@ -26,7 +26,7 @@ titles: when a result matched by another name, the row shows
 **Search in** to **Lyrics** to find a song from a line you remember; each result
 then shows the first matching lyric line. Press `c` to view a song's cover art.
 Covers are fetched only when you ask and are cached; with the optional
-`Pillow` package installed (`pipx inject juice-wrld-lyrics Pillow`, or the
+`Pillow` package installed (`pipx inject 999 Pillow`, or the
 `covers` extra) the cover is drawn in the terminal, otherwise `o` opens it in
 your image viewer.
 Browse uses `Space` to mark songs and `a` to add the current or marked songs
@@ -45,7 +45,7 @@ rmpc configuration.
 
 ## Configuration
 
-The application configuration is `~/.config/juice-lyrics/config.toml`. Embedded
+The application configuration is `~/.config/999/config.toml`. Embedded
 lyrics remain inside each audio file. External synchronized lyrics are written
 beside the audio with the same basename:
 
@@ -276,7 +276,7 @@ mkdir -p ~/.config/fish/completions
 ```
 
 Open a new shell after installation, and regenerate the file after updating
-`999`. Each generated script also binds the legacy `juice-lyrics` command.
+`999`. Each generated script also binds the old `juice-lyrics` command name.
 
 For detailed matching:
 
@@ -301,7 +301,7 @@ For advanced or scripted rmpc checks:
 MP3, FLAC, and M4A metadata changes create timestamped backups under:
 
 ```text
-~/.local/share/juice-lyrics/backups/
+~/.local/share/999/backups/
 ```
 
 Backups can be browsed and restored from **Library → Backups**. For scripted or
@@ -334,16 +334,19 @@ The audio path is authoritative; no global LRC destination is configured.
 Existing centralized LRC files are not moved automatically. Use the separate
 explicit migration utility if migration is required.
 
-## Compatibility names and data
+## Data folders and older installs
 
-`999` is the product and primary executable. `juice-lyrics` remains a legacy
-compatibility command and invokes the same Python CLI. The internal package is
-still `juice_lyrics`, while existing XDG data remains under `juice-lyrics`:
+999 keeps its data in the standard XDG folders:
 
 ```text
-~/.config/juice-lyrics/
-~/.cache/juice-lyrics/
-~/.local/share/juice-lyrics/
+~/.config/999/
+~/.cache/999/
+~/.local/share/999/
 ```
 
-No duplicate `999` data tree is created and no migration is required.
+Before it was called 999, the project was named juice-wrld-lyrics and kept its
+data under `juice-lyrics` folders. On first start, 999 renames each existing
+`juice-lyrics` folder to `999` in place (nothing is copied or deleted) and
+leaves a `juice-lyrics` link pointing at the new folder. If a folder cannot be
+renamed, 999 keeps using it where it is. The old `juice-lyrics` command still
+works and runs the same program as `999`.

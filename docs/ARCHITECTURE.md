@@ -256,8 +256,9 @@ Normal user commands should be easy to remember.
 
 The product and primary executable are named `999`. The legacy
 `juice-lyrics` console script resolves to the same `juice_lyrics.cli:main`
-function. The import namespace remains `juice_lyrics`, and persisted XDG paths
-remain under `juice-lyrics`; branding must not create a second storage tree.
+function. The import namespace remains `juice_lyrics`. Persisted XDG paths are
+under `999`; `config.settings.storage_dir` adopts a legacy `juice-lyrics`
+folder by renaming it in place, so there is never a second storage tree.
 
 ## UI layer
 

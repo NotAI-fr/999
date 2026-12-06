@@ -13,8 +13,9 @@ Use this handoff order:
 ## Current checkpoint
 
 `999` is a Linux terminal music hub developed on `main`. The primary
-executable is `999`; `juice-lyrics` remains a compatibility alias, the Python
-package remains `juice_lyrics`, and XDG data remains under `juice-lyrics`.
+executable and distribution are `999`; `juice-lyrics` remains a compatibility
+alias, the internal Python package remains `juice_lyrics`, and XDG data lives
+under `999` (legacy `juice-lyrics` folders are adopted on first start).
 
 At commit `31ebaf2 Add one-button Library Sync`, MP3/FLAC/M4A local-library
 support, adjacent LRC architecture, catalogue browsing/matching, downloads,

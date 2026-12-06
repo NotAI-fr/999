@@ -150,7 +150,7 @@ def test_one_result_per_track_preserves_lrc_timestamp_and_hit_count(tmp_path):
 
 
 def test_default_index_path_uses_isolated_xdg_cache():
-    assert LYRICS_SEARCH_INDEX == Path.home() / ".cache" / "juice-lyrics" / "lyrics-search-index-v1.json"
+    assert LYRICS_SEARCH_INDEX == Path.home() / ".cache" / "999" / "lyrics-search-index-v1.json"
 
 
 def test_incremental_index_new_changed_removed_and_repeated_queries(tmp_path):

@@ -55,8 +55,9 @@ The project uses `pyproject.toml` and exposes `999` as its primary console
 script. `juice-lyrics` is a legacy compatibility alias; both entry points call
 `juice_lyrics.cli:main`.
 
-The distribution remains `juice-wrld-lyrics`, the import package remains
-`juice_lyrics`, and XDG storage remains under `juice-lyrics` for compatibility.
+The distribution is `999` and XDG storage lives under `999`. Legacy
+`juice-lyrics` folders are adopted by an in-place rename on first start. The
+internal import package is still `juice_lyrics`.
 
 Keep the runtime dependency set small.
 

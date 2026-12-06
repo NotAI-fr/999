@@ -9,7 +9,7 @@ import tempfile
 
 
 _REAL_HOME = Path.home()
-_TEST_HOME = Path(tempfile.mkdtemp(prefix="juice-lyrics-tests-"))
+_TEST_HOME = Path(tempfile.mkdtemp(prefix="999-tests-"))
 
 # This runs while pytest loads conftest, before test modules import the package
 # and freeze Path.home()/XDG-derived constants.

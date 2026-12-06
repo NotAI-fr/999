@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 from dataclasses import dataclass
 
-from ..identity import STORAGE_NAMESPACE
+from ..identity import LEGACY_STORAGE_NAMESPACE, STORAGE_NAMESPACE
 
 # Compatibility alias for older imports. This identifies persisted storage,
 # not the user-facing product or command name.
@@ -27,10 +27,44 @@ def xdg_dir(name: str, fallback: Path) -> Path:
 CONFIG_HOME = xdg_dir("XDG_CONFIG_HOME", Path.home() / ".config")
 CACHE_HOME = xdg_dir("XDG_CACHE_HOME", Path.home() / ".cache")
 DATA_HOME = xdg_dir("XDG_DATA_HOME", Path.home() / ".local" / "share")
-CONFIG_FILE = CONFIG_HOME / STORAGE_NAMESPACE / "config.toml"
-CACHE_DIR = CACHE_HOME / STORAGE_NAMESPACE
+
+
+def storage_dir(base: Path) -> Path:
+    """Return the 999 folder under one XDG base, adopting legacy data once.
+
+    Before the rename, data lived under ``juice-lyrics``. When only that folder
+    exists it is renamed in place (same parent, so nothing is copied or
+    deleted) and a ``juice-lyrics`` symlink is left pointing at the new folder,
+    so any path recorded under the old name still resolves. If the rename is
+    not possible, the legacy folder keeps being used unchanged.
+    """
+
+    current = base / STORAGE_NAMESPACE
+    legacy = base / LEGACY_STORAGE_NAMESPACE
+    if current.exists() or current.is_symlink():
+        return current
+    if legacy.is_symlink() or not legacy.is_dir():
+        return current
+    try:
+        os.rename(legacy, current)
+    except OSError:
+        # Another 999 process may have just migrated it; otherwise keep using
+        # the legacy folder exactly as it is.
+        if current.is_dir():
+            return current
+        return legacy
+    try:
+        legacy.symlink_to(STORAGE_NAMESPACE, target_is_directory=True)
+    except OSError:
+        pass
+    return current
+
+
+CONFIG_DIR = storage_dir(CONFIG_HOME)
+CONFIG_FILE = CONFIG_DIR / "config.toml"
+CACHE_DIR = storage_dir(CACHE_HOME)
 LYRICS_SEARCH_INDEX = CACHE_DIR / "lyrics-search-index-v1.json"
-DATA_DIR = DATA_HOME / STORAGE_NAMESPACE
+DATA_DIR = storage_dir(DATA_HOME)
 BACKUP_DIR = DATA_DIR / "backups"
 STATE_FILE = DATA_DIR / "state.json"
 ACQUISITION_JOBS_FILE = DATA_DIR / "acquisition_jobs.json"
