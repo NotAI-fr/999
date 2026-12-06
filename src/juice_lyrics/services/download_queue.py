@@ -6,6 +6,7 @@ from enum import Enum
 import hashlib
 from pathlib import Path
 from threading import Lock
+from typing import Any
 
 from ..acquisition.duplicates import DuplicateMatch, find_duplicate, scan_library_files
 from ..acquisition.jobs import DEFAULT_JOBS_FILE, AcquisitionJob, JobStore, JobStoreError

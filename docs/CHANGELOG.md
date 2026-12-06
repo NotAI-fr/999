@@ -34,6 +34,30 @@ published.
 - Redesigned Dashboard: header with quick actions, lyric-coverage meter, and a
   Catalogue panel with counts from `/stats/`.
 
+### Library
+
+- Slimmed the Library down to what is used day to day: browsing, lyric
+  search, Change Match, Missing Library and More → Maintain lyrics.
+  Removed guided Maintenance, Library Issues, Duplicates, Metadata Repair,
+  catalogue identity rebuild
+  (`999 state rebuild-identities`) and the manual-lock Unlock action.
+  Existing manual matches are still honoured.
+
+### Downloads
+
+- A dropped connection no longer saves a cut-off song as complete; the
+  download resumes from the partial file instead.
+- Adding, removing or clearing queue items while a download runs no longer
+  loses or reverts those changes.
+- Queue progress is written at most once a second instead of every 128 KB.
+- The already-downloaded check only counts audio files, recognises the same
+  file in a sub-folder, and scans the library once per batch.
+
+### API
+
+- Catalogue requests retry briefly on rate limits, server errors and
+  timeouts, and fall back to expired cached results when offline.
+
 ## [2.0.0b3] - 2026-09-30
 
 This beta makes routine local-library care easier to follow while keeping

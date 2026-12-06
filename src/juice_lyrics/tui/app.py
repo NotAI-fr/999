@@ -43,25 +43,11 @@ from ..services.library_status import LibrarySnapshot, LibraryStatus, get_librar
 from ..services.library_identity import IdentityBackfillResult, backfill_catalogue_identities
 from ..services.library_index_sync import LibraryIndexSyncResult, sync_library_index
 from ..services.lyrics_search import LyricsSearchIndex, build_lyrics_search_index
-from ..services.metadata_audit import MetadataAudit, audit_track_metadata
-from ..services.metadata_repair import (
-    MetadataRepairPlan,
-    MetadataRepairResult,
-    execute_metadata_repair,
-    plan_metadata_repair,
-)
 from ..services.session_media import plan_session_queue_additions, session_media_for_result
 from ..services.missing_library import MissingLibraryReport, get_missing_library
 from ..services.manual_identity import (
     ManualIdentityResult,
     set_manual_identity,
-    unlock_manual_identity,
-)
-from ..services.identity_rebuild import (
-    IdentityRebuildPlan,
-    IdentityRebuildResult,
-    execute_catalogue_identity_rebuild,
-    plan_catalogue_identity_rebuild,
 )
 from ..services.library_sync import (
     LibrarySyncPlan,
@@ -75,14 +61,10 @@ from .screens.browse import BrowseScreen
 from .screens.dashboard import DashboardScreen
 from .screens.downloads import DownloadsScreen
 from .screens.library import (
-    LibraryDuplicatesDialog,
-    LibraryIssuesDialog,
     LibraryScreen,
     LyricsSearchDialog,
     ManualMatchDialog,
     MissingLibraryDialog,
-    MetadataAuditDialog,
-    MetadataRepairConfirmationDialog,
 )
 from .screens.settings import SettingsScreen
 from .help import HelpScreen
@@ -102,14 +84,9 @@ LibraryIdentityProvider = Callable[..., IdentityBackfillResult]
 LibraryIndexSyncProvider = Callable[..., LibraryIndexSyncResult]
 LyricsSearchProvider = Callable[..., LyricsSearchIndex]
 ManualIdentityProvider = Callable[..., ManualIdentityResult]
-IdentityRebuildPlanProvider = Callable[..., IdentityRebuildPlan]
-IdentityRebuildExecutionProvider = Callable[..., IdentityRebuildResult]
 LibraryPreviewProvider = Callable[[Any], LibrarySyncPlan]
 LibraryExecutionProvider = Callable[..., LibrarySyncResult]
 SettingsSnapshotProvider = Callable[[Any], SettingsSnapshot]
-MetadataAuditProvider = Callable[..., MetadataAudit]
-MetadataRepairPlanProvider = Callable[..., MetadataRepairPlan]
-MetadataRepairExecutionProvider = Callable[..., MetadataRepairResult]
 MissingLibraryProvider = Callable[..., MissingLibraryReport]
 CatalogueStatsProvider = Callable[..., CatalogueStats]
 CoverArtProvider = Callable[..., Any]
@@ -581,12 +558,8 @@ class JuiceLyricsApp(App[None]):
     RestoreDialog,
     RmpcDialog,
     ManualMatchDialog,
-    LibraryIssuesDialog,
-    LibraryDuplicatesDialog,
     LyricsSearchDialog,
-    MissingLibraryDialog,
-    MetadataAuditDialog,
-    MetadataRepairConfirmationDialog {
+    MissingLibraryDialog {
         align: center middle;
         background: transparent;
     }
@@ -691,83 +664,15 @@ class JuiceLyricsApp(App[None]):
         background: transparent;
     }
 
-    #library-issues-dialog {
-        width: 92;
-        max-width: 96%;
-        height: 82%;
-        padding: 1 2;
-        border: round ansi_cyan;
-        background: transparent;
-    }
 
-    #library-issues-summary,
-    #library-issues-help {
-        height: 2;
-        text-style: bold;
-    }
 
-    #library-issues-main {
-        height: 1fr;
-        layout: grid;
-        grid-size: 2 1;
-        grid-columns: 3fr 2fr;
-        grid-gutter: 0 1;
-    }
 
-    #library-issues-list-scroll,
-    #library-issues-detail-scroll {
-        height: 1fr;
-        border: round ansi_cyan;
-        padding: 0 1;
-        background: transparent;
-        scrollbar-color: ansi_blue;
-        scrollbar-background: transparent;
-    }
 
-    #library-issues-list,
-    #library-issues-detail {
-        height: auto;
-        background: transparent;
-    }
 
-    #library-duplicates-dialog {
-        width: 94;
-        max-width: 96%;
-        height: 82%;
-        padding: 1 2;
-        border: round ansi_cyan;
-        background: transparent;
-    }
 
-    #library-duplicates-summary,
-    #library-duplicates-help {
-        height: 2;
-        text-style: bold;
-    }
 
-    #library-duplicates-main {
-        height: 1fr;
-        layout: grid;
-        grid-size: 2 1;
-        grid-columns: 2fr 3fr;
-        grid-gutter: 0 1;
-    }
 
-    #library-duplicates-list-scroll,
-    #library-duplicates-detail-scroll {
-        height: 1fr;
-        border: round ansi_cyan;
-        padding: 0 1;
-        background: transparent;
-        scrollbar-color: ansi_blue;
-        scrollbar-background: transparent;
-    }
 
-    #library-duplicates-list,
-    #library-duplicates-detail {
-        height: auto;
-        background: transparent;
-    }
 
     #missing-library-dialog {
         width: 96;
@@ -818,33 +723,9 @@ class JuiceLyricsApp(App[None]):
         background: transparent;
     }
 
-    #metadata-audit-dialog {
-        width: 88;
-        max-width: 96%;
-        height: 82%;
-        padding: 1 2;
-        border: round ansi_cyan;
-        background: transparent;
-    }
 
-    #metadata-audit-scroll {
-        height: 1fr;
-        border: round ansi_cyan;
-        padding: 0 1;
-        background: transparent;
-        scrollbar-color: ansi_blue;
-        scrollbar-background: transparent;
-    }
 
-    #metadata-audit-content {
-        height: auto;
-        background: transparent;
-    }
 
-    #metadata-audit-help {
-        height: 2;
-        text-style: bold;
-    }
 
     #library-dialog-title {
         height: 2;
@@ -1263,15 +1144,9 @@ class JuiceLyricsApp(App[None]):
         library_index_sync_provider: LibraryIndexSyncProvider = sync_library_index,
         lyrics_search_provider: LyricsSearchProvider = build_lyrics_search_index,
         library_identity_provider: LibraryIdentityProvider = backfill_catalogue_identities,
-        identity_rebuild_plan_provider: IdentityRebuildPlanProvider = plan_catalogue_identity_rebuild,
-        identity_rebuild_execution_provider: IdentityRebuildExecutionProvider = execute_catalogue_identity_rebuild,
         manual_identity_provider: ManualIdentityProvider = set_manual_identity,
-        manual_unlock_provider: ManualIdentityProvider = unlock_manual_identity,
         library_preview_provider: LibraryPreviewProvider = get_library_sync_preview,
         library_execution_provider: LibraryExecutionProvider = execute_library_sync_preview,
-        metadata_audit_provider: MetadataAuditProvider = audit_track_metadata,
-        metadata_repair_plan_provider: MetadataRepairPlanProvider = plan_metadata_repair,
-        metadata_repair_execution_provider: MetadataRepairExecutionProvider = execute_metadata_repair,
         missing_library_provider: MissingLibraryProvider = get_missing_library,
         backup_provider: Callable[[], tuple[BackupRecord, ...]] = list_backups,
         restore_provider: Callable[[Any, Any], int] = restore_backup,
@@ -1313,15 +1188,9 @@ class JuiceLyricsApp(App[None]):
         self.library_index_sync_provider = library_index_sync_provider
         self.lyrics_search_provider = lyrics_search_provider
         self.library_identity_provider = library_identity_provider
-        self.identity_rebuild_plan_provider = identity_rebuild_plan_provider
-        self.identity_rebuild_execution_provider = identity_rebuild_execution_provider
         self.manual_identity_provider = manual_identity_provider
-        self.manual_unlock_provider = manual_unlock_provider
         self.library_preview_provider = library_preview_provider
         self.library_execution_provider = library_execution_provider
-        self.metadata_audit_provider = metadata_audit_provider
-        self.metadata_repair_plan_provider = metadata_repair_plan_provider
-        self.metadata_repair_execution_provider = metadata_repair_execution_provider
         self.missing_library_provider = missing_library_provider
         self.backup_provider = backup_provider
         self.restore_provider = restore_provider
@@ -1360,8 +1229,6 @@ class JuiceLyricsApp(App[None]):
                 snapshot_provider=self.library_snapshot_provider,
                 index_sync_provider=self.library_index_sync_provider,
                 identity_provider=self.library_identity_provider,
-                identity_rebuild_plan_provider=self.identity_rebuild_plan_provider,
-                identity_rebuild_execution_provider=self.identity_rebuild_execution_provider,
                 preview_provider=self.library_preview_provider,
                 execution_provider=self.library_execution_provider,
                 backup_provider=self.backup_provider,
@@ -1370,11 +1237,7 @@ class JuiceLyricsApp(App[None]):
                 rmpc_setup_provider=self.rmpc_setup_provider,
                 manual_search_provider=self.catalogue_search_provider,
                 catalogue_details_provider=self.catalogue_details_provider,
-                metadata_audit_provider=self.metadata_audit_provider,
-                metadata_repair_plan_provider=self.metadata_repair_plan_provider,
-                metadata_repair_execution_provider=self.metadata_repair_execution_provider,
                 manual_identity_provider=self.manual_identity_provider,
-                manual_unlock_provider=self.manual_unlock_provider,
                 missing_library_provider=self.missing_library_provider,
                 queue_plan_provider=self.queue_plan_provider,
                 queue_add_provider=self.queue_add_provider,
@@ -1444,7 +1307,7 @@ class JuiceLyricsApp(App[None]):
 
     def action_show_help(self) -> None:
         if not isinstance(self.screen, ModalScreen) or isinstance(
-            self.screen, (LibraryDuplicatesDialog, MissingLibraryDialog)
+            self.screen, MissingLibraryDialog
         ):
             self.push_screen(HelpScreen())
 

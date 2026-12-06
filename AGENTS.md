@@ -58,9 +58,6 @@ the other `docs/` files for architecture, decisions, workflows, and UI detail.
 - Incremental Library Sync: `src/juice_lyrics/services/library_index_sync.py`
 - Status/maintenance: `src/juice_lyrics/services/library_status.py` and
   `library_sync.py`
-- Read-only duplicate analysis: `src/juice_lyrics/services/library_duplicates.py`
-- Read-only metadata proposals: `src/juice_lyrics/services/metadata_audit.py`
-- Transactional metadata writer foundation: `src/juice_lyrics/services/metadata_repair.py`
 - Read-only diagnostics/support reports: `src/juice_lyrics/services/doctor.py`
 - Offline local lyrics search: `src/juice_lyrics/services/lyrics_search.py`
 - Shell completion generation: `src/juice_lyrics/services/shell_completion.py`
@@ -89,18 +86,18 @@ For release preparation, follow `docs/BETA_RELEASE_CHECKLIST.md`. Do not merge
 to `main`, create a tag/release, or publish a package without explicit approval.
 
 Normal Library use is `999` → Library. Use `/` to search songs, `f` to search
-lyrics, `r` to refresh, `m` to start guided Maintenance, Enter to open Song
+lyrics, `r` to refresh, Enter to open Song
 Details, and `?` for Help. Common safe routine work should be automatic/simple;
 ambiguous or destructive work requires an explicit user decision.
-Duplicate findings are evidence for review only; never auto-delete, merge,
-move, retag, or replace media.
-Metadata repair is exposed only through explicit per-field selection and a
-cancel-first confirmation. Never bypass `metadata_repair.py` with direct tag
-writes or weaken its backup, preservation, conflict, rollback, and lock checks.
+The Library was deliberately slimmed down in December 2026: guided
+Maintenance, Issues, Duplicates, Metadata Repair, catalogue identity rebuild
+and manual-lock unlock were removed because the core use is acquisition plus
+lyrics. Do not re-add them without the owner asking. Downloads must still skip
+media the user already has.
 
 ## Roadmap discipline
 
 The current roadmap is in `docs/PROJECT_STATE.md` and `docs/ROADMAP.md`. Keep
-normal Library UX centered on search, refresh, and guided Maintenance; keep
+normal Library UX centered on search, refresh, and lyrics; keep
 repair/recovery tools secondary. After substantial milestones, update
 `docs/PROJECT_STATE.md` and any directly affected design/user documentation.
