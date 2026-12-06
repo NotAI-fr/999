@@ -37,9 +37,9 @@ classifiers = [
 juice-lyrics = "juice_lyrics.cli:main"
 
 [project.urls]
-Homepage = "https://github.com/NotAI-fr/juice-lyrics"
-Repository = "https://github.com/NotAI-fr/juice-lyrics"
-Issues = "https://github.com/NotAI-fr/juice-lyrics/issues"
+Homepage = "https://github.com/NotAI-fr/999"
+Repository = "https://github.com/NotAI-fr/999"
+Issues = "https://github.com/NotAI-fr/999/issues"
 "Catalogue API" = "https://juicewrldapi.com/"
 
 [tool.setuptools]

@@ -4,8 +4,31 @@ import hashlib
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Iterable, Sequence
 
 from .models import AcquisitionItem
+
+# Only real audio files count as "already have it". Without this a leftover
+# ``Song.lrc`` (or any other file named like the song) blocked the download.
+AUDIO_SUFFIXES = frozenset({".mp3", ".flac", ".m4a", ".wav", ".ogg", ".opus", ".aac"})
+
+
+def scan_library_files(root: Path) -> tuple[Path, ...]:
+    """List audio files under ``root`` once, for reuse across many checks."""
+
+    root = Path(root)
+    if not root.is_dir():
+        return ()
+    found: list[Path] = []
+    for path in root.rglob("*"):
+        if path.suffix.lower() not in AUDIO_SUFFIXES:
+            continue
+        try:
+            if path.is_file():
+                found.append(path)
+        except OSError:
+            continue
+    return tuple(found)
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,6 +105,7 @@ def find_duplicate(
     item: AcquisitionItem,
     *,
     search_dir: Path | None = None,
+    files: Sequence[Path] | None = None,
 ) -> DuplicateMatch | None:
     """Find a local file that is confidently the same acquisition target.
 
@@ -89,7 +113,11 @@ def find_duplicate(
 
     1. matching SHA-256 when the API supplied one;
     2. the exact destination path when its expected size/checksum agrees;
-    3. an exact normalized title with an exact version match.
+    3. the same filename anywhere under the search directory;
+    4. an exact normalized title with an exact version match.
+
+    Pass ``files`` (from :func:`scan_library_files`) when checking many items
+    against the same library so the directory tree is walked only once.
 
     It never treats ``v1`` and ``v2`` as duplicates, and it ignores ``.part``
     files left by interrupted downloads.
@@ -97,8 +125,11 @@ def find_duplicate(
 
     destination = item.destination
     root = Path(search_dir) if search_dir is not None else destination.parent
-    if not root.is_dir():
-        return None
+    if files is None:
+        if not root.is_dir():
+            return None
+        files = scan_library_files(root)
+    candidates: Iterable[Path] = files
 
     expected_hash = item.expected_sha256.lower() if item.expected_sha256 else None
     expected_size = item.expected_size
@@ -106,8 +137,8 @@ def find_duplicate(
     # A checksum is the strongest possible identity signal. It can find a
     # duplicate even when the local filename was changed.
     if expected_hash:
-        for path in root.rglob("*"):
-            if not path.is_file() or path == destination or path.name.endswith(".part"):
+        for path in candidates:
+            if path == destination:
                 continue
             try:
                 if _sha256(path) == expected_hash:
@@ -126,14 +157,28 @@ def find_duplicate(
             return None
         return DuplicateMatch(destination, "matching destination path")
 
+    # The exact catalogue filename in a sub-folder (for example after the
+    # user sorted downloads into era folders) is the same file.
+    wanted_name = destination.name.casefold()
+    for path in candidates:
+        if path.name.casefold() != wanted_name or path == destination:
+            continue
+        try:
+            if expected_size is not None and path.stat().st_size != expected_size:
+                continue
+        except OSError:
+            continue
+        return DuplicateMatch(path, "matching filename")
+
     # Finally, look for a file with the same canonical title/version. This
     # catches renamed or relocated files without confusing release variants.
-    for path in root.rglob("*"):
-        if not path.is_file() or path.name.endswith(".part"):
-            continue
+    for path in candidates:
         if not _title_matches(item, path):
             continue
-        if expected_size is not None and path.stat().st_size != expected_size:
+        try:
+            if expected_size is not None and path.stat().st_size != expected_size:
+                continue
+        except OSError:
             continue
         return DuplicateMatch(path, "matching normalized title and version")
 

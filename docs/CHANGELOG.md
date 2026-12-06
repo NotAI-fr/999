@@ -150,7 +150,7 @@ This is the first beta release of the redesigned `999` product.
 - Established the initial API, scanner, matching, lyrics, rmpc, backup,
   configuration, state, and acquisition service boundaries.
 
-[2.0.0b2]: https://github.com/NotAI-fr/juice-lyrics/releases/tag/v2.0.0b2
-[2.0.0b1]: https://github.com/NotAI-fr/juice-lyrics/releases/tag/v2.0.0b1
-[2.0.0b3]: https://github.com/NotAI-fr/juice-lyrics/releases/tag/v2.0.0b3
-[1.4.0]: https://github.com/NotAI-fr/juice-lyrics/releases/tag/v1.4.0-backend-complete
+[2.0.0b2]: https://github.com/NotAI-fr/999/releases/tag/v2.0.0b2
+[2.0.0b1]: https://github.com/NotAI-fr/999/releases/tag/v2.0.0b1
+[2.0.0b3]: https://github.com/NotAI-fr/999/releases/tag/v2.0.0b3
+[1.4.0]: https://github.com/NotAI-fr/999/releases/tag/v1.4.0-backend-complete

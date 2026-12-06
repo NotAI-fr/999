@@ -2,40 +2,35 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
-import json
 import os
 import re
 import shutil
-import subprocess
 import sys
 import tempfile
-import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-from urllib.error import HTTPError, URLError
-from urllib.parse import quote
-from urllib.request import Request, urlopen
-
-from mutagen.id3 import ID3, ID3NoHeaderError, SYLT, USLT, Encoding
-from mutagen.mp3 import MP3
 
 from . import __version__
-from .config.settings import DEFAULT_LYRICS_DIR
-from .identity import PRODUCT_NAME, STORAGE_NAMESPACE
+from .api.client import build_download_url
+from .config.settings import (
+    BACKUP_DIR,
+    CACHE_DIR,
+    CONFIG_FILE,
+    DEFAULT_API_BASE,
+    DEFAULT_CACHE_TTL_HOURS,
+    DEFAULT_DELAY,
+    DEFAULT_DURATION_TOLERANCE,
+    DEFAULT_MUSIC_DIR,
+    DEFAULT_RMPC_CONFIG,
+    DEFAULT_TIMEOUT,
+    STATE_FILE,
+)
+from .identity import PRODUCT_NAME
 from .lyrics.sidecar import sidecar_lrc_path
 from .services.shell_completion import generate_completion
 
 APP_NAME = PRODUCT_NAME
-DEFAULT_API_BASE = "https://juicewrldapi.com/juicewrld"
-DEFAULT_MUSIC_DIR = Path.home() / "Music" / "Juice WRLD" / "Unreleased"
-DEFAULT_DESCRIPTION = "Juice WRLD API"
-DEFAULT_LANGUAGE = "eng"
-DEFAULT_TIMEOUT = 20
-DEFAULT_DELAY = 0.15
-DEFAULT_DURATION_TOLERANCE = 3.0
-DEFAULT_CACHE_TTL_HOURS = 24
 
 GREEN = "\033[32m"
 YELLOW = "\033[33m"
@@ -44,46 +39,6 @@ CYAN = "\033[36m"
 BOLD = "\033[1m"
 DIM = "\033[2m"
 RESET = "\033[0m"
-
-CANONICAL_SEARCH = {
-    "chase the dragon": "Life's a Dungeon",
-    "off the rip": "Off the Rip",
-    "on my own": "On My Own",
-    "party in my mind": "Until I Die",
-    "stick talk": "Stick Talk",
-    "whatever": "Call Me Whenever",
-}
-
-
-def xdg_dir(name: str, fallback: Path) -> Path:
-    value = os.environ.get(name)
-    return Path(value).expanduser() if value else fallback
-
-
-CONFIG_HOME = xdg_dir("XDG_CONFIG_HOME", Path.home() / ".config")
-CACHE_HOME = xdg_dir("XDG_CACHE_HOME", Path.home() / ".cache")
-DATA_HOME = xdg_dir("XDG_DATA_HOME", Path.home() / ".local" / "share")
-CONFIG_FILE = CONFIG_HOME / STORAGE_NAMESPACE / "config.toml"
-CACHE_DIR = CACHE_HOME / STORAGE_NAMESPACE
-DATA_DIR = DATA_HOME / STORAGE_NAMESPACE
-BACKUP_DIR = DATA_DIR / "backups"
-STATE_FILE = DATA_DIR / "state.json"
-DEFAULT_RMPC_CONFIG = CONFIG_HOME / "rmpc" / "config.ron"
-
-
-class Settings:
-    def __init__(self) -> None:
-        self.music_dir = DEFAULT_MUSIC_DIR
-        self.lyrics_dir = DEFAULT_LYRICS_DIR
-        self.api_base = DEFAULT_API_BASE
-        self.timeout = DEFAULT_TIMEOUT
-        self.delay = DEFAULT_DELAY
-        self.duration_tolerance = DEFAULT_DURATION_TOLERANCE
-        self.cache_ttl_hours = DEFAULT_CACHE_TTL_HOURS
-
-    @property
-    def songs_endpoint(self) -> str:
-        return self.api_base.rstrip("/") + "/songs/"
 
 
 def now_iso() -> str:
@@ -100,29 +55,6 @@ def print_header(title: str, use_color: bool) -> None:
     print(colorize("─" * len(title), DIM, use_color))
 
 
-def load_settings(path_override: str | None = None, api_override: str | None = None) -> Settings:
-    settings = Settings()
-    if CONFIG_FILE.exists():
-        try:
-            import tomllib
-            data = tomllib.loads(CONFIG_FILE.read_text(encoding="utf-8"))
-            if data.get("music_dir"):
-                settings.music_dir = Path(str(data["music_dir"])).expanduser()
-            if data.get("lyrics_dir"):
-                settings.lyrics_dir = Path(str(data["lyrics_dir"])).expanduser()
-                settings.lyrics_dir_explicit = True
-            settings.api_base = str(data.get("api_base", settings.api_base)).rstrip("/")
-            settings.timeout = int(data.get("timeout", settings.timeout))
-            settings.delay = float(data.get("delay", settings.delay))
-            settings.duration_tolerance = float(data.get("duration_tolerance", settings.duration_tolerance))
-            settings.cache_ttl_hours = float(data.get("cache_ttl_hours", settings.cache_ttl_hours))
-        except Exception as exc:
-            raise RuntimeError(f"Could not read config {CONFIG_FILE}: {exc}") from exc
-    if path_override:
-        settings.music_dir = Path(path_override).expanduser()
-    if api_override:
-        settings.api_base = api_override.rstrip("/")
-    return settings
 
 
 def write_default_config(force: bool = False) -> None:
@@ -133,290 +65,53 @@ def write_default_config(force: bool = False) -> None:
     CONFIG_FILE.write_text(content, encoding="utf-8")
 
 
-def ensure_data_dirs() -> None:
-    CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
 
 
-def load_state() -> dict[str, Any]:
-    ensure_data_dirs()
-    if not STATE_FILE.exists():
-        return {"files": {}, "updated": None}
-    try:
-        value = json.loads(STATE_FILE.read_text(encoding="utf-8"))
-        return value if isinstance(value, dict) else {"files": {}, "updated": None}
-    except Exception:
-        return {"files": {}, "updated": None}
 
 
-def save_state(state: dict[str, Any]) -> None:
-    ensure_data_dirs()
-    state["updated"] = now_iso()
-    tmp = STATE_FILE.with_suffix(".tmp")
-    tmp.write_text(json.dumps(state, indent=2, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(STATE_FILE)
 
 
-def sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
-def normalize(text: str) -> str:
-    text = str(text).lower().replace("’", "'")
-    text = re.sub(r"\([^)]*\)", " ", text)
-    text = re.sub(r"\[[^]]*\]", " ", text)
-    text = re.sub(r"[^a-z0-9]+", " ", text)
-    return re.sub(r"\s+", " ", text).strip()
 
 
-def parse_version(text: str) -> int | None:
-    match = re.search(r"(?:\(|\[)?v(\d+)(?:\)|\])?", text, flags=re.I)
-    return int(match.group(1)) if match else None
 
 
-def strip_version(text: str) -> str:
-    return re.sub(r"\s*(?:\(|\[)?v\d+(?:\.\d+)?(?:\)|\])?\s*$", "", text, flags=re.I).strip()
 
 
-def parse_length(value: str) -> float | None:
-    if not value:
-        return None
-    parts = value.strip().split(":")
-    try:
-        if len(parts) == 2:
-            minutes, seconds = parts
-            return int(minutes) * 60 + float(seconds)
-        if len(parts) == 3:
-            hours, minutes, seconds = parts
-            return int(hours) * 3600 + int(minutes) * 60 + float(seconds)
-    except ValueError:
-        return None
-    return None
 
 
-def local_duration(path: Path) -> float | None:
-    try:
-        return float(MP3(path).info.length)
-    except Exception:
-        return None
 
 
-def api_get(url: str, timeout: int) -> Any:
-    request = Request(url, headers={"User-Agent": f"{APP_NAME}/{__version__}", "Accept": "application/json"})
-    try:
-        with urlopen(request, timeout=timeout) as response:
-            return json.loads(response.read().decode("utf-8"))
-    except HTTPError as exc:
-        raise RuntimeError(f"API returned HTTP {exc.code}: {exc.reason}") from exc
-    except URLError as exc:
-        raise RuntimeError(f"Could not reach the Juice WRLD API: {exc.reason}") from exc
-    except json.JSONDecodeError as exc:
-        raise RuntimeError("The API returned invalid JSON") from exc
 
 
-def cache_key(value: str) -> str:
-    return re.sub(r"[^a-zA-Z0-9_-]+", "_", value.lower()).strip("_") or "empty"
 
 
-def search_api(settings: Settings, title: str, refresh: bool = False) -> list[dict[str, Any]]:
-    ensure_data_dirs()
-    file = CACHE_DIR / f"{cache_key(title)}.json"
-    if not refresh and file.exists() and time.time() - file.stat().st_mtime <= settings.cache_ttl_hours * 3600:
-        try:
-            value = json.loads(file.read_text(encoding="utf-8"))
-            if isinstance(value, list):
-                return value
-        except Exception:
-            pass
-    data = api_get(f"{settings.songs_endpoint}?search={quote(title)}&page_size=50", settings.timeout)
-    results = data.get("results", []) if isinstance(data, dict) else []
-    file.write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
-    time.sleep(settings.delay)
-    return results
 
 
-def search_api_advanced(settings: Settings, query: str, category: str | None = None, era: str | None = None, page: int = 1, page_size: int = 50, refresh: bool = False) -> dict[str, Any]:
-    params = [f"search={quote(query)}", f"page_size={page_size}", f"page={page}"]
-    if category:
-        params.append(f"category={quote(category)}")
-    if era:
-        params.append(f"era={quote(era)}")
-    data = api_get(f"{settings.songs_endpoint}?{'&'.join(params)}", settings.timeout)
-    return data if isinstance(data, dict) else {"results": []}
 
 
-def get_song(settings: Settings, song_id: int) -> dict[str, Any]:
-    return api_get(f"{settings.songs_endpoint}{song_id}/", settings.timeout)
 
 
-def search_title_for(path: Path) -> str:
-    stripped = strip_version(path.stem)
-    return CANONICAL_SEARCH.get(normalize(stripped), stripped)
 
 
-def score_candidate(settings: Settings, path: Path, candidate: dict[str, Any], search_title: str) -> tuple[float, list[str]]:
-    local_raw = path.stem
-    candidate_raw = str(candidate.get("name", ""))
-    local = normalize(strip_version(local_raw))
-    candidate_name = normalize(strip_version(candidate_raw))
-    original_key = normalize(strip_version(str(candidate.get("original_key", ""))))
-    local_version = parse_version(local_raw)
-    candidate_version = parse_version(candidate_raw)
-    reasons: list[str] = []
-    score = 0.0
-    if local_version is not None:
-        if candidate_version == local_version:
-            score += 120
-            reasons.append(f"exact version v{local_version}")
-        elif candidate_version is not None:
-            score -= 120
-            reasons.append(f"wrong version (API v{candidate_version}, local v{local_version})")
-    api_path = str(candidate.get("path") or "")
-    if api_path:
-        if normalize(Path(api_path).name) == normalize(path.name):
-            score += 150
-            reasons.append("exact API filename")
-        if normalize(Path(api_path).stem) == normalize(path.stem):
-            score += 120
-            reasons.append("exact API path filename")
-    if local and local == candidate_name:
-        score += 100
-        reasons.append("exact title")
-    if local and local == original_key:
-        score += 90
-        reasons.append("exact original key")
-    if normalize(search_title) == candidate_name:
-        score += 45
-        reasons.append("search title match")
-    lt = set(local.split())
-    ct = set(candidate_name.split())
-    if lt and ct:
-        score += (len(lt & ct) / len(lt | ct)) * 30
-    local_len = local_duration(path)
-    api_len = parse_length(str(candidate.get("length") or ""))
-    if local_len is not None and api_len is not None:
-        diff = abs(local_len - api_len)
-        if diff <= settings.duration_tolerance:
-            score += max(0.0, 60.0 - diff * 10.0)
-            reasons.append(f"duration match ({diff:.2f}s)")
-        else:
-            score -= min(diff * 5.0, 60.0)
-            reasons.append(f"duration mismatch ({diff:.2f}s)")
-    if candidate.get("category") == "unreleased":
-        score += 10
-        reasons.append("unreleased")
-    if candidate.get("category") == "released":
-        score -= 150
-        reasons.append("released")
-    return score, reasons
 
 
-def choose_candidate(settings: Settings, path: Path, results: list[dict[str, Any]], search_title: str) -> tuple[dict[str, Any] | None, float, list[str], list[tuple[float, dict[str, Any], list[str]]]]:
-    scored = []
-    for candidate in results:
-        score, reasons = score_candidate(settings, path, candidate, search_title)
-        scored.append((score, candidate, reasons))
-    scored.sort(key=lambda x: x[0], reverse=True)
-    if not scored:
-        return None, 0.0, [], []
-    best_score, best, reasons = scored[0]
-    if best_score < 70:
-        return None, best_score, reasons, scored
-    if len(scored) >= 2 and best_score - scored[1][0] < 12:
-        return None, best_score, reasons, scored
-    return best, best_score, reasons, scored
 
 
 LRC_RE = re.compile(r"\[(?P<m>\d+):(?P<s>\d{2})(?:[.:](?P<f>\d{1,3}))?\]\s*(?P<t>.*)")
 
 
-def parse_synced_lyrics(raw: str) -> list[tuple[str, int]]:
-    entries: list[tuple[str, int]] = []
-    for line in raw.splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        match = LRC_RE.match(line)
-        if not match:
-            continue
-        fraction = (match.group("f") or "0").ljust(3, "0")[:3]
-        timestamp = int(match.group("m")) * 60000 + int(match.group("s")) * 1000 + int(fraction)
-        text = match.group("t").strip()
-        if text:
-            entries.append((text, timestamp))
-    entries.sort(key=lambda x: x[1])
-    cleaned: list[tuple[str, int]] = []
-    previous = None
-    for item in entries:
-        if item != previous:
-            cleaned.append(item)
-        previous = item
-    return cleaned
 
 
-def load_id3(path: Path) -> ID3:
-    try:
-        return ID3(path)
-    except ID3NoHeaderError:
-        return ID3()
 
 
-def remove_managed_frames(tag: ID3) -> None:
-    for frame_type in ("SYLT", "USLT"):
-        for frame in list(tag.getall(frame_type)):
-            if getattr(frame, "desc", "") == DEFAULT_DESCRIPTION:
-                try:
-                    del tag[frame.HashKey]
-                except KeyError:
-                    pass
 
 
-def save_id3_preserving_version(tag: ID3, path: Path) -> None:
-    version = 3 if getattr(tag, "version", None) and tag.version[0] == 3 else 4
-    tag.save(path, v2_version=version)
 
 
-def embed_lyrics(path: Path, synced: list[tuple[str, int]], plain: str) -> str:
-    tag = load_id3(path)
-    remove_managed_frames(tag)
-    if synced:
-        tag.add(SYLT(encoding=Encoding.UTF8, lang=DEFAULT_LANGUAGE, format=2, type=1, desc=DEFAULT_DESCRIPTION, text=synced))
-        save_id3_preserving_version(tag, path)
-        return "SYLT"
-    if plain.strip():
-        tag.add(USLT(encoding=Encoding.UTF8, lang=DEFAULT_LANGUAGE, desc=DEFAULT_DESCRIPTION, text=plain.strip()))
-        save_id3_preserving_version(tag, path)
-        return "USLT"
-    raise ValueError("No lyrics available")
 
 
-def verify_file(path: Path) -> tuple[bool, str]:
-    try:
-        tag = ID3(path)
-        sylt = [f for f in tag.getall("SYLT") if getattr(f, "desc", "") == DEFAULT_DESCRIPTION]
-        if sylt:
-            total = sum(len(f.text) for f in sylt)
-            if not total:
-                return False, "empty SYLT frame"
-            for frame in sylt:
-                times = [item[1] for item in frame.text]
-                if times != sorted(times):
-                    return False, "SYLT timestamps are not chronological"
-            return True, f"SYLT ({total} synced lines)"
-        uslt = [f for f in tag.getall("USLT") if getattr(f, "desc", "") == DEFAULT_DESCRIPTION]
-        if uslt:
-            total = sum(len(getattr(f, "text", "") or "") for f in uslt)
-            if not total:
-                return False, "empty USLT frame"
-            return True, "USLT (ordinary lyrics)"
-        return False, "no managed lyrics frame"
-    except Exception as exc:
-        return False, str(exc)
 
 
 def analyse(settings: Settings, path: Path, refresh: bool = False) -> dict[str, Any]:
@@ -431,105 +126,22 @@ def analyse(settings: Settings, path: Path, refresh: bool = False) -> dict[str, 
     return {"path": path, "search_title": search_title, "candidate": candidate, "score": score, "reasons": reasons, "ranked": ranked, "synced": synced, "plain": plain}
 
 
-def find_mp3s(settings: Settings) -> list[Path]:
-    if not settings.music_dir.is_dir():
-        raise RuntimeError(f"Music directory does not exist: {settings.music_dir}")
-    return sorted(settings.music_dir.rglob("*.mp3"), key=lambda p: str(p).lower())
 
 
-def make_backup_root() -> Path:
-    ensure_data_dirs()
-    root = BACKUP_DIR / datetime.now().strftime("%Y%m%d-%H%M%S")
-    root.mkdir(parents=True, exist_ok=True)
-    return root
 
 
-def backup_file(path: Path, root: Path, base: Path) -> Path:
-    destination = root / path.relative_to(base)
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(path, destination)
-    return destination
 
 
-def write_manifest(root: Path, entries: list[dict[str, Any]]) -> None:
-    (root / "manifest.json").write_text(json.dumps({"created": now_iso(), "files": entries}, indent=2), encoding="utf-8")
 
 
-def restore_backup(root: Path, base: Path) -> int:
-    restored = 0
-    for source in root.rglob("*.mp3"):
-        dest = base / source.relative_to(root)
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source, dest)
-        restored += 1
-    return restored
 
 
-def read_mp3_metadata(path: Path, fallback: dict[str, Any]) -> dict[str, str]:
-    tag = load_id3(path)
-
-    def first_text(frame_id: str) -> str:
-        frames = tag.getall(frame_id)
-        if not frames:
-            return ""
-        text = getattr(frames[0], "text", "")
-        if isinstance(text, list):
-            return str(text[0]) if text else ""
-        return str(text or "")
-
-    artist = first_text("TPE1") or str(fallback.get("credited_artists") or "Juice WRLD")
-    title = first_text("TIT2") or str(fallback.get("name") or path.stem)
-    album = first_text("TALB") or str(fallback.get("album") or "")
-    duration = local_duration(path) or parse_length(str(fallback.get("length") or "")) or 0.0
-    total_cs = max(0, int(round(duration * 100)))
-    minutes, remainder = divmod(total_cs, 6000)
-    seconds, centiseconds = divmod(remainder, 100)
-    return {"artist": artist, "title": title, "album": album, "length": f"{minutes:02d}:{seconds:02d}.{centiseconds:02d}"}
 
 
-def patch_rmpc_config(config_path: Path, lyrics_dir: Path) -> Path:
-    if not config_path.exists():
-        raise RuntimeError(f"rmpc config not found: {config_path}")
-    original = config_path.read_text(encoding="utf-8")
-    backup = config_path.with_name(f"{config_path.name}.juice-lyrics-{datetime.now().strftime('%Y%m%d-%H%M%S')}.bak")
-    shutil.copy2(config_path, backup)
-    escaped = str(lyrics_dir).replace("\\", "\\\\").replace('"', '\\"')
-    replacement = f'    lyrics_dir: Some("{escaped}"),'
-    if re.search(r"(?m)^\s*lyrics_dir\s*:", original):
-        updated = re.sub(r"(?m)^\s*lyrics_dir\s*:\s*[^,]+,", replacement, original, count=1)
-    else:
-        updated = original.replace("(", "(\n" + replacement, 1)
-    for key in ("enable_lyrics_index", "enable_lyrics_hot_reload"):
-        line = f"    {key}: true,"
-        if re.search(rf"(?m)^\s*{re.escape(key)}\s*:", updated):
-            updated = re.sub(rf"(?m)^\s*{re.escape(key)}\s*:\s*[^,]+,", line, updated, count=1)
-        else:
-            updated = updated.replace(replacement, replacement + "\n" + line, 1)
-    tmp = config_path.with_suffix(config_path.suffix + ".tmp")
-    tmp.write_text(updated, encoding="utf-8")
-    tmp.replace(config_path)
-    return backup
 
 
-def rmpc_running() -> bool:
-    try:
-        return subprocess.run(["rmpc", "remote", "query", "active-tab"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3, check=False).returncode == 0
-    except (FileNotFoundError, subprocess.SubprocessError):
-        return False
 
 
-def notify_rmpc_index(paths: list[Path]) -> int:
-    if not paths or not rmpc_running():
-        return 0
-    count = 0
-    for path in paths:
-        try:
-            result = subprocess.run(["rmpc", "remote", "indexlrc", "--path", str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3, check=False)
-        except (FileNotFoundError, subprocess.SubprocessError):
-            break
-        if result.returncode == 0:
-            count += 1
-    return count
 
 
 def write_state_entry(state: dict[str, Any], path: Path, settings: Settings, analysis: dict[str, Any], lrc_path: Path | None) -> None:
@@ -680,6 +292,8 @@ from .api.client import search_song_names as _api_search_song_names, search_song
 from .library.matching import normalize as _normalize, parse_version as _parse_version, strip_version as _strip_version, parse_length as _parse_length, local_duration as _local_duration, search_title_for as _search_title_for, score_candidate as _score_candidate, choose_candidate as _choose_candidate
 from .lyrics.engine import parse_synced_lyrics as _parse_synced_lyrics, embed_lyrics as _embed_lyrics, verify_file as _verify_file, write_lrc as _write_lrc
 from .acquisition import (
+    AcquisitionItem,
+    AcquisitionJob,
     AcquisitionState,
     JobStore,
     ResourceResolutionError,
@@ -1279,10 +893,7 @@ def _acquisition_resource_url(resource: dict[str, Any], api_base: str = DEFAULT_
             return str(value)
     path = resource.get("path") or resource.get("file_path")
     if path:
-        path_str = str(path).strip()
-        if path_str.startswith(("http://", "https://")):
-            return path_str
-        return f"{api_base.rstrip('/')}/files/download/?path={quote(path_str)}"
+        return build_download_url(api_base, str(path))
     return None
 
 
@@ -1379,14 +990,6 @@ def _select_acquisition_results(
     return selected
 
 
-def _select_acquisition_result(
-    settings: Settings,
-    query: str,
-    index: int | str | None,
-    refresh: bool,
-) -> dict[str, Any]:
-    selected = _select_acquisition_results(settings, query, index, refresh)
-    return selected[0]
 
 
 def command_acquire_add(args: argparse.Namespace, settings: Settings, use_color: bool) -> int:
@@ -1758,6 +1361,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("tui", help="Launch the 999 terminal interface.")
 
+    from .cli_lyrics_updates import add_parser as _add_lyrics_updates_parser
+    _add_lyrics_updates_parser(sub)
+
     search = sub.add_parser("search", help="Search the public Juice WRLD song catalogue.")
     search.add_argument("query")
     search.add_argument("--category")
@@ -1877,6 +1483,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "doctor": return command_doctor(args, settings, use_color)
         if args.command == "guide": return command_guide()
         if args.command == "tui": return command_tui(settings)
+        if args.command == "lyrics-updates":
+            from .cli_lyrics_updates import command_lyrics_updates
+            return command_lyrics_updates(args, settings, use_color)
         if args.command == "search": return command_search(args, settings, use_color)
         if args.command == "info": return command_info(args, settings, use_color)
         if args.command == "acquire": return command_acquire(args, settings, use_color)

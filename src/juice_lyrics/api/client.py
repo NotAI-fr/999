@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import tempfile
 import time
-from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
@@ -29,17 +30,62 @@ def build_download_url(api_base: str, path: str) -> str:
     return f"{api_base.rstrip('/')}/files/download/?path={quote(path_str)}"
 
 
-def api_get(url: str, timeout: int) -> Any:
-    request = Request(url, headers={"User-Agent": f"juice-lyrics/{__version__}", "Accept": "application/json"})
+RETRYABLE_HTTP_CODES = {429, 500, 502, 503, 504}
+API_RETRIES = 2
+API_RETRY_DELAY = 1.0
+
+
+def _retry_after(exc: HTTPError) -> float | None:
+    value = exc.headers.get("Retry-After") if exc.headers else None
     try:
-        with urlopen(request, timeout=timeout) as response:
-            return json.loads(response.read().decode("utf-8"))
-    except HTTPError as exc:
-        raise RuntimeError(f"API returned HTTP {exc.code}: {exc.reason}") from exc
-    except URLError as exc:
-        raise RuntimeError(f"Could not reach the Juice WRLD API: {exc.reason}") from exc
-    except json.JSONDecodeError as exc:
-        raise RuntimeError("The API returned invalid JSON") from exc
+        return min(float(value), 30.0) if value else None
+    except (TypeError, ValueError):
+        return None
+
+
+def api_get(url: str, timeout: int) -> Any:
+    """GET JSON, retrying briefly on rate limits, server errors and timeouts."""
+
+    request = Request(url, headers={"User-Agent": f"juice-lyrics/{__version__}", "Accept": "application/json"})
+    for attempt in range(API_RETRIES + 1):
+        try:
+            with urlopen(request, timeout=timeout) as response:
+                return json.loads(response.read().decode("utf-8"))
+        except HTTPError as exc:
+            if exc.code not in RETRYABLE_HTTP_CODES or attempt >= API_RETRIES:
+                raise RuntimeError(f"API returned HTTP {exc.code}: {exc.reason}") from exc
+            time.sleep(_retry_after(exc) or API_RETRY_DELAY * (2 ** attempt))
+        except (URLError, TimeoutError) as exc:
+            if attempt >= API_RETRIES:
+                reason = getattr(exc, "reason", exc)
+                raise RuntimeError(f"Could not reach the Juice WRLD API: {reason}") from exc
+            time.sleep(API_RETRY_DELAY * (2 ** attempt))
+        except json.JSONDecodeError as exc:
+            raise RuntimeError("The API returned invalid JSON") from exc
+    raise RuntimeError("Could not reach the Juice WRLD API")  # pragma: no cover
+
+
+def _write_cache(cache_file, data: Any) -> None:
+    """Write atomically so an interrupted write never leaves a corrupt cache."""
+
+    handle, temporary = tempfile.mkstemp(dir=cache_file.parent, prefix=f".{cache_file.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            json.dump(data, stream, ensure_ascii=False)
+        os.replace(temporary, cache_file)
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+
+
+def _read_cache(cache_file) -> Any | None:
+    try:
+        return json.loads(cache_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
 
 
 def _cached_get(settings: Settings, url: str, cache_name: str, refresh: bool) -> Any:
@@ -47,12 +93,21 @@ def _cached_get(settings: Settings, url: str, cache_name: str, refresh: bool) ->
     ensure_cache()
     ttl = settings.cache_ttl_hours * 3600
     if not refresh and cache_file.exists() and time.time() - cache_file.stat().st_mtime <= ttl:
-        try:
-            return json.loads(cache_file.read_text(encoding="utf-8"))
-        except Exception:
-            pass
-    data = api_get(url, settings.timeout)
-    cache_file.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        cached = _read_cache(cache_file)
+        if cached is not None:
+            return cached
+    try:
+        data = api_get(url, settings.timeout)
+    except RuntimeError:
+        # Offline or the API is down: an expired copy beats an error screen.
+        stale = None if refresh else _read_cache(cache_file)
+        if stale is not None:
+            return stale
+        raise
+    try:
+        _write_cache(cache_file, data)
+    except OSError:
+        pass  # the cache is an optimisation; never fail a lookup over it
     time.sleep(settings.delay)
     return data
 

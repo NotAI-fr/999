@@ -2,17 +2,37 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, Iterator
+
+try:  # Linux/macOS only; the app targets Linux, but stay importable elsewhere.
+    import fcntl
+except ImportError:  # pragma: no cover
+    fcntl = None  # type: ignore[assignment]
 
 from ..backup.manager import ensure_data_dirs
 from ..config.settings import DATA_DIR
 from .models import AcquisitionFailureStage, AcquisitionItem, AcquisitionResult, AcquisitionState
 
 DEFAULT_JOBS_FILE = DATA_DIR / "acquisition_jobs.json"
+
+
+_THREAD_LOCKS: dict[Path, threading.RLock] = {}
+_THREAD_LOCKS_GUARD = threading.Lock()
+
+
+def _thread_lock(path: Path) -> threading.RLock:
+    key = path.resolve() if path.is_absolute() else path.absolute()
+    with _THREAD_LOCKS_GUARD:
+        lock = _THREAD_LOCKS.get(key)
+        if lock is None:
+            lock = _THREAD_LOCKS[key] = threading.RLock()
+        return lock
 
 
 class JobStoreError(RuntimeError):
@@ -206,11 +226,70 @@ class JobStore:
             tmp.unlink(missing_ok=True)
             raise JobStoreError(f"Could not write acquisition job store: {self.path}") from exc
 
+    @contextmanager
+    def _locked(self) -> Iterator[None]:
+        """Serialize read-modify-write cycles across threads and processes.
+
+        The TUI runs downloads, queue additions and queue edits on separate
+        worker threads, and the CLI may run at the same time. Without a lock a
+        progress save from a running download can overwrite a job that was
+        added or edited a moment earlier.
+        """
+
+        with _thread_lock(self.path):
+            if fcntl is None:
+                yield
+                return
+            self._ensure_parent()
+            lock_path = self.path.with_name(self.path.name + ".lock")
+            with lock_path.open("a") as handle:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+                try:
+                    yield
+                finally:
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
     def save(self, job: AcquisitionJob) -> None:
-        raw = self._load_raw()
-        job.touch()
-        raw["jobs"][job.job_id] = job.to_dict()
-        self._save_raw(raw)
+        with self._locked():
+            raw = self._load_raw()
+            job.touch()
+            raw["jobs"][job.job_id] = job.to_dict()
+            self._save_raw(raw)
+
+    def save_entry(self, job: AcquisitionJob, index: int) -> bool:
+        """Persist one item of ``job`` without overwriting the rest of the job.
+
+        A running download holds its own copy of the job. Saving the whole
+        copy would undo queue edits made meanwhile (a removed song coming
+        back, or another item's progress being reverted). This merges only the
+        given item into the stored job, matched by identifier and destination.
+        Returns False when the item was removed from the queue meanwhile.
+        """
+
+        entry = job.get(index)
+        with self._locked():
+            raw = self._load_raw()
+            payload = raw["jobs"].get(job.job_id)
+            if payload is None:
+                return False
+            stored = AcquisitionJob.from_dict(payload)
+            target: int | None = None
+            candidates = [index] + [i for i in range(len(stored.items)) if i != index]
+            for position in candidates:
+                if position >= len(stored.items):
+                    continue
+                other = stored.items[position].item
+                if other.identifier == entry.item.identifier and other.destination == entry.item.destination:
+                    target = position
+                    break
+            if target is None:
+                return False
+            stored.items[target] = entry
+            job.touch()
+            stored.updated_at = job.updated_at
+            raw["jobs"][job.job_id] = stored.to_dict()
+            self._save_raw(raw)
+            return True
 
     def create(self, items: Iterable[AcquisitionItem], *, job_id: str | None = None) -> AcquisitionJob:
         job = AcquisitionJob.new(items, job_id=job_id)
@@ -228,12 +307,13 @@ class JobStore:
         return sorted(jobs, key=lambda job: job.created_at, reverse=True)
 
     def delete(self, job_id: str) -> bool:
-        raw = self._load_raw()
-        if job_id not in raw["jobs"]:
-            return False
-        del raw["jobs"][job_id]
-        self._save_raw(raw)
-        return True
+        with self._locked():
+            raw = self._load_raw()
+            if job_id not in raw["jobs"]:
+                return False
+            del raw["jobs"][job_id]
+            self._save_raw(raw)
+            return True
 
     def recover_interrupted(self) -> list[AcquisitionJob]:
         """Reset transient in-progress items so a new process can resume safely."""

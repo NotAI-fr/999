@@ -2,7 +2,7 @@
 
 ![999 dashboard with synthetic demonstration data](docs/assets/screenshots/dashboard-synthetic.png)
 
-[![GitHub release](https://img.shields.io/github/v/release/NotAI-fr/juice-lyrics?include_prereleases&label=current%20beta)](https://github.com/NotAI-fr/juice-lyrics/releases/tag/v2.0.0b3)
+[![GitHub release](https://img.shields.io/github/v/release/NotAI-fr/999?include_prereleases&label=current%20beta)](https://github.com/NotAI-fr/999/releases/tag/v2.0.0b3)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 A keyboard-first Linux app for browsing, understanding, and maintaining a
@@ -20,7 +20,7 @@ latest prerelease directly by its immutable tag; you do not need to clone the
 repository:
 
 ```bash
-pipx install --force "git+https://github.com/NotAI-fr/juice-lyrics.git@v2.0.0b3"
+pipx install --force "git+https://github.com/NotAI-fr/999.git@v2.0.0b3"
 ```
 
 Check the install, then launch 999:
@@ -36,13 +36,13 @@ Check the install, then launch 999:
 If you need an earlier build, both published releases remain available:
 
 ```bash
-pipx install --force "git+https://github.com/NotAI-fr/juice-lyrics.git@v2.0.0b2"
+pipx install --force "git+https://github.com/NotAI-fr/999.git@v2.0.0b2"
 ```
 
 Or use the older fallback:
 
 ```bash
-pipx install --force "git+https://github.com/NotAI-fr/juice-lyrics.git@v2.0.0b1"
+pipx install --force "git+https://github.com/NotAI-fr/999.git@v2.0.0b1"
 ```
 
 Use `pipx install --force` with either command to switch between versions.
@@ -52,11 +52,11 @@ tag install in place. If pipx reports that it cannot switch, run
 For the newest unreleased code, install the moving `main` branch instead:
 
 ```bash
-pipx install --force "git+https://github.com/NotAI-fr/juice-lyrics.git@main"
+pipx install --force "git+https://github.com/NotAI-fr/999.git@main"
 ```
 
 `main` is the development version and may change before the next release. See
-[GitHub Releases](https://github.com/NotAI-fr/juice-lyrics/releases) for the
+[GitHub Releases](https://github.com/NotAI-fr/999/releases) for the
 recommended published build. See [Troubleshooting](#troubleshooting) or
 [Uninstall](#uninstall) for help.
 
@@ -91,6 +91,12 @@ with `s` and `S` (CLI: `999 acquire sessions`).
 catalogue to see recordings that appear to be missing. Unknown local tracks
 are kept separate, and a selected missing recording can be added to the normal
 download queue without starting a download.
+
+**Lyric Updates** — The site regularly corrects lyrics and timing. Press `n`
+in Library (or run `999 lyrics-updates`) to check every song with a confirmed
+catalogue match, review the line-by-line diff, and apply all or only the
+selected corrections. Embedded lyrics and the `.lrc` beside each song are
+rewritten only after a backup, and nothing changes until you confirm.
 
 ### 📚 Manage your library
 
@@ -221,6 +227,15 @@ available:
 999 info "10 Feet"
 ```
 
+Check the whole library for corrected or newly added lyrics:
+
+```bash
+999 lyrics-updates            # list updates; no files change
+999 lyrics-updates --diff     # also show what changed in each song
+999 lyrics-updates --apply    # back up, then write embedded lyrics and .lrc
+999 lyrics-updates --apply --only "Lucid" --yes
+```
+
 To inspect a different library for one command:
 
 ```bash
@@ -274,7 +289,7 @@ configuration, state, cache, or backups.
 
 ## Reporting bugs
 
-Use the [GitHub issue tracker](https://github.com/NotAI-fr/juice-lyrics/issues).
+Use the [GitHub issue tracker](https://github.com/NotAI-fr/999/issues).
 Include `999 --version`, your Linux distribution, installation method, steps
 to reproduce, expected result, and actual result.
 
