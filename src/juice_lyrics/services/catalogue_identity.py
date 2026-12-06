@@ -135,6 +135,20 @@ def _duration_agrees(local: float | None, catalogue: float | None, tolerance: fl
     return abs(local - catalogue) <= tolerance + LENGTH_ROUNDING_SECONDS
 
 
+# Users trim silence or an outro off the END of songs (never the start, so
+# synced timestamps stay valid). A shorter local file can still be the song,
+# as long as at least this share of it remains.
+MIN_TRIMMED_SHARE = 0.5
+
+
+def _trimmed_from(local: float | None, catalogue: float | None, tolerance: float) -> bool:
+    """True when the local file could be the catalogue recording cut short at the end."""
+
+    if local is None or catalogue is None:
+        return False
+    return catalogue - local > tolerance + LENGTH_ROUNDING_SECONDS and local >= catalogue * MIN_TRIMMED_SHARE
+
+
 class CatalogueIndex:
     """Lookup tables over every catalogue record that has hosted media."""
 
@@ -237,11 +251,16 @@ class CatalogueIndex:
         ids = list(dict.fromkeys(self._by_filename.get(filename_key(path.name), ())))
         if not ids:
             return None
-        verdicts = {song_id: _duration_agrees(duration, _record_seconds(self.records[song_id]), tolerance) for song_id in ids}
-        if any(verdict is False for verdict in verdicts.values()) and len(ids) == 1:
-            return None
-        if len(ids) > 1:
-            ids = [song_id for song_id, verdict in verdicts.items() if verdict is True]
+        lengths = {song_id: _record_seconds(self.records[song_id]) for song_id in ids}
+        verdicts = {song_id: _duration_agrees(duration, lengths[song_id], tolerance) for song_id in ids}
+        if len(ids) == 1:
+            if verdicts[ids[0]] is False and not _trimmed_from(duration, lengths[ids[0]], tolerance):
+                return None
+        else:
+            agreeing = [song_id for song_id, verdict in verdicts.items() if verdict is True]
+            # Only when no listing has the file's length may a cut-short one
+            # decide, and then only if it is the single possibility.
+            ids = agreeing or [song_id for song_id in ids if _trimmed_from(duration, lengths[song_id], tolerance)]
         record = _pick([self.records[song_id] for song_id in ids])
         return CatalogueMatch(record, IDENTITY_BY_FILENAME) if record is not None else None
 
@@ -251,19 +270,27 @@ class CatalogueIndex:
             return None
         version = _version(title)
         variants = named_variants(title)
-        matches: dict[str, Mapping[str, Any]] = {}
+        same_title: dict[str, Mapping[str, Any]] = {}
         for song_id in dict.fromkeys(self._by_title.get(key, ())):
             record = self.records[song_id]
-            same_name = [
-                name for name in _record_names(record)
-                if title_key(name) == key and _version(name) == version and named_variants(name) == variants
-            ]
-            if not same_name:
-                continue
-            if _duration_agrees(duration, _record_seconds(record), tolerance) is not True:
-                continue
-            matches[song_id] = record
-        return _pick(list(matches.values()))
+            if any(
+                title_key(name) == key and _version(name) == version and named_variants(name) == variants
+                for name in _record_names(record)
+            ):
+                same_title[song_id] = record
+        matches = [
+            record for record in same_title.values()
+            if _duration_agrees(duration, _record_seconds(record), tolerance) is True
+        ]
+        if matches:
+            return _pick(matches)
+        # A cut-short file is accepted on title evidence only when the title
+        # names a single recording at all, so no other version can be meant.
+        trimmed = [
+            record for record in same_title.values()
+            if _trimmed_from(duration, _record_seconds(record), tolerance)
+        ]
+        return _pick(trimmed) if trimmed and len(trimmed) == len(same_title) else None
 
 
 def load_catalogue_records(

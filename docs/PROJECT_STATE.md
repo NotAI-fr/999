@@ -339,7 +339,12 @@ of the record's `path`), with any known duration agreeing, duplicate filenames
 resolved only by duration; or (2) its filename/title tag equal to the song's
 name or one of its `track_titles`, same version and variant words, and a known
 duration within tolerance + 1 s (site lengths are whole seconds), with exactly
-one song left. Most users' files come from the site but have edited tags, so
+one song left. Files cut short at the end (silence or an outro removed; the
+start is never trimmed, so timestamps stay valid) still count when at least
+half remains: for a unique file name always, for duplicate file names only when
+no listing has the exact length and a single listing could have been cut, and
+by title only when the title names a single recording. Most users' files come
+from the site but have edited tags, so
 the stored hash alone is not enough. Anything else is reported as "skipped: not
 recognised in the catalogue".
 
