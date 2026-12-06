@@ -35,6 +35,7 @@ from ...services.download_queue import (
     QueueBatchAddResult,
     QueueBatchAddStatus,
 )
+from ...services.session_media import SessionAssetKind, SongSessionMedia
 from .base import HubScreen
 from .cover import CoverArtDialog, CoverArtProvider
 
@@ -45,6 +46,8 @@ QueuePlanResult = QueueAddResult | QueueBatchAddResult
 QueuePlan = QueueAddPlan | QueueBatchAddPlan
 QueuePlanProvider = Callable[..., QueuePlanResult]
 QueueAddProvider = Callable[[QueuePlan], QueuePlanResult]
+SessionMediaProvider = Callable[[Any, CatalogueSearchResult], SongSessionMedia]
+SessionPlanProvider = Callable[..., QueueBatchAddResult]
 _PREVIEW_LINES = 6
 _PAGE_SIZE = 50
 _SEARCH_MODES = (("Titles", "title"), ("Lyrics", "lyrics"))
@@ -145,6 +148,8 @@ class DetailsOutcome:
     result: CatalogueSearchResult
     details: SongDetails | None = None
     error: str | None = None
+    session: SongSessionMedia | None = None
+    session_error: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -159,6 +164,7 @@ class QueuePlanOutcome:
     result: QueuePlanResult | None = None
     marked: bool = False
     error: str | None = None
+    session_kind: SessionAssetKind | None = None
 
 
 class QueueDialogAction(Static):
@@ -359,6 +365,8 @@ class BrowseScreen(HubScreen):
         filters_provider: FiltersProvider,
         queue_plan_provider: QueuePlanProvider,
         queue_add_provider: QueueAddProvider,
+        session_media_provider: SessionMediaProvider | None = None,
+        session_plan_provider: SessionPlanProvider | None = None,
         cover_art_provider: CoverArtProvider | None = None,
     ) -> None:
         super().__init__("browse", "Browse")
@@ -369,6 +377,8 @@ class BrowseScreen(HubScreen):
         self._filters_provider = filters_provider
         self._queue_plan_provider = queue_plan_provider
         self._queue_add_provider = queue_add_provider
+        self._session_media_provider = session_media_provider
+        self._session_plan_provider = session_plan_provider
         self.results: tuple[CatalogueSearchResult, ...] = ()
         self.current_page: CataloguePage | None = None
         self.selected_index = 0
@@ -533,17 +543,32 @@ class BrowseScreen(HubScreen):
                 result.song_id,
                 selection_index=result.selection_index,
             )
-            return DetailsOutcome(result, details)
         except Exception as exc:
             return DetailsOutcome(result, error=str(exc) or type(exc).__name__)
+        session: SongSessionMedia | None = None
+        session_error: str | None = None
+        if self._session_media_provider is not None:
+            try:
+                session = self._session_media_provider(self.settings, result)
+            except Exception as exc:
+                session_error = str(exc) or type(exc).__name__
+        return DetailsOutcome(result, details, session=session, session_error=session_error)
 
     @work(thread=True, exclusive=True, group="queue-plan", exit_on_error=False)
-    def _plan_queue_add(self, selections: tuple[CatalogueSearchResult, ...], marked: bool) -> QueuePlanOutcome:
+    def _plan_queue_add(
+        self,
+        selections: tuple[CatalogueSearchResult, ...],
+        marked: bool,
+        session_kind: SessionAssetKind | None = None,
+    ) -> QueuePlanOutcome:
         try:
-            result = self._queue_plan_provider(self.settings, selections)
-            return QueuePlanOutcome(selections, result, marked)
+            if session_kind is not None and self._session_plan_provider is not None:
+                result = self._session_plan_provider(self.settings, selections, session_kind)
+            else:
+                result = self._queue_plan_provider(self.settings, selections)
+            return QueuePlanOutcome(selections, result, marked, session_kind=session_kind)
         except Exception as exc:
-            return QueuePlanOutcome(selections, marked=marked, error=str(exc) or type(exc).__name__)
+            return QueuePlanOutcome(selections, marked=marked, error=str(exc) or type(exc).__name__, session_kind=session_kind)
 
     def on_worker_state_changed(self, event: Worker.StateChanged) -> None:
         if event.worker is self._filters_worker:
@@ -583,7 +608,8 @@ class BrowseScreen(HubScreen):
         if not outcome.marked and (
             not self.results or not outcome.selections or self.results[self.selected_index] != outcome.selections[0]
         ):
-            self._set_status("Selection changed; press a again to add the current song.", error=True)
+            key = {SessionAssetKind.EDIT: "s", SessionAssetKind.FILES: "S"}.get(outcome.session_kind, "a")  # type: ignore[arg-type]
+            self._set_status(f"Selection changed; press {key} again to add the current song.", error=True)
             return
         if outcome.error or outcome.result is None:
             self._set_status(f"Unable to check the queue: {outcome.error or 'Unknown error'}", error=True)
@@ -592,7 +618,7 @@ class BrowseScreen(HubScreen):
         if not ready or outcome.result.plan is None:
             self._set_status(outcome.result.message, error=True)
             return
-        if outcome.marked and len(outcome.selections) > 1 and not isinstance(outcome.result.plan, QueueBatchAddPlan):
+        if (outcome.marked or outcome.session_kind is not None) and len(outcome.selections) > 1 and not isinstance(outcome.result.plan, QueueBatchAddPlan):
             self._set_status("The queue provider cannot safely add several selected songs.", error=True)
             return
         if self._queue_add_worker is not None:
@@ -694,7 +720,11 @@ class BrowseScreen(HubScreen):
         elif outcome.details is None:
             self.query_one("#browse-details", Static).update("No additional details are available.")
         else:
-            self.query_one("#browse-details", Static).update(self._details_text(outcome.details))
+            text = self._details_text(outcome.details)
+            session = _session_text(outcome.session, outcome.session_error)
+            if session:
+                text = f"{text}\n\n{session}"
+            self.query_one("#browse-details", Static).update(text)
 
     def on_key(self, event: Key) -> None:
         if any(select.expanded for select in self.query(Select)):
@@ -709,6 +739,10 @@ class BrowseScreen(HubScreen):
             self._load_selected_details()
         elif event.key == "a":
             self._add_selected_to_queue()
+        elif event.key == "s":
+            self._add_selected_to_queue(SessionAssetKind.EDIT)
+        elif event.key in {"S", "shift+s"}:
+            self._add_selected_to_queue(SessionAssetKind.FILES)
         elif event.key == "c":
             self._show_cover_art()
         elif event.key == "space":
@@ -734,7 +768,7 @@ class BrowseScreen(HubScreen):
         event.prevent_default()
         event.stop()
 
-    def _add_selected_to_queue(self) -> None:
+    def _add_selected_to_queue(self, session_kind: SessionAssetKind | None = None) -> None:
         if (self._queue_plan_worker is not None and not self._queue_plan_worker.is_finished) or self._queue_add_worker is not None:
             self._set_status("Songs are already being added to Downloads.")
             return
@@ -747,8 +781,20 @@ class BrowseScreen(HubScreen):
         else:
             self._set_status("Select a downloadable song first.", error=True)
             return
+        if session_kind is not None:
+            if self._session_plan_provider is None:
+                self._set_status("Session downloads are not available.", error=True)
+                return
+            noun = session_kind.label.lower()
+            self._set_status(
+                f"Looking up the {noun} on the site…"
+                if len(selections) == 1
+                else f"Looking up {noun} for {len(selections)} selected songs…"
+            )
+            self._queue_plan_worker = self._plan_queue_add(selections, marked, session_kind)
+            return
         if not marked and not selections[0].downloadable:
-            self._set_status("Media unavailable; this song cannot be added to the queue.", error=True)
+            self._set_status("Media unavailable; this song cannot be added to the queue. Press s or S for session media.", error=True)
             return
         count = len(selections)
         self._set_status(
@@ -977,6 +1023,9 @@ class BrowseScreen(HubScreen):
                 if self.marked
                 else "Press a to add this song to Downloads."
             ) if result.downloadable else "Media unavailable.",
+            "Press s for the session edit or S for session files (Enter shows what the site has)."
+            if self._session_plan_provider is not None
+            else "",
         )
         self.query_one("#browse-details", Static).update("\n".join(lines))
 
@@ -1067,6 +1116,27 @@ class BrowseScreen(HubScreen):
         if self.results:
             self._render_results()
             self.call_after_refresh(self._scroll_selection_into_view)
+
+
+def _session_text(media: SongSessionMedia | None, error: str | None) -> str:
+    if error:
+        return f"Session media\nUnable to check the site: {error}"
+    if media is None:
+        return ""
+    if media.empty:
+        return "Session media\nNo session edit or session files on the site."
+    lines = ["Session media"]
+    for asset in media.edits:
+        lines.append(f"Edit   {asset.name} · {asset.size_label}")
+    for asset in media.files:
+        lines.append(f"Files  {asset.name} · {asset.size_label}")
+    keys = []
+    if media.edits:
+        keys.append("Press s to add the session edit")
+    if media.files:
+        keys.append("Press S to add the session files")
+    lines.append(" · ".join(keys) + ".")
+    return "\n".join(lines)
 
 
 def _alternate_lines(titles: tuple[str, ...]) -> tuple[str, ...]:

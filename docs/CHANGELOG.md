@@ -6,6 +6,22 @@ published.
 
 ## [Unreleased]
 
+### Acquisition
+
+- Added session edits (all takes combined) and studio session files
+  (ProTools / Logic / multi-track stem zips). The site keeps these in its
+  `Session Edits/` and `Studio Sessions/` folders rather than on song records,
+  so 999 now indexes those folders and pairs files with songs by title,
+  version and era. In Browse, Enter shows what a song has; `s` queues the
+  session edit and `S` queues the session files, including for recording
+  session entries whose own audio is unavailable. CLI:
+  `999 acquire sessions QUERY [--index N] [--files | --all]`.
+- Session edits get embedded lyrics and an `.lrc` sidecar like normal songs.
+  Files are saved under `<library>/Session Edits/<era>/` and
+  `<library>/Studio Sessions/<era>/`.
+- Session edits and songs no longer count as duplicates of each other, and a
+  file size reported by the site lifts the 1 GB download cap for that file.
+
 ### Browse and Dashboard
 
 - Browse shows which alternate title a search matched (`Title (aka Other)`)

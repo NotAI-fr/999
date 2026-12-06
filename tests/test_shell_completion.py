@@ -33,6 +33,7 @@ EXPECTED_COMMAND_PATHS = {
     ("acquire", "search"),
     ("acquire", "add"),
     ("acquire", "manifest"),
+    ("acquire", "sessions"),
     ("acquire", "jobs"),
     ("acquire", "run"),
     ("acquire", "retry"),

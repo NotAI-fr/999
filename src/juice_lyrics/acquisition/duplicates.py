@@ -64,10 +64,36 @@ def _candidate_version(path: Path) -> int | None:
     return _version(path.stem)
 
 
+_SESSION_EDIT_TAG = re.compile(r"[\(\[\{]\s*(?:session edit|sessions)\s*[\)\]\}]", re.I)
+_SESSION_FILES_TAG = re.compile(
+    r"[\(\[\{]\s*(?:pro ?tools|logic|multi-track stems|trackouts|album deliverables)\s*[\)\]\}]",
+    re.I,
+)
+
+
+def _session_variant(text: str) -> str | None:
+    """Tell session edits and studio session archives apart from the song itself.
+
+    ``_normalize_title`` drops bracketed tags, so without this
+    ``Lucid Dreams [Session Edit].mp3`` would count as a copy of
+    ``Lucid Dreams.mp3`` (and the other way round).
+    """
+
+    if _SESSION_FILES_TAG.search(text):
+        return "files"
+    if _SESSION_EDIT_TAG.search(text):
+        return "edit"
+    return None
+
+
 def _title_matches(item: AcquisitionItem, path: Path) -> bool:
     wanted = _normalize_title(item.title)
     candidate = _normalize_title(path.stem)
     if not wanted or wanted != candidate:
+        return False
+    if _session_variant(item.title) != _session_variant(path.stem):
+        return False
+    if path.suffix.lower() == ".zip" and _session_variant(item.title) != "files":
         return False
 
     wanted_version = _version(item.metadata.get("version", item.title))
