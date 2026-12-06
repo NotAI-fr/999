@@ -1806,6 +1806,7 @@ def test_guided_maintenance_match_to_lyrics_completion_and_fast_second_run(tmp_p
             for _ in range(30):
                 if (
                     app.screen.__class__.__name__ == "MaintenanceWizardDialog"
+                    and app.screen.query("#library-dialog-body")
                     and "Deferred" in _text(app, "#library-dialog-body")
                 ):
                     break
