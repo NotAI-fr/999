@@ -1,0 +1,126 @@
+"""``999 lyrics-updates``: check the whole library for corrected lyrics."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+
+from .config.settings import Settings
+from .services.lyrics_updates import (
+    LyricsUpdate,
+    LyricsUpdateKind,
+    apply_lyrics_updates,
+    check_lyrics_updates,
+)
+
+_KIND_LABEL = {
+    LyricsUpdateKind.CHANGED: "lyrics changed",
+    LyricsUpdateKind.TIMING: "timing fixed",
+    LyricsUpdateKind.ADDED: "lyrics added",
+}
+
+
+def add_parser(sub: argparse._SubParsersAction) -> None:
+    parser = sub.add_parser(
+        "lyrics-updates",
+        help="Check identified library files for lyrics the site has corrected or added.",
+    )
+    parser.add_argument("--diff", action="store_true", help="Show the line-by-line changes for each update.")
+    parser.add_argument(
+        "--only",
+        action="append",
+        default=[],
+        metavar="TEXT",
+        help="Limit to songs whose title or path contains TEXT (repeatable).",
+    )
+    parser.add_argument("--apply", action="store_true", help="Write the updates (backups are made first).")
+    parser.add_argument("--yes", action="store_true", help="With --apply, do not ask for confirmation.")
+
+
+def _progress(enabled: bool):
+    if not enabled:
+        return None
+
+    def report(stage: str, index: int, total: int) -> None:
+        counter = f" {index}/{total}" if total else ""
+        sys.stderr.write(f"\r\033[2K{stage}{counter}")
+        sys.stderr.flush()
+
+    return report
+
+
+def _matches(update: LyricsUpdate, filters: list[str]) -> bool:
+    if not filters:
+        return True
+    haystack = f"{update.title} {update.reference}".casefold()
+    return any(value.casefold() in haystack for value in filters)
+
+
+def command_lyrics_updates(args: argparse.Namespace, settings: Settings, use_color: bool) -> int:
+    interactive = sys.stderr.isatty()
+    report = check_lyrics_updates(settings, progress=_progress(interactive))
+    if interactive:
+        sys.stderr.write("\r\033[2K")
+    print("Lyrics updates")
+    print(
+        f"Checked {report.identified_tracks} identified track(s) with {report.requests} API request(s) "
+        f"({report.strategy})."
+    )
+    for warning in report.warnings:
+        print(f"Warning: {warning}")
+
+    updates = [update for update in report.actionable if _matches(update, args.only)]
+    problems = [
+        update
+        for update in report.updates
+        if update.kind in {LyricsUpdateKind.FAILED, LyricsUpdateKind.NOT_IN_CATALOGUE}
+        and _matches(update, args.only)
+    ]
+    if not updates:
+        print("Everything is up to date.")
+    else:
+        print(f"\n{len(updates)} update(s) available:")
+        for number, update in enumerate(updates, start=1):
+            label = _KIND_LABEL.get(update.kind, update.kind.value)
+            print(f"  {number:>3}. {update.title} — {label} ({update.summary})")
+            print(f"       {update.reference}")
+            if args.diff:
+                for line in update.diff[:200]:
+                    print(f"         {line}")
+                if len(update.diff) > 200:
+                    print(f"         … {len(update.diff) - 200} more line(s)")
+    if problems:
+        print(f"\n{len(problems)} track(s) could not be checked:")
+        for update in problems:
+            print(f"  - {update.title}: {update.error}")
+    if report.unidentified_tracks:
+        print(
+            f"\n{report.unidentified_tracks} track(s) without a confirmed catalogue identity were skipped."
+        )
+
+    if not updates:
+        return 0
+    if not args.apply:
+        print("\nNo files changed. Run `999 lyrics-updates --apply` to write these updates"
+              " (add --diff to review, --only TEXT to pick songs).")
+        return 0
+    if not args.yes:
+        if not sys.stdin.isatty():
+            print("Refusing to apply without confirmation; pass --yes.", file=sys.stderr)
+            return 1
+        answer = input(f"\nApply {len(updates)} update(s)? Originals are backed up first. [y/N] ")
+        if answer.strip().casefold() not in {"y", "yes"}:
+            print("Cancelled. No files changed.")
+            return 0
+    result = apply_lyrics_updates(settings, updates, progress=_progress(interactive))
+    if interactive:
+        sys.stderr.write("\r\033[2K")
+    for item in result.items:
+        mark = "✓" if item.updated else "✗"
+        print(f"  {mark} {item.path.name}: {item.message}")
+    print(f"\nUpdated {result.updated}, not updated {result.failed}.")
+    if result.backup_path:
+        print(f"Backup: {result.backup_path}")
+    for warning in result.warnings:
+        print(f"Warning: {warning}")
+    return 0 if not result.failed else 1

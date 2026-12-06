@@ -26,6 +26,7 @@ EXPECTED_COMMAND_PATHS = {
     ("completion",),
     ("guide",),
     ("tui",),
+    ("lyrics-updates",),
     ("search",),
     ("info",),
     ("acquire",),
