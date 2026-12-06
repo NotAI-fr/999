@@ -1,0 +1,105 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from juice_lyrics.config.settings import Settings
+from juice_lyrics.services.catalogue_identity import (
+    IDENTITY_BY_FILENAME,
+    IDENTITY_BY_TITLE,
+    CatalogueIndex,
+    load_catalogue_records,
+    title_key,
+)
+
+
+def rec(song_id, name, path="", length="3:59", titles=None):
+    return {"id": song_id, "name": name, "path": path, "length": length, "track_titles": titles or [name]}
+
+
+CATALOGUE = [
+    rec(96499, "Lucid Dreams", "Compilation/1. Released/GBGR/Lucid Dreams.mp3"),
+    rec(94034, "lucid dreams (forget me)", "Compilation/1. Released/999/lucid dreams (forget me).mp3"),
+    rec(94035, "Lucid Dreams (Remix)", "Compilation/Remixes/Lucid Dreams (Remix).mp3"),
+    rec(94760, "24 Hours", "Compilation/2. Unreleased/24 Hours.mp3", "4:29", ["24 Hours", "Secure The Bag"]),
+    rec(94054, "Black & White", "Compilation/1. Released/GBGR/Black & White.mp3", "3:07"),
+    rec(94055, "Black & White (v1)", "Compilation/2. Unreleased/Black & White (v1).mp3", "3:20"),
+    rec(94056, "Black & White (v2)", "", ""),  # unsurfaced: no media
+    rec(95000, "Spanglish", "Compilation/2. Unreleased/Spanglish.mp3", "2:50", ["Spanglish", "Rich And Blind"]),
+    rec(94065, "Rich and Blind", "Compilation/1. Released/GBGR/Rich and Blind.mp3", "3:48"),
+    rec(1, "Twin", "Compilation/A/Twin.mp3", "2:00"),
+    rec(2, "Twin", "Compilation/B/Twin.mp3", "3:00"),
+]
+
+
+@pytest.fixture()
+def index():
+    return CatalogueIndex(CATALOGUE)
+
+
+def identify(index, name, duration, titles=()):
+    return index.identify(Path("/music/x") / name, titles=titles, duration=duration, tolerance=3.0)
+
+
+def test_hosted_filename_identifies_even_when_tags_were_edited(index):
+    match = identify(index, "24 Hours.mp3", 270.4, titles=("Some Edited Tag Title",))
+    assert match.song_id == "94760" and match.method == IDENTITY_BY_FILENAME
+    assert identify(index, "lucid dreams (forget me).mp3", 239.0).song_id == "94034"
+    assert identify(index, "LUCID DREAMS.mp3", None).song_id == "96499"
+
+
+def test_hosted_filename_with_contradicting_duration_is_refused(index):
+    assert identify(index, "24 Hours.mp3", 200.0) is None
+
+
+def test_duplicate_hosted_filenames_are_resolved_only_by_duration(index):
+    assert identify(index, "Twin.mp3", 120.5).song_id == "1"
+    assert identify(index, "Twin.mp3", 180.0).song_id == "2"
+    assert identify(index, "Twin.mp3", 150.0) is None
+    assert identify(index, "Twin.mp3", None) is None
+
+
+def test_renamed_file_matches_by_title_or_other_name_and_duration(index):
+    match = identify(index, "Secure the Bag.mp3", 269.0)
+    assert match.song_id == "94760" and match.method == IDENTITY_BY_TITLE
+    assert identify(index, "01 - whatever.mp3", 187.0, titles=("Black & White",)).song_id == "94054"
+    assert identify(index, "bw.mp3", 200.0, titles=("Black & White (v1)",)).song_id == "94055"
+
+
+def test_title_matching_refuses_ambiguity_variants_versions_and_unknown_duration(index):
+    # "Lucid Dreams" and "lucid dreams (forget me)" share a core title and length.
+    assert identify(index, "My Lucid Dreams.mp3", 239.0, titles=("Lucid Dreams",)) is None
+    # A remix is never the original, and the original is never the remix.
+    assert identify(index, "x.mp3", 239.0, titles=("Lucid Dreams (Remix) [Live]",)) is None
+    # Unsurfaced v2 has no media; never pick v1 or the release instead.
+    assert identify(index, "x.mp3", 187.0, titles=("Black & White (v2)",)) is None
+    # Title evidence always needs a duration.
+    assert identify(index, "Secure the Bag.mp3", None) is None
+    # "Rich And Blind" is also another name of Spanglish; length tells them apart.
+    assert identify(index, "x.mp3", 228.0, titles=("Rich And Blind",)).song_id == "94065"
+
+
+def test_title_key_normalises_names():
+    assert title_key("Hate Me (with Ellie Goulding)") == "hate me"
+    assert title_key("Black & White [v2]") == "black and white"
+    assert title_key("Don’t Care") == "dont care"
+
+
+def test_load_catalogue_records_walks_pages_and_tolerates_late_failures():
+    calls = []
+
+    def fetch(settings, query, *, page, page_size, refresh):
+        calls.append(page)
+        if page == 3:
+            raise RuntimeError("offline")
+        return {"count": 250, "next": "more", "results": [{"id": page}]}
+
+    records, requests = load_catalogue_records(Settings(), page_fetcher=fetch)
+    assert calls == [1, 2, 3] and requests == 2 and [r["id"] for r in records] == [1, 2]
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("offline")
+
+    with pytest.raises(RuntimeError):
+        load_catalogue_records(Settings(), page_fetcher=broken)

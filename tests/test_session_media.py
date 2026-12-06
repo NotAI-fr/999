@@ -134,9 +134,9 @@ def test_session_media_for_result_maps_short_era_names():
     assert len(media.edits) == 1 and len(media.files) == 1
 
 
-def test_destination_mirrors_site_layout_and_rejects_unsafe_names(tmp_path):
+def test_destination_matches_normal_downloads_and_rejects_unsafe_names(tmp_path):
     asset = _index().of_kind(SessionAssetKind.EDIT)[0]
-    assert asset_destination(asset, tmp_path) == tmp_path / "Session Edits" / "1. JUICED UP THE EP (Sessions)" / "Bout That [Session Edit].mp3"
+    assert asset_destination(asset, tmp_path) == tmp_path / "Bout That [Session Edit].mp3"
     bad = SessionAsset(SessionAssetKind.EDIT, "..", "Session Edits/x/..", 1, "x")
     with pytest.raises(ValueError):
         asset_destination(bad, tmp_path)
@@ -163,7 +163,7 @@ def test_plan_and_queue_session_edit_then_reject_repeat(tmp_path):
     assert item.identifier == "5:session_edit:Bout That [Session Edit]"
     assert item.url == f"{API}/files/download/?path=Session%20Edits/1.%20JUICED%20UP%20THE%20EP%20%28Sessions%29/Bout%20That%20%5BSession%20Edit%5D.mp3"
     assert item.expected_size == 14064182
-    assert item.destination == tmp_path / "music" / "Session Edits" / "1. JUICED UP THE EP (Sessions)" / "Bout That [Session Edit].mp3"
+    assert item.destination == tmp_path / "music" / "Bout That [Session Edit].mp3"
 
     added = add_batch_to_download_queue(planned.plan, jobs_path=jobs)
     assert added.status is QueueBatchAddStatus.ADDED
@@ -277,3 +277,15 @@ def _run_cli_sessions(cli, tmp_path, capsys):
     out = capsys.readouterr().out
     assert "Session edit: Added 1" in out
     assert "Session files: Added 1" in out
+
+
+def test_session_files_saved_in_the_normal_folder_are_skipped(tmp_path):
+    settings = Settings(music_dir=tmp_path / "music")
+    (tmp_path / "music").mkdir()
+    with (tmp_path / "music" / "Doom (v2) [ProTools].zip").open("wb") as handle:
+        handle.truncate(178413224)
+    planned = plan_session_queue_additions(
+        settings, [_result(7, "Doom (v2)", "DRFL")], SessionAssetKind.FILES,
+        jobs_path=tmp_path / "jobs.json", media_lookup=_lookup,
+    )
+    assert planned.plan.items[0].status is QueueBatchAddItemStatus.ALREADY_DOWNLOADED

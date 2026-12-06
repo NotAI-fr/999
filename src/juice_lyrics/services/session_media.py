@@ -293,7 +293,17 @@ def _safe_component(value: str) -> str:
 
 
 def asset_destination(asset: SessionAsset, music_dir: Path) -> Path:
-    """Mirror the site's layout below the library: ``<music>/Session Edits/<era>/<file>``."""
+    """Save session media where ordinary downloads go: ``<music>/<file>``.
+
+    Hosted names already say what they are (``Song [Session Edit].mp3``,
+    ``Song (ProTools).zip``), so they never collide with the main recording.
+    """
+
+    return Path(music_dir) / _safe_component(asset.name)
+
+
+def legacy_asset_destination(asset: SessionAsset, music_dir: Path) -> Path:
+    """Where 999 saved session media before it used the normal download folder."""
 
     parts = [_safe_component(asset.kind.root)]
     if asset.folder:
@@ -378,6 +388,10 @@ def plan_session_queue_additions(
                 outcomes.append(QueueBatchAddItem(song_id, asset.stem, QueueBatchAddItemStatus.ALREADY_QUEUED, "Already in Downloads."))
                 continue
             seen.add(item.destination)
+            legacy = legacy_asset_destination(asset, target_dir)
+            if legacy.is_file():
+                outcomes.append(QueueBatchAddItem(song_id, asset.stem, QueueBatchAddItemStatus.ALREADY_DOWNLOADED, f"Already downloaded at {legacy}."))
+                continue
             duplicate = duplicate_finder(item, search_dir=item.destination.parent)
             if duplicate is not None:
                 outcomes.append(QueueBatchAddItem(song_id, asset.stem, QueueBatchAddItemStatus.ALREADY_DOWNLOADED, f"Already downloaded at {duplicate.path}."))

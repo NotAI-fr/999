@@ -11,6 +11,7 @@ from ..backup.manager import now_iso
 from ..config.settings import STATE_FILE, Settings
 from ..library.matching import choose_candidate, search_title_for
 from ..state import file_fingerprint, read_state_file, resolve_state_entry, sha256_file, write_state_file
+from .catalogue_identity import CatalogueIndex, load_catalogue_records
 from .library_status import LibraryTrack
 from .manual_identity import IDENTITY_LOCK_FIELD, IDENTITY_SOURCE_FIELD
 
@@ -38,6 +39,14 @@ class IdentityBackfillDependencies:
     matcher: Callable[..., Any] = choose_candidate
     search_title: Callable[[Path], str] = search_title_for
     hasher: Callable[[Path], str] = sha256_file
+    # Whole-catalogue index (cached pages) used before per-song searches; it
+    # recognises files by their hosted filename even after tag edits.
+    catalogue_index_loader: Callable[[Settings], CatalogueIndex] | None = None
+
+
+def load_cached_catalogue_index(settings: Settings) -> CatalogueIndex:
+    records, _ = load_catalogue_records(settings, refresh=False)
+    return CatalogueIndex(records)
 
 
 def _has_identity(entry: Mapping[str, Any] | None) -> bool:
@@ -99,6 +108,12 @@ def backfill_catalogue_identities(
     errors: list[str] = []
     failed_paths: list[str] = []
 
+    loader = dependencies.catalogue_index_loader
+    if loader is None and dependencies.searcher is search_song_names:
+        loader = load_cached_catalogue_index
+    catalogue: CatalogueIndex | None = None
+    tolerance = float(getattr(settings, "duration_tolerance", 3.0) or 3.0)
+
     for index, track in enumerate(tracks):
         _, existing = resolve_state_entry(files, track.relative_path, relative_paths)
         try:
@@ -113,9 +128,26 @@ def backfill_catalogue_identities(
             if _has_identity(existing) and existing.get("sha256") == audio_hash:
                 reused += 1
                 continue
-            query = dependencies.search_title(track.path)
-            results = dependencies.searcher(settings, query, refresh=False)
-            candidate, _, _, _ = dependencies.matcher(settings, track.path, results, query)
+            candidate = None
+            source = None
+            if loader is not None and catalogue is None:
+                try:
+                    catalogue = loader(settings)
+                except Exception:
+                    catalogue = CatalogueIndex(())
+            if catalogue:
+                match = catalogue.identify(
+                    track.path,
+                    titles=(track.title,) if track.title else (),
+                    duration=track.duration_seconds,
+                    tolerance=tolerance,
+                )
+                if match is not None:
+                    candidate, source = match.record, match.method
+            if candidate is None:
+                query = dependencies.search_title(track.path)
+                results = dependencies.searcher(settings, query, refresh=False)
+                candidate, _, _, _ = dependencies.matcher(settings, track.path, results, query)
             if not isinstance(candidate, Mapping):
                 unknown += 1
                 continue
@@ -143,6 +175,8 @@ def backfill_catalogue_identities(
                     "updated": now_iso(),
                 }
             )
+            if source:
+                entry[IDENTITY_SOURCE_FIELD] = source
             files[reference] = entry
             identified += 1
         except Exception as exc:

@@ -92,12 +92,19 @@ def _current_hash(track: LibraryTrack, hasher: Callable[[Path], str]) -> str:
     return hasher(track.path)
 
 
+# Bump when identification improves so files that were unknown get re-checked
+# immediately instead of after the normal retry delay. 2: catalogue filename index.
+CATALOGUE_CHECK_VERSION = 2
+
+
 def _unknown_check_due(entry: object, track: LibraryTrack, settings: Settings) -> bool:
     if not isinstance(entry, dict) or entry.get("sha256") != track.content_sha256:
         return True
     checked = entry.get("catalogue_checked_at")
     if not isinstance(checked, str):
         return True
+    if entry.get("catalogue_check_version") != CATALOGUE_CHECK_VERSION:
+        return True  # an improved identification method deserves a fresh try
     try:
         when = datetime.fromisoformat(checked)
         if when.tzinfo is None:
@@ -244,6 +251,7 @@ def sync_library_index(
         updated["sha256"] = audio_hash
         if reference in attempted_paths and not updated.get("song_id"):
             updated["catalogue_checked_at"] = datetime.now(timezone.utc).isoformat()
+            updated["catalogue_check_version"] = CATALOGUE_CHECK_VERSION
         files[reference] = updated
 
     candidate_state["library_sync_paths"] = sorted(current)

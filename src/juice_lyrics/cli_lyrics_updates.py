@@ -17,13 +17,14 @@ _KIND_LABEL = {
     LyricsUpdateKind.CHANGED: "lyrics changed",
     LyricsUpdateKind.TIMING: "timing fixed",
     LyricsUpdateKind.ADDED: "lyrics added",
+    LyricsUpdateKind.SYNCED: "now synced",
 }
 
 
 def add_parser(sub: argparse._SubParsersAction) -> None:
     parser = sub.add_parser(
         "lyrics-updates",
-        help="Check identified library files for lyrics the site has corrected or added.",
+        help="Check library files for lyrics the site has corrected, added or synced.",
     )
     parser.add_argument("--diff", action="store_true", help="Show the line-by-line changes for each update.")
     parser.add_argument(
@@ -63,9 +64,11 @@ def command_lyrics_updates(args: argparse.Namespace, settings: Settings, use_col
         sys.stderr.write("\r\033[2K")
     print("Lyrics updates")
     print(
-        f"Checked {report.identified_tracks} identified track(s) with {report.requests} API request(s) "
+        f"Checked {report.identified_tracks} track(s) with {report.requests} API request(s) "
         f"({report.strategy})."
     )
+    if report.recognised_tracks:
+        print(f"Recognised {report.recognised_tracks} of them by their site filename or title and length.")
     for warning in report.warnings:
         print(f"Warning: {warning}")
 
@@ -79,7 +82,7 @@ def command_lyrics_updates(args: argparse.Namespace, settings: Settings, use_col
     if not updates:
         print("Everything is up to date.")
     else:
-        print(f"\n{len(updates)} update(s) available:")
+        print(f"\n{len(updates)} update{'s' if len(updates) != 1 else ''} available:")
         for number, update in enumerate(updates, start=1):
             label = _KIND_LABEL.get(update.kind, update.kind.value)
             print(f"  {number:>3}. {update.title} — {label} ({update.summary})")
@@ -95,7 +98,8 @@ def command_lyrics_updates(args: argparse.Namespace, settings: Settings, use_col
             print(f"  - {update.title}: {update.error}")
     if report.unidentified_tracks:
         print(
-            f"\n{report.unidentified_tracks} track(s) without a confirmed catalogue identity were skipped."
+            f"\n{report.unidentified_tracks} track(s) were skipped because they could not be recognised"
+            " in the catalogue with certainty (lyrics are never written to a song that might be wrong)."
         )
 
     if not updates:

@@ -263,3 +263,45 @@ def test_api_failure_preserves_healthy_audio_lrc_and_other_configuration(tmp_pat
     assert track.path.with_suffix(".lrc").read_bytes() == lrc_before
     assert rmpc.read_text(encoding="utf-8") == "keep"
     assert not (tmp_path / "backups").exists()
+
+
+def test_tag_edited_file_is_recognised_by_its_hosted_filename_without_searching(tmp_path):
+    from juice_lyrics.services.catalogue_identity import CatalogueIndex
+
+    track = replace(_track(tmp_path, "Unreleased/24 Hours.mp3"), title="24 Hours (edited tag)", duration_seconds=270.2,
+                    state_status=LibraryStateStatus.CHANGED)
+    state_file = tmp_path / "state.json"
+    state_file.write_text(json.dumps({"files": {"Unreleased/24 Hours.mp3": {"sha256": "before-tag-edit", "song_id": 94760}}}))
+    searches = []
+    index = CatalogueIndex([
+        {"id": 94760, "name": "24 Hours", "path": "Compilation/2. Unreleased/24 Hours.mp3", "length": "4:29"},
+        {"id": 5, "name": "24 Hours (v2)", "path": "Compilation/2. Unreleased/24 Hours (v2).mp3", "length": "4:29"},
+    ])
+    dependencies = IdentityBackfillDependencies(
+        searcher=lambda settings, query, refresh=False: searches.append(query) or [],
+        catalogue_index_loader=lambda settings: index,
+    )
+
+    result = backfill_catalogue_identities(Settings(music_dir=tmp_path), (track,), state_file=state_file, dependencies=dependencies)
+    saved = json.loads(state_file.read_text(encoding="utf-8"))["files"]["Unreleased/24 Hours.mp3"]
+    assert result.identified == 1 and searches == []
+    assert saved["song_id"] == 94760 and saved["api_name"] == "24 Hours"
+    assert saved["identity_source"] == "catalogue filename" and saved["sha256"] != "before-tag-edit"
+
+
+def test_catalogue_index_failure_falls_back_to_search(tmp_path, monkeypatch):
+    track = _track(tmp_path, "New.mp3")
+    monkeypatch.setattr("juice_lyrics.library.matching.local_duration", lambda path: 189.0)
+    monkeypatch.setattr("juice_lyrics.library.matching.local_album", lambda path: None)
+    searches = []
+
+    def broken(settings):
+        raise RuntimeError("offline")
+
+    dependencies = IdentityBackfillDependencies(
+        searcher=lambda settings, query, refresh=False: searches.append(query) or [_candidate("New")],
+        search_title=lambda path: "New",
+        catalogue_index_loader=broken,
+    )
+    result = backfill_catalogue_identities(Settings(music_dir=tmp_path), (track,), state_file=tmp_path / "s.json", dependencies=dependencies)
+    assert result.identified == 1 and searches == ["New"]

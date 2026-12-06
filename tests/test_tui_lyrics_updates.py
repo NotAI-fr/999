@@ -68,7 +68,7 @@ def test_dialog_lists_updates_shows_diff_and_applies_only_selected():
         async with app.run_test(size=(140, 40)) as pilot:
             await app.screen._check_worker.wait()
             await pilot.pause()
-            assert "2 update(s) available" in _text(app, "#lyrics-updates-summary")
+            assert "2 updates available" in _text(app, "#lyrics-updates-summary")
             listing = _text(app, "#lyrics-updates-list")
             assert "[x] Alpha" in listing and "[x] Beta" in listing and "Gamma" not in listing
             assert "+new words" in _text(app, "#lyrics-updates-detail")
