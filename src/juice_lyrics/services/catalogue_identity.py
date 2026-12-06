@@ -9,7 +9,8 @@ at exactly one catalogue song:
 1. **Hosted filename** - the file still has the name the site serves it
    under (``path``'s last part). Unique filename, or one that becomes unique
    once the duration is checked, is a confident identity. A known duration
-   that disagrees always refuses.
+   that disagrees always refuses. Songs listed twice with identical lyrics
+   (album and singles folders) count as one.
 2. **Title** - the filename or title tag equals the song's name or one of
    its other names (``track_titles``), with the same version (``v2``) and
    the same variant words (remix, live, ...). Both durations must be known
@@ -100,6 +101,32 @@ class CatalogueMatch:
         return str(self.record.get("name") or "")
 
 
+def _same_lyrics(records: Sequence[Mapping[str, Any]]) -> bool:
+    """True when every record would write exactly the same lyrics.
+
+    The site lists some released songs twice (album folder and Singles &
+    Features folder) with the same file name, length and lyrics. Picking
+    either is then harmless for lyrics, so the duplicate need not block.
+    """
+
+    def lyrics(record: Mapping[str, Any]) -> tuple[str, str]:
+        return (
+            str(record.get("synced_lyrics") or "").strip(),
+            str(record.get("lyrics") or "").strip(),
+        )
+
+    first = lyrics(records[0])
+    return any(first) and all(lyrics(record) == first for record in records[1:])
+
+
+def _pick(records: Sequence[Mapping[str, Any]]) -> Mapping[str, Any] | None:
+    if len(records) == 1:
+        return records[0]
+    if len(records) > 1 and _same_lyrics(records):
+        return min(records, key=lambda record: str(record.get("id")))
+    return None
+
+
 def _duration_agrees(local: float | None, catalogue: float | None, tolerance: float) -> bool | None:
     """True/False when both are known, None when either is unknown."""
 
@@ -157,9 +184,8 @@ class CatalogueIndex:
             if record is None:
                 continue
             found[str(record.get("id"))] = record
-        if len(found) != 1:
-            return None
-        return CatalogueMatch(next(iter(found.values())), IDENTITY_BY_TITLE)
+        record = _pick(list(found.values()))
+        return CatalogueMatch(record, IDENTITY_BY_TITLE) if record is not None else None
 
     def _by_hosted_filename(self, path: Path, duration: float | None, tolerance: float) -> CatalogueMatch | None:
         ids = list(dict.fromkeys(self._by_filename.get(filename_key(path.name), ())))
@@ -170,9 +196,8 @@ class CatalogueIndex:
             return None
         if len(ids) > 1:
             ids = [song_id for song_id, verdict in verdicts.items() if verdict is True]
-            if len(ids) != 1:
-                return None
-        return CatalogueMatch(self.records[ids[0]], IDENTITY_BY_FILENAME)
+        record = _pick([self.records[song_id] for song_id in ids])
+        return CatalogueMatch(record, IDENTITY_BY_FILENAME) if record is not None else None
 
     def _by_title_key(self, title: str, duration: float | None, tolerance: float) -> Mapping[str, Any] | None:
         key = title_key(title)
@@ -192,7 +217,7 @@ class CatalogueIndex:
             if _duration_agrees(duration, _record_seconds(record), tolerance) is not True:
                 continue
             matches[song_id] = record
-        return next(iter(matches.values())) if len(matches) == 1 else None
+        return _pick(list(matches.values()))
 
 
 def load_catalogue_records(

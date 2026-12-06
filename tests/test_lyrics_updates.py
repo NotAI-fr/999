@@ -378,7 +378,7 @@ def test_check_recognises_edited_files_by_site_filename_and_apply_records_identi
     result = apply_lyrics_updates(settings, report.actionable, state_file=state_file, dependencies=deps)
     assert result.updated == 1
     entry = json.loads(state_file.read_text(encoding="utf-8"))["files"]["Unreleased/24 Hours.mp3"]
-    assert entry["song_id"] == "94760" and entry["api_name"] == "24 Hours"
+    assert entry["song_id"] == 94760 and entry["api_name"] == "24 Hours"
     assert entry["sha256"] == sha256_file(song) and entry["identity_source"] == "catalogue filename"
     assert song.with_suffix(".lrc").is_file()
 
@@ -389,7 +389,7 @@ def test_check_skips_songs_it_cannot_recognise_with_certainty(tmp_path):
     track = _track(song, root, None)
     records = (
         dict(_record(1, name="Lucid Dreams"), path="Compilation/Lucid Dreams.mp3", length="0:01"),
-        dict(_record(2, name="lucid dreams (forget me)"), path="Compilation/lucid dreams (forget me).mp3", length="0:01"),
+        dict(_record(2, name="lucid dreams (forget me)", synced="[00:01.00] other words"), path="Compilation/lucid dreams (forget me).mp3", length="0:01"),
     )
     deps = _deps({})
     deps.page_fetcher = _catalogue_pages(*records)

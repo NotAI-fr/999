@@ -103,3 +103,17 @@ def test_load_catalogue_records_walks_pages_and_tolerates_late_failures():
 
     with pytest.raises(RuntimeError):
         load_catalogue_records(Settings(), page_fetcher=broken)
+
+
+def test_song_listed_twice_with_identical_lyrics_counts_as_one():
+    same = {"lyrics": "words", "synced_lyrics": "[00:01.00] words"}
+    index = CatalogueIndex([
+        dict(rec(96502, "Armed and Dangerous", "Compilation/Singles/Armed And Dangerous.mp3", "2:50"), **same),
+        dict(rec(94059, "Armed and Dangerous", "Compilation/GBGR/Armed And Dangerous.mp3", "2:50"), **same),
+        dict(rec(1, "Lean Wit Me", "Compilation/Singles/Lean Wit Me.mp3", "2:55"), lyrics="a", synced_lyrics=""),
+        dict(rec(2, "Lean Wit Me", "Compilation/GBGR/Lean Wit Me.mp3", "2:55"), lyrics="b", synced_lyrics=""),
+    ])
+    assert identify(index, "Armed And Dangerous.mp3", 170.0).song_id == "94059"
+    assert identify(index, "renamed.mp3", 170.0, titles=("Armed and Dangerous",)).song_id == "94059"
+    # Different lyrics: still refused.
+    assert identify(index, "Lean Wit Me.mp3", 175.0) is None

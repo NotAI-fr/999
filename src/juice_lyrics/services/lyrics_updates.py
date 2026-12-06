@@ -619,7 +619,8 @@ def apply_lyrics_updates(
                     for key, value in (entry or {}).items()
                     if key not in {"lyric_type", "lrc", IDENTITY_SOURCE_FIELD, IDENTITY_LOCK_FIELD, "catalogue_checked_at", "catalogue_check_version"}
                 }
-                entry.update({"song_id": update.song_id, IDENTITY_SOURCE_FIELD: update.identity_method})
+                song_id: int | str = int(update.song_id) if update.song_id.isdigit() else update.song_id
+                entry.update({"song_id": song_id, IDENTITY_SOURCE_FIELD: update.identity_method})
                 state_key = str(relative)
             elif entry is None or entry.get("sha256") != hash_before:
                 items.append(LyricsApplyItem(path, False, "library state changed; refresh the Library first"))
