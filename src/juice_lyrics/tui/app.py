@@ -7,14 +7,17 @@ from textual.app import App
 from textual.binding import Binding
 from textual.screen import ModalScreen
 
+from ..api.client import get_cover_art
 from ..backup.manager import BackupRecord, list_backups, restore_backup
 from ..rmpc.integration import patch_rmpc_config
 from ..services.acquisition_queue import QueueSnapshot, get_queue_snapshot
 from ..services.catalogue import (
     CatalogueFilterMetadata,
     CataloguePage,
+    CatalogueStats,
     SongDetails,
     get_catalogue_filters,
+    get_catalogue_stats,
     get_song_details_by_id,
     search_catalogue_page,
 )
@@ -108,6 +111,17 @@ MetadataAuditProvider = Callable[..., MetadataAudit]
 MetadataRepairPlanProvider = Callable[..., MetadataRepairPlan]
 MetadataRepairExecutionProvider = Callable[..., MetadataRepairResult]
 MissingLibraryProvider = Callable[..., MissingLibraryReport]
+CatalogueStatsProvider = Callable[..., CatalogueStats]
+CoverArtProvider = Callable[..., Any]
+
+
+def _default_catalogue_stats(settings: Any, *, refresh: bool = False) -> CatalogueStats:
+    # Looked up at call time so tests can swap the network-backed function out.
+    return get_catalogue_stats(settings, refresh=refresh)
+
+
+def _default_cover_art(settings: Any, media_path: str) -> Any:
+    return get_cover_art(settings, media_path)
 
 
 class JuiceLyricsApp(App[None]):
@@ -220,11 +234,52 @@ class JuiceLyricsApp(App[None]):
         text-style: bold;
     }
 
+    #dashboard-hero {
+        height: 4;
+        margin-bottom: 1;
+    }
+
+    #dashboard-logo {
+        width: 16;
+        height: 3;
+        margin-right: 3;
+    }
+
+    #dashboard-intro {
+        height: 4;
+    }
+
+    #dashboard-tagline {
+        height: 1;
+    }
+
+    #dashboard-actions {
+        height: 3;
+    }
+
     #dashboard-panels {
         layout: grid;
-        grid-size: 2 1;
+        grid-size: 2;
+        grid-rows: auto;
         grid-gutter: 1 2;
         height: 1fr;
+        overflow-y: auto;
+    }
+
+    #catalogue-panel {
+        column-span: 2;
+    }
+
+    Screen.-dashboard-wide #dashboard-panels {
+        grid-size: 3;
+    }
+
+    Screen.-dashboard-wide #catalogue-panel {
+        column-span: 1;
+    }
+
+    Screen.-dashboard-compact #dashboard-hero {
+        display: none;
     }
 
     .dashboard-panel {
@@ -232,6 +287,41 @@ class JuiceLyricsApp(App[None]):
         padding: 1 2;
         height: auto;
         min-height: 12;
+    }
+
+    #cover-dialog {
+        width: 60;
+        max-width: 96%;
+        height: auto;
+        max-height: 92%;
+        border: round ansi_cyan;
+        background: transparent;
+        padding: 0 2;
+    }
+
+    CoverArtDialog {
+        align: center middle;
+        background: transparent;
+    }
+
+    #cover-title {
+        height: 2;
+        text-style: bold;
+    }
+
+    #cover-image {
+        height: auto;
+    }
+
+    #cover-status {
+        height: auto;
+        margin-top: 1;
+        text-style: dim;
+    }
+
+    #cover-footer {
+        height: 1;
+        text-style: dim;
     }
 
     .panel-title {
@@ -247,8 +337,8 @@ class JuiceLyricsApp(App[None]):
     #browse-controls {
         height: auto;
         layout: grid;
-        grid-size: 3 1;
-        grid-columns: 2fr 1fr 1fr;
+        grid-size: 4 1;
+        grid-columns: 2fr 1fr 1fr 1fr;
         grid-rows: 4;
         grid-gutter: 0 1;
     }
@@ -1031,8 +1121,12 @@ class JuiceLyricsApp(App[None]):
     }
 
     Screen.-narrow #dashboard-panels {
-        grid-size: 1 2;
+        grid-size: 1;
         overflow-y: auto;
+    }
+
+    Screen.-narrow #catalogue-panel {
+        column-span: 1;
     }
 
     Screen.-narrow #screen-content {
@@ -1040,8 +1134,8 @@ class JuiceLyricsApp(App[None]):
     }
 
     Screen.-narrow #browse-controls {
-        grid-size: 3 1;
-        grid-columns: 2fr 1fr 1fr;
+        grid-size: 4 1;
+        grid-columns: 3fr 2fr 2fr 2fr;
         grid-rows: 4;
     }
 
@@ -1183,6 +1277,8 @@ class JuiceLyricsApp(App[None]):
         restore_provider: Callable[[Any, Any], int] = restore_backup,
         rmpc_setup_provider: Callable[[Any, Any], Any] = patch_rmpc_config,
         settings_snapshot_provider: SettingsSnapshotProvider = get_settings_snapshot,
+        catalogue_stats_provider: CatalogueStatsProvider | None = _default_catalogue_stats,
+        cover_art_provider: CoverArtProvider | None = _default_cover_art,
     ) -> None:
         super().__init__(ansi_color=True)
         self.settings = settings
@@ -1231,6 +1327,8 @@ class JuiceLyricsApp(App[None]):
         self.restore_provider = restore_provider
         self.rmpc_setup_provider = rmpc_setup_provider
         self.settings_snapshot_provider = settings_snapshot_provider
+        self.catalogue_stats_provider = catalogue_stats_provider
+        self.cover_art_provider = cover_art_provider
 
     def on_mount(self) -> None:
         self.install_screen(
@@ -1238,6 +1336,7 @@ class JuiceLyricsApp(App[None]):
                 self.settings,
                 library_status_provider=self.library_status_provider,
                 queue_snapshot_provider=self.queue_snapshot_provider,
+                catalogue_stats_provider=self.catalogue_stats_provider,
             ),
             "dashboard",
         )
@@ -1251,6 +1350,7 @@ class JuiceLyricsApp(App[None]):
                 queue_add_provider=self.queue_add_provider,
                 session_media_provider=self.session_media_provider,
                 session_plan_provider=self.session_plan_provider,
+                cover_art_provider=self.cover_art_provider,
             ),
             "browse",
         )

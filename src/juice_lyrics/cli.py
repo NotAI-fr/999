@@ -572,9 +572,11 @@ def command_search(args: argparse.Namespace, settings: Settings, use_color: bool
         category=args.category,
         era=args.era,
         refresh=args.refresh,
-        searcher=search_api_advanced,
+        lyrics=getattr(args, "lyrics", False),
+        searcher=_api_search_songs if getattr(args, "lyrics", False) else search_api_advanced,
     )
-    print_header(f'Juice WRLD API Search: "{args.query}"', use_color)
+    kind = "Lyric Search" if getattr(args, "lyrics", False) else "Search"
+    print_header(f'Juice WRLD API {kind}: "{args.query}"', use_color)
     if args.category or args.era:
         filters = []
         if args.category: filters.append(f"category={args.category}")
@@ -586,6 +588,10 @@ def command_search(args: argparse.Namespace, settings: Settings, use_color: bool
     for song in results:
         print(f"{song.selection_index:>2}. {song.title or 'Unknown'}  [{song.category or '?'}]  [{song.lyrics.value.upper()}]")
         print(f"    id={song.song_id}  era={song.era or ''}  length={song.length or '?'}")
+        if song.alternate_titles:
+            print(f"    also known as: {', '.join(song.alternate_titles)}")
+        if song.lyric_match:
+            print(f'    lyric: "{song.lyric_match}"')
         if song.media_path:
             print(f"    {song.media_path}")
     return 0
@@ -608,6 +614,7 @@ def command_info(args: argparse.Namespace, settings: Settings, use_color: bool) 
         ("ID", details.song_id),
         ("Category", details.category),
         ("Era", details.era),
+        ("Also known", ", ".join(details.alternate_titles)),
         ("Length", details.length),
         ("Artist", ", ".join(details.artists)),
         ("Producers", ", ".join(details.producers)),
@@ -1368,6 +1375,7 @@ def build_parser() -> argparse.ArgumentParser:
     search.add_argument("query")
     search.add_argument("--category")
     search.add_argument("--era")
+    search.add_argument("--lyrics", action="store_true", help="Search lyric text instead of titles.")
     search.add_argument("--refresh", action="store_true")
 
     info = sub.add_parser("info", help="Show detailed API metadata for a song search.")

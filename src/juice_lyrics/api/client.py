@@ -5,6 +5,7 @@ import json
 import os
 import tempfile
 import time
+from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
@@ -121,9 +122,12 @@ def search_songs(
     page: int = 1,
     page_size: int = 50,
     refresh: bool = False,
+    lyrics: bool = False,
 ) -> dict[str, Any]:
+    """Search song titles (the server also matches alternate titles) or lyric text."""
+
     params: list[tuple[str, str | int]] = [
-        ("search", query),
+        ("lyrics" if lyrics else "search", query),
         ("page_size", page_size),
         ("page", page),
     ]
@@ -220,3 +224,74 @@ def list_all_files(settings: Settings, path: str, *, refresh: bool = False) -> l
         (CACHE_DIR / cache_name).unlink(missing_ok=True)
         raise RuntimeError("The site is still building its file index; try again in a minute")
     return [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
+
+
+def get_stats(settings: Settings, *, refresh: bool = False) -> dict[str, Any]:
+    """Return the catalogue-wide counts from ``/stats/`` (disk cached)."""
+
+    data = _cached_get(
+        settings,
+        settings.api_base.rstrip("/") + "/stats/",
+        "catalogue_stats_v1.json",
+        refresh,
+    )
+    return data if isinstance(data, dict) else {}
+
+
+_IMAGE_SIGNATURES: tuple[tuple[bytes, str], ...] = (
+    (b"\xff\xd8\xff", ".jpg"),
+    (b"\x89PNG\r\n\x1a\n", ".png"),
+    (b"GIF8", ".gif"),
+    (b"RIFF", ".webp"),
+    (b"BM", ".bmp"),
+)
+MAX_COVER_BYTES = 15 * 1024 * 1024
+
+
+def _image_suffix(data: bytes) -> str | None:
+    for signature, suffix in _IMAGE_SIGNATURES:
+        if data.startswith(signature):
+            if suffix == ".webp" and data[8:12] != b"WEBP":
+                continue
+            return suffix
+    return None
+
+
+def get_cover_art(settings: Settings, media_path: str, *, refresh: bool = False) -> Path:
+    """Download a song's embedded cover art once and return the cached image path.
+
+    Cover art is only fetched when the user asks for it, and each image is kept
+    in the cache directory so viewing it again costs nothing.
+    """
+
+    path_text = str(media_path).strip()
+    if not path_text:
+        raise RuntimeError("This song has no media path, so it has no cover art")
+    digest = hashlib.sha256(path_text.encode("utf-8")).hexdigest()[:32]
+    cover_dir = CACHE_DIR / "cover-art"
+    if not refresh:
+        for existing in sorted(cover_dir.glob(f"{digest}.*")) if cover_dir.exists() else ():
+            if existing.stat().st_size > 0:
+                return existing
+    url = f"{settings.api_base.rstrip('/')}/files/cover-art/?path={quote(path_text)}"
+    request = Request(url, headers={"User-Agent": f"juice-lyrics/{__version__}", "Accept": "image/*"})
+    try:
+        with urlopen(request, timeout=settings.timeout) as response:
+            data = response.read(MAX_COVER_BYTES + 1)
+    except HTTPError as exc:
+        if exc.code == 404:
+            raise RuntimeError("No cover art is embedded in this song") from exc
+        raise RuntimeError(f"API returned HTTP {exc.code}: {exc.reason}") from exc
+    except URLError as exc:
+        raise RuntimeError(f"Could not reach the Juice WRLD API: {exc.reason}") from exc
+    if len(data) > MAX_COVER_BYTES:
+        raise RuntimeError("The cover art is unexpectedly large")
+    suffix = _image_suffix(data)
+    if suffix is None:
+        raise RuntimeError("No cover art is embedded in this song")
+    cover_dir.mkdir(parents=True, exist_ok=True)
+    target = cover_dir / f"{digest}{suffix}"
+    partial = target.with_name(target.name + ".part")
+    partial.write_bytes(data)
+    partial.replace(target)
+    return target

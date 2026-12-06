@@ -22,6 +22,18 @@ published.
 - Session edits and songs no longer count as duplicates of each other, and a
   file size reported by the site lifts the 1 GB download cap for that file.
 
+### Browse and Dashboard
+
+- Browse shows which alternate title a search matched (`Title (aka Other)`)
+  and lists alternate titles in song details and `999 info`.
+- New **Search in → Lyrics** mode and `999 search --lyrics` use the API's
+  lyric-text search and show the matching line.
+- `c` in Browse shows cover art on request. Images are cached; terminal preview
+  uses Pillow when installed (optional `covers` extra), otherwise `o` opens the
+  image viewer. No new required dependency.
+- Redesigned Dashboard: header with quick actions, lyric-coverage meter, and a
+  Catalogue panel with counts from `/stats/`.
+
 ## [2.0.0b3] - 2026-09-30
 
 This beta makes routine local-library care easier to follow while keeping

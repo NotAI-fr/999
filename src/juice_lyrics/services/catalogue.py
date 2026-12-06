@@ -12,6 +12,7 @@ from ..api.client import (
     get_categories,
     get_eras,
     get_song,
+    get_stats,
     search_song_names,
     search_songs,
 )
@@ -47,6 +48,8 @@ class CatalogueSearchResult:
     downloadable: bool
     album: str | None = None
     track_number: str | None = None
+    alternate_titles: tuple[str, ...] = ()
+    lyric_match: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,6 +100,20 @@ class SongDetails:
     downloadable: bool
     album: str | None = None
     track_number: str | None = None
+    alternate_titles: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class CatalogueStatGroup:
+    label: str
+    counts: tuple[tuple[str, int], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class CatalogueStats:
+    total_songs: int | None
+    groups: tuple[CatalogueStatGroup, ...]
+    figures: tuple[tuple[str, int], ...] = ()
 
 
 def _text(value: Any) -> str | None:
@@ -207,11 +224,54 @@ def _is_downloadable(settings: Settings, record: Mapping[str, Any]) -> bool:
     return True
 
 
+def _alternate_titles(record: Mapping[str, Any], title: str | None) -> tuple[str, ...]:
+    """Return the API's other titles for a song, without the main title or repeats."""
+
+    raw = record.get("track_titles")
+    if isinstance(raw, str):
+        raw = re.split(r"[\n;]", raw)
+    seen = {title.casefold()} if title else set()
+    titles: list[str] = []
+    for value in _named_values(raw):
+        text = value.strip()
+        if text and text.casefold() not in seen:
+            seen.add(text.casefold())
+            titles.append(text)
+    return tuple(titles)
+
+
+_LRC_TIMESTAMP = re.compile(r"^\s*(?:\[[0-9:.]+\]\s*)+")
+_WORDS = re.compile(r"[^\w']+")
+
+
+def _lyric_words(text: str) -> str:
+    return " ".join(_WORDS.sub(" ", text.casefold()).split())
+
+
+def find_lyric_match(record: Mapping[str, Any], query: str) -> str | None:
+    """Return the first lyric line that contains the searched words, if any."""
+
+    needle = _lyric_words(query)
+    if not needle:
+        return None
+    for key in ("lyrics", "synced_lyrics"):
+        text = _text(record.get(key))
+        if not text:
+            continue
+        for line in text.splitlines():
+            clean = _LRC_TIMESTAMP.sub("", line).strip()
+            if clean and needle in _lyric_words(clean):
+                return clean
+    return None
+
+
 def _common_fields(settings: Settings, record: Mapping[str, Any]) -> dict[str, Any]:
     lyric_status, synced, plain = _lyrics(record)
+    title = _text(record.get("title")) or _text(record.get("name"))
     return {
         "song_id": _song_id(record.get("id")),
-        "title": _text(record.get("title")) or _text(record.get("name")),
+        "title": title,
+        "alternate_titles": _alternate_titles(record, title),
         "category": _text(record.get("category")),
         "era": _era(record.get("era")),
         "length": _text(record.get("length")),
@@ -234,6 +294,7 @@ def search_catalogue(
     category: str | None = None,
     era: str | None = None,
     refresh: bool = False,
+    lyrics: bool = False,
     searcher: SearchFunction = search_songs,
 ) -> tuple[CatalogueSearchResult, ...]:
     """Search and normalize catalogue records without changing application state."""
@@ -244,6 +305,7 @@ def search_catalogue(
         category=category,
         era=era,
         refresh=refresh,
+        lyrics=lyrics,
         searcher=searcher,
     ).results
 
@@ -257,19 +319,25 @@ def search_catalogue_page(
     page: int = 1,
     page_size: int = 50,
     refresh: bool = False,
+    lyrics: bool = False,
     searcher: SearchFunction = search_songs,
 ) -> CataloguePage:
-    """Return one normalized, server-filtered catalogue page."""
+    """Return one normalized, server-filtered catalogue page.
 
-    response = searcher(
-        settings,
-        query,
-        category=category,
-        era=era,
-        page=page,
-        page_size=page_size,
-        refresh=refresh,
-    )
+    With ``lyrics=True`` the query is matched against lyric text instead of
+    titles, and each result carries the first matching lyric line.
+    """
+
+    options: dict[str, Any] = {
+        "category": category,
+        "era": era,
+        "page": page,
+        "page_size": page_size,
+        "refresh": refresh,
+    }
+    if lyrics:
+        options["lyrics"] = True
+    response = searcher(settings, query, **options)
     response_data = response if isinstance(response, Mapping) else {}
     raw_results = response_data.get("results", [])
     if not isinstance(raw_results, Sequence) or isinstance(raw_results, (str, bytes, bytearray)):
@@ -282,6 +350,8 @@ def search_catalogue_page(
         fields = _common_fields(settings, record)
         fields.pop("synced_lyrics")
         fields.pop("plain_lyrics")
+        if lyrics:
+            fields["lyric_match"] = find_lyric_match(record, query)
         results.append(CatalogueSearchResult(selection_index=index, **fields))
     normalized = tuple(results)
     total = _nonnegative_int(response_data.get("count"), len(normalized))
@@ -390,3 +460,96 @@ def get_song_details(
 
     fields = _common_fields(settings, record)
     return SongDetails(selection_index=selected, **fields)
+
+
+def matched_alternate_title(result: CatalogueSearchResult | SongDetails, query: str) -> str | None:
+    """Name the alternate title a title search matched when the main title does not."""
+
+    needle = _lyric_words(query)
+    if not needle or not result.alternate_titles:
+        return None
+    if needle in _lyric_words(result.title or ""):
+        return None
+    for alternate in result.alternate_titles:
+        if needle in _lyric_words(alternate):
+            return alternate
+    return None
+
+
+def _stat_label(key: str) -> str:
+    text = re.sub(r"_+", " ", str(key)).strip()
+    return text[:1].upper() + text[1:] if text else "Other"
+
+
+def _stat_count(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return max(0, value)
+    if isinstance(value, float) and value.is_integer():
+        return max(0, int(value))
+    if isinstance(value, Mapping):
+        for key in ("count", "total", "songs", "song_count"):
+            if key in value:
+                return _stat_count(value[key])
+    return None
+
+
+def _stat_name(item: Mapping[str, Any]) -> str | None:
+    for key in ("label", "name", "category", "era", "title", "value"):
+        text = _text(item.get(key))
+        if text:
+            return text
+    return None
+
+
+def _stat_group(label: str, value: Any) -> CatalogueStatGroup | None:
+    counts: list[tuple[str, int]] = []
+    if isinstance(value, Mapping):
+        for key, raw in value.items():
+            count = _stat_count(raw)
+            if count is not None:
+                name = _stat_name(raw) if isinstance(raw, Mapping) else None
+                counts.append((name or _stat_label(key), count))
+    elif isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
+        for item in value:
+            if isinstance(item, Mapping):
+                name = _stat_name(item)
+                count = _stat_count(item)
+                if name and count is not None:
+                    counts.append((name, count))
+    if not counts:
+        return None
+    counts.sort(key=lambda pair: (-pair[1], pair[0].casefold()))
+    return CatalogueStatGroup(_stat_label(label), tuple(counts))
+
+
+_TOTAL_KEYS = ("total_songs", "song_count", "songs", "total", "count")
+
+
+def get_catalogue_stats(
+    settings: Settings,
+    *,
+    refresh: bool = False,
+    fetcher: Callable[..., Mapping[str, Any]] = get_stats,
+) -> CatalogueStats:
+    """Normalize ``/stats/`` without assuming more of its shape than needed."""
+
+    data = fetcher(settings, refresh=refresh)
+    if not isinstance(data, Mapping):
+        return CatalogueStats(None, ())
+    total: int | None = None
+    figures: list[tuple[str, int]] = []
+    groups: list[CatalogueStatGroup] = []
+    for key, value in data.items():
+        count = _stat_count(value) if not isinstance(value, Mapping) else None
+        if count is not None:
+            if total is None and str(key).casefold() in _TOTAL_KEYS:
+                total = count
+            else:
+                figures.append((_stat_label(key), count))
+            continue
+        group = _stat_group(str(key), value)
+        if group is not None:
+            groups.append(group)
+    return CatalogueStats(total, tuple(groups), tuple(figures))

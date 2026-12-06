@@ -26,3 +26,19 @@ def pytest_sessionstart(session) -> None:
 
 def pytest_sessionfinish(session, exitstatus) -> None:
     shutil.rmtree(_TEST_HOME, ignore_errors=True)
+
+
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _offline_catalogue_extras(monkeypatch):
+    """The Dashboard and cover viewer must never reach the live API from tests."""
+
+    import juice_lyrics.tui.app as tui_app
+
+    def offline(*args, **kwargs):
+        raise RuntimeError("The catalogue API is offline in tests")
+
+    monkeypatch.setattr(tui_app, "get_catalogue_stats", offline)
+    monkeypatch.setattr(tui_app, "get_cover_art", offline)

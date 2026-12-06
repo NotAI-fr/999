@@ -17,6 +17,18 @@ show the most common actions for the current section. Use `1`–`5` to switch
 sections when not typing, `↑`/`↓` to move, `Enter` for details, `Esc` to return,
 and `q` to quit. Digits and `q` type normally in a focused search field; Enter
 submits the search and returns focus to the results.
+The Dashboard shows library lyric coverage, the download queue, and catalogue
+counts from the API's `/stats/` endpoint (cached like other catalogue data;
+`r` refreshes it).
+Browse searches titles by default, and the catalogue also matches alternate
+titles: when a result matched by another name, the row shows
+`Title (aka Other name)` and the details list every alternate title. Set
+**Search in** to **Lyrics** to find a song from a line you remember; each result
+then shows the first matching lyric line. Press `c` to view a song's cover art.
+Covers are fetched only when you ask and are cached; with the optional
+`Pillow` package installed (`pipx inject juice-wrld-lyrics Pillow`, or the
+`covers` extra) the cover is drawn in the terminal, otherwise `o` opens it in
+your image viewer.
 Browse uses `Space` to mark songs and `a` to add the current or marked songs
 directly to Downloads; adding does not start a download. In Downloads, `d`
 downloads one selected song, `t` retries a failed song, and `A` starts the
@@ -232,6 +244,7 @@ failure aborts without changing state.
 
 ```bash
 999 search "rental"
+999 search --lyrics "a line you remember"
 999 info "Rental"
 ```
 
