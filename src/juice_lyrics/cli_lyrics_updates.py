@@ -19,6 +19,7 @@ _KIND_LABEL = {
     LyricsUpdateKind.TIMING: "timing fixed",
     LyricsUpdateKind.ADDED: "lyrics added",
     LyricsUpdateKind.SYNCED: "now synced",
+    LyricsUpdateKind.WORD_TIMED: "word-for-word available",
 }
 
 
@@ -37,6 +38,11 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     )
     parser.add_argument("--apply", action="store_true", help="Write the updates (backups are made first).")
     parser.add_argument("--yes", action="store_true", help="With --apply, do not ask for confirmation.")
+    parser.add_argument(
+        "--word",
+        action="store_true",
+        help="Also write word-for-word lyrics over line-synced .lrc files (skipped by default; many players can't show them).",
+    )
     parser.add_argument(
         "--skipped",
         action="store_true",
@@ -88,7 +94,10 @@ def command_lyrics_updates(args: argparse.Namespace, settings: Settings, use_col
     for warning in report.warnings:
         print(f"Warning: {warning}")
 
-    updates = [update for update in report.actionable if _matches(update, args.only)]
+    include_word = getattr(args, "word", False)
+    offered = [update for update in report.actionable if _matches(update, args.only)]
+    updates = [update for update in offered if include_word or update.preselected]
+    word_only = [update for update in offered if not update.preselected and update not in updates]
     problems = [
         update
         for update in report.updates
@@ -108,6 +117,13 @@ def command_lyrics_updates(args: argparse.Namespace, settings: Settings, use_col
                     print(f"         {line}")
                 if len(update.diff) > 200:
                     print(f"         … {len(update.diff) - 200} more line(s)")
+    if word_only:
+        print(
+            f"\n{len(word_only)} song(s) have word-for-word timing on the site; your line-synced .lrc"
+            " files are kept. Add --word to write word-for-word lyrics anyway:"
+        )
+        for update in word_only:
+            print(f"  - {update.title}")
     if problems:
         print(f"\n{len(problems)} track(s) could not be checked:")
         for update in problems:

@@ -12,6 +12,7 @@ from ..backup.manager import (
     write_manifest,
 )
 from ..lyrics.engine import embed_lyrics, parse_synced_lyrics, verify_file, write_lrc
+from ..lyrics.word_timing import WORD_MODE_LINE, site_synced_lines
 from ..rmpc.integration import notify_rmpc_index
 from ..state import load_state, save_state, sha256_file
 from .models import AcquisitionFailureStage, AcquisitionItem, AcquisitionPostProcessingError
@@ -60,7 +61,12 @@ def integrate_downloaded_mp3(
         raise RuntimeError(f"Cannot integrate {path.name}: API song id is unavailable")
 
     song = song_fetcher(song_id)
-    synced = parse_synced_lyrics(str(song.get("synced_lyrics") or ""))
+    synced = list(
+        site_synced_lines(
+            parse_synced_lyrics(str(song.get("synced_lyrics") or "")),
+            getattr(settings, "word_lyrics", WORD_MODE_LINE) if settings is not None else WORD_MODE_LINE,
+        )
+    )
     plain = str(song.get("lyrics") or "")
 
     lrc_path: Path | None = None

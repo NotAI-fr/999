@@ -330,6 +330,18 @@ an upgrade), `current`, `no_site_lyrics` (local lyrics are kept, never
 removed), `not_in_catalogue`, or `failed`. A synced MP3 is never downgraded to
 plain text.
 
+Word-for-word lyrics (`lyrics/word_timing.py`, 2026-12-07): the site now
+serves some `synced_lyrics` with a stamp per word
+(`[00:01.62] <0:01.62>word <0:01.86>word`). David's player can't show them and
+an update overwrote six line-synced `.lrc` files with them. With
+`word_lyrics = "line"` (default in `config.toml`) acquisition, Library Sync,
+analyse and lyric updates reduce them to line timing (one-word-per-line lyrics,
+which can't be rebuilt, write no `.lrc`). When the words already match, the
+update is `word_timed`: listed, never preselected, `.lrc` only, and applied
+only when picked in the dialog or with `--word`. `word_lyrics = "word"` keeps
+word timing everywhere. A word-timed `.lrc` on disk is offered back as line
+timing ("replaces word-for-word with line timing").
+
 Which songs are checked: tracks with a stored `song_id` whose state hash still
 matches, plus tracks recognised during the check by
 `services/catalogue_identity.py`. That module walks the whole catalogue once

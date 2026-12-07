@@ -32,6 +32,13 @@ from ..config.settings import STATE_FILE, Settings
 from ..library.media import is_flac, is_m4a
 from ..lyrics.engine import DESCRIPTION, embed_lyrics, parse_synced_lyrics, verify_file, write_lrc
 from ..lyrics.sidecar import sidecar_lrc_path
+from ..lyrics.word_timing import (
+    WORD_MODE_LINE,
+    is_word_timed,
+    normalize_word_mode,
+    site_synced_lines,
+    strip_word_stamps,
+)
 from ..rmpc.integration import notify_rmpc_index
 from ..state import (
     file_fingerprint,
@@ -57,6 +64,9 @@ class LyricsUpdateKind(str, Enum):
     TIMING = "timing"  # same words, corrected timestamps
     ADDED = "added"  # the site now has lyrics this file does not
     SYNCED = "synced"  # the site replaced plain lyrics with synced (timed) lyrics
+    # The site has word-for-word timing and the file already has the same
+    # lyrics line by line. Offered, never preselected: many players can't show it.
+    WORD_TIMED = "word_timed"
     CURRENT = "current"
     NO_SITE_LYRICS = "no_site_lyrics"  # nothing to apply; local lyrics kept
     NOT_IN_CATALOGUE = "not_in_catalogue"
@@ -69,7 +79,14 @@ class LyricsUpdateKind(str, Enum):
             LyricsUpdateKind.TIMING,
             LyricsUpdateKind.ADDED,
             LyricsUpdateKind.SYNCED,
+            LyricsUpdateKind.WORD_TIMED,
         }
+
+    @property
+    def preselected(self) -> bool:
+        """Selected by default; word-for-word lyrics need an explicit pick."""
+
+        return self.actionable and self is not LyricsUpdateKind.WORD_TIMED
 
 
 SyncedLines = tuple[tuple[str, int], ...]
@@ -99,10 +116,16 @@ class LyricsUpdate:
     # How the song was recognised when the Library had no stored identity
     # (for example after its tags were edited); None when it already had one.
     identity_method: str | None = None
+    # The .lrc on disk has word-for-word timing that this update replaces.
+    replaces_word_timing: bool = False
 
     @property
     def actionable(self) -> bool:
         return self.kind.actionable
+
+    @property
+    def preselected(self) -> bool:
+        return self.kind.preselected
 
     @property
     def summary(self) -> str:
@@ -111,6 +134,10 @@ class LyricsUpdate:
             parts.append("lyrics now available")
         elif self.kind is LyricsUpdateKind.SYNCED:
             parts.append("synced lyrics now available")
+        elif self.kind is LyricsUpdateKind.WORD_TIMED:
+            parts.append("word-for-word timing available")
+        if self.replaces_word_timing:
+            parts.append("replaces word-for-word with line timing")
         if self.lines_added or self.lines_removed:
             parts.append(f"+{self.lines_added}/-{self.lines_removed} lines")
         if self.timing_changes:
@@ -144,6 +171,10 @@ class LyricsUpdateReport:
     @property
     def actionable(self) -> tuple[LyricsUpdate, ...]:
         return tuple(update for update in self.updates if update.actionable)
+
+    @property
+    def preselected(self) -> tuple[LyricsUpdate, ...]:
+        return tuple(update for update in self.updates if update.preselected)
 
     def count(self, kind: LyricsUpdateKind) -> int:
         return sum(update.kind is kind for update in self.updates)
@@ -231,10 +262,14 @@ def _normalize_text(value: str) -> str:
     return "\n".join(line.rstrip() for line in value.replace("\r\n", "\n").replace("\r", "\n").strip().split("\n"))
 
 
-def _site_lyrics(record: Mapping[str, Any]) -> tuple[SyncedLines, str]:
-    synced = tuple(parse_synced_lyrics(str(record.get("synced_lyrics") or "")))
+def _site_lyrics(record: Mapping[str, Any], word_mode: str = WORD_MODE_LINE) -> tuple[SyncedLines, str, SyncedLines]:
+    """(synced lines 999 writes, plain text, the site's own synced lines)."""
+
+    raw = tuple(parse_synced_lyrics(str(record.get("synced_lyrics") or "")))
     plain = str(record.get("lyrics") or "")
-    return synced, plain
+    if is_word_timed(plain.splitlines()):
+        plain = "\n".join(strip_word_stamps(line) for line in plain.splitlines())
+    return site_synced_lines(raw, word_mode), plain, raw
 
 
 def _read_sidecar(path: Path) -> SyncedLines | None:
@@ -283,16 +318,27 @@ def _timing_changes(old: Sequence[tuple[str, int]], new: Sequence[tuple[str, int
     return sum(a != b for (_, a), (_, b) in zip(old, new))
 
 
-def compare_track(path: Path, record: Mapping[str, Any]) -> tuple[LyricsUpdateKind, dict[str, Any]]:
-    """Compare one file with a catalogue record. Read-only."""
+def compare_track(
+    path: Path, record: Mapping[str, Any], word_mode: str = WORD_MODE_LINE
+) -> tuple[LyricsUpdateKind, dict[str, Any]]:
+    """Compare one file with a catalogue record. Read-only.
 
-    synced, plain = _site_lyrics(record)
+    In the default line mode, word-for-word lyrics from the site are compared
+    and written as line timing, so an existing line-synced .lrc is never
+    replaced with word timing. If the words already match, the word timing is
+    offered on its own as ``WORD_TIMED`` (not preselected, .lrc only).
+    """
+
+    word_mode = normalize_word_mode(word_mode)
+    synced, plain, site_raw = _site_lyrics(record, word_mode)
     plain_norm = _normalize_text(plain)
     if not synced and not plain_norm:
-        return LyricsUpdateKind.NO_SITE_LYRICS, {}
+        if not site_raw:
+            return LyricsUpdateKind.NO_SITE_LYRICS, {}
 
     embedded = _read_embedded(path)
     sidecar = _read_sidecar(path)
+    local_word = bool(sidecar) and is_word_timed(sidecar)
     tagged = is_flac(path) or is_m4a(path)
 
     # What 999 would embed today (see lyrics.engine.embed_lyrics).
@@ -315,11 +361,21 @@ def compare_track(path: Path, record: Mapping[str, Any]) -> tuple[LyricsUpdateKi
     lrc_changed = bool(synced) and (sidecar is None or _centiseconds(sidecar) != _centiseconds(synced))
 
     if not embedded_changed and not lrc_changed:
+        site_word = word_mode == WORD_MODE_LINE and is_word_timed(site_raw)
+        if site_word and sidecar and _centiseconds(sidecar) != _centiseconds(site_raw):
+            # Same lyrics line by line; word timing is only an optional extra.
+            return LyricsUpdateKind.WORD_TIMED, {
+                "embedded_changed": False,
+                "lrc_changed": True,
+                "diff": (),
+                "synced": site_raw,
+                "plain": plain,
+            }
         return LyricsUpdateKind.CURRENT, {}
 
     # Build a readable text diff, preferring the richest local source.
     if sidecar:
-        old_lines = [text for text, _ in sidecar]
+        old_lines = [strip_word_stamps(text) for text, _ in sidecar] if local_word else [text for text, _ in sidecar]
         old_timed: Sequence[tuple[str, int]] = _centiseconds(sidecar)
     elif embedded.synced:
         old_lines = [text for text, _ in embedded.synced]
@@ -360,6 +416,7 @@ def compare_track(path: Path, record: Mapping[str, Any]) -> tuple[LyricsUpdateKi
         "timing_changes": timing,
         "synced": synced,
         "plain": plain,
+        "replaces_word_timing": local_word and lrc_changed and not is_word_timed(synced),
     }
 
 
@@ -585,7 +642,7 @@ def check_lyrics_updates(
             content = file_fingerprint(track.path)
             sidecar = sidecar_lrc_path(track.path)
             sidecar_print = file_fingerprint(sidecar) if sidecar.is_file() else None
-            kind, details = compare_track(track.path, record)
+            kind, details = compare_track(track.path, record, getattr(settings, "word_lyrics", WORD_MODE_LINE))
         except Exception as exc:
             updates.append(LyricsUpdate(kind=LyricsUpdateKind.FAILED, error=str(exc), **base))
             continue
