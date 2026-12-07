@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from mutagen.id3 import ID3
+from pathlib import Path
+
+from mutagen.id3 import ID3, SYLT
 
 from juice_lyrics import cli_lyrics_updates
 from juice_lyrics.lyrics.engine import DESCRIPTION, parse_synced_lyrics
@@ -14,7 +16,27 @@ from juice_lyrics.services.lyrics_updates import (
     compare_track,
 )
 
-from tests.test_lyrics_updates import OLD_LRC, _mp3, _record
+OLD_SYNCED = [("I still see your shadows", 1000), ("in my room", 2500)]
+OLD_LRC = "[ar:Juice WRLD]\n[ti:Song]\n\n[00:01.00] I still see your shadows\n[00:02.50] in my room\n"
+
+
+def _mp3(path: Path, synced=OLD_SYNCED, plain: str | None = None, lrc: str | None = OLD_LRC) -> Path:
+    from mutagen.id3 import USLT
+
+    path.write_bytes(b"")
+    tags = ID3()
+    if synced:
+        tags.add(SYLT(encoding=3, lang="eng", format=2, type=1, desc=DESCRIPTION, text=list(synced)))
+    if plain is not None:
+        tags.add(USLT(encoding=3, lang="eng", desc=DESCRIPTION, text=plain))
+    tags.save(path)
+    if lrc is not None:
+        path.with_suffix(".lrc").write_text(lrc, encoding="utf-8")
+    return path
+
+
+def _record(synced: str, lyrics: str = "") -> dict:
+    return {"id": 7, "name": "Song", "synced_lyrics": synced, "lyrics": lyrics}
 
 # The notation the site uses: a line stamp, then one before every word.
 WORD_SYNCED = (
