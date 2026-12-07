@@ -107,6 +107,11 @@ in Library (or run `999 lyrics-updates`) to check every song with a confirmed
 catalogue match, review the line-by-line diff, and apply all or only the
 selected corrections. Embedded lyrics and the `.lrc` beside each song are
 rewritten only after a backup, and nothing changes until you confirm.
+Word-for-word (karaoke) lyrics from the site are written with line timing, so
+a line-synced `.lrc` is never replaced with them. Where the site only adds
+word timing, the update is listed as "word-for-word (opt-in)" and is written
+only if you select it (or pass `--word`). Set `word_lyrics = "word"` in
+`config.toml` to always keep word timing.
 
 ### 📚 Manage your library
 
@@ -223,6 +228,7 @@ Check the whole library for corrected or newly added lyrics:
 999 lyrics-updates --diff     # also show what changed in each song
 999 lyrics-updates --apply    # back up, then write embedded lyrics and .lrc
 999 lyrics-updates --apply --only "Lucid" --yes
+999 lyrics-updates --apply --word   # also write word-for-word lyrics
 ```
 
 To inspect a different library for one command:

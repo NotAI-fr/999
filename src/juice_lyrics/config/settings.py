@@ -79,6 +79,9 @@ class Settings:
     delay: float = DEFAULT_DELAY
     duration_tolerance: float = DEFAULT_DURATION_TOLERANCE
     cache_ttl_hours: float = DEFAULT_CACHE_TTL_HOURS
+    # Word-for-word (karaoke) lyrics from the site: "line" writes them with
+    # line timing only; "word" keeps the per-word timestamps.
+    word_lyrics: str = "line"
     # Deprecated compatibility field. New LRC output is always beside audio.
     lyrics_dir_explicit: bool = False
 

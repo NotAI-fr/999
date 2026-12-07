@@ -15,6 +15,7 @@ from ..library.matching import choose_candidate, search_title_for
 from ..library.media import MediaMetadataError, is_flac, is_m4a
 from ..library.scanner import find_mp3s
 from ..lyrics.engine import embed_lyrics, parse_synced_lyrics, verify_file, write_lrc
+from ..lyrics.word_timing import WORD_MODE_LINE, site_synced_lines
 from ..lyrics.sidecar import sidecar_lrc_path
 from ..rmpc.integration import notify_rmpc_index, patch_rmpc_config
 from ..state import load_state, resolve_state_entry, save_state, sha256_file
@@ -382,7 +383,10 @@ def plan_library_sync(
                 )
                 _emit(progress, SyncEventKind.UNRESOLVED, path=path, message=error)
                 continue
-            synced = tuple(dependencies.lyric_parser(str(candidate.get("synced_lyrics") or "")))
+            synced = site_synced_lines(
+                dependencies.lyric_parser(str(candidate.get("synced_lyrics") or "")),
+                getattr(options.settings, "word_lyrics", WORD_MODE_LINE),
+            )
             plain = str(candidate.get("lyrics") or "")
             if synced:
                 lyric_type = SyncLyricType.SYNCED

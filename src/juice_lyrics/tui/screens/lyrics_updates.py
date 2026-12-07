@@ -39,6 +39,7 @@ _KIND_LABEL = {
     LyricsUpdateKind.TIMING: "timing",
     LyricsUpdateKind.ADDED: "added",
     LyricsUpdateKind.SYNCED: "now synced",
+    LyricsUpdateKind.WORD_TIMED: "word-for-word (opt-in)",
 }
 
 
@@ -146,7 +147,8 @@ class LyricsUpdatesDialog(ModalScreen[bool]):
             if event.state is WorkerState.SUCCESS:
                 self.report = event.worker.result
                 self.updates = self.report.actionable
-                self.selected = set(range(len(self.updates)))
+                # Word-for-word lyrics are listed but only written when picked.
+                self.selected = {i for i, update in enumerate(self.updates) if update.preselected}
                 self.busy = False
                 self._render_view()
             elif event.state is WorkerState.ERROR:
@@ -224,6 +226,12 @@ class LyricsUpdatesDialog(ModalScreen[bool]):
         text.append(f"{update.summary}\n\n")
         if not update.diff and update.timing_changes:
             text.append("Same words; timestamps were corrected.\n")
+        if update.kind is LyricsUpdateKind.WORD_TIMED:
+            text.append(
+                "The site has these lyrics with a timestamp for every word. Your .lrc already has the\n"
+                "same lyrics line by line and is kept unless you select this (Space). Many players\n"
+                "can't show word-for-word lyrics. Set word_lyrics = \"word\" in config.toml to always use them.\n"
+            )
         for line in update.diff[:400]:
             style = "green" if line.startswith("+") else "red" if line.startswith("-") else "dim"
             text.append(line + "\n", style=style)
@@ -297,7 +305,8 @@ class LyricsUpdatesDialog(ModalScreen[bool]):
             self.selected ^= {self.index}
             self._render_view()
         elif key == "a":
-            everything = set(range(len(self.updates)))
+            # Word-for-word updates are never swept in by "all"; pick them with Space.
+            everything = {i for i, update in enumerate(self.updates) if update.preselected}
             self.selected = set() if self.selected == everything else everything
             self._render_view()
         elif key in {"y", "enter"} and self.selected:

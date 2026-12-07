@@ -61,7 +61,7 @@ def write_default_config(force: bool = False) -> None:
     CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
     if CONFIG_FILE.exists() and not force:
         raise RuntimeError(f"Config already exists: {CONFIG_FILE} (use --force to replace it)")
-    content = f'''# {APP_NAME} configuration\n\nmusic_dir = "{DEFAULT_MUSIC_DIR}"\napi_base = "{DEFAULT_API_BASE}"\ntimeout = {DEFAULT_TIMEOUT}\ndelay = {DEFAULT_DELAY}\nduration_tolerance = {DEFAULT_DURATION_TOLERANCE}\ncache_ttl_hours = {DEFAULT_CACHE_TTL_HOURS}\n'''
+    content = f'''# {APP_NAME} configuration\n\nmusic_dir = "{DEFAULT_MUSIC_DIR}"\napi_base = "{DEFAULT_API_BASE}"\ntimeout = {DEFAULT_TIMEOUT}\ndelay = {DEFAULT_DELAY}\nduration_tolerance = {DEFAULT_DURATION_TOLERANCE}\ncache_ttl_hours = {DEFAULT_CACHE_TTL_HOURS}\n# Word-for-word lyrics from the site: "line" (line timing only) or "word"\nword_lyrics = "line"\n'''
     CONFIG_FILE.write_text(content, encoding="utf-8")
 
 
@@ -121,7 +121,9 @@ def analyse(settings: Settings, path: Path, refresh: bool = False) -> dict[str, 
     synced: list[tuple[str, int]] = []
     plain = ""
     if candidate:
-        synced = parse_synced_lyrics(str(candidate.get("synced_lyrics") or ""))
+        from .lyrics.word_timing import site_synced_lines
+
+        synced = list(site_synced_lines(parse_synced_lyrics(str(candidate.get("synced_lyrics") or "")), settings.word_lyrics))
         plain = str(candidate.get("lyrics") or "")
     return {"path": path, "search_title": search_title, "candidate": candidate, "score": score, "reasons": reasons, "ranked": ranked, "synced": synced, "plain": plain}
 
@@ -398,6 +400,12 @@ def load_settings(path_override: str | None = None, api_override: str | None = N
             settings.delay = float(data.get("delay", settings.delay))
             settings.duration_tolerance = float(data.get("duration_tolerance", settings.duration_tolerance))
             settings.cache_ttl_hours = float(data.get("cache_ttl_hours", settings.cache_ttl_hours))
+            if "word_lyrics" in data:
+                from .lyrics.word_timing import WORD_MODES, normalize_word_mode
+
+                if str(data["word_lyrics"]).strip().casefold() not in WORD_MODES:
+                    raise ValueError("word_lyrics must be \"line\" or \"word\"")
+                settings.word_lyrics = normalize_word_mode(data["word_lyrics"])
         except Exception as exc:
             raise RuntimeError(f"Could not read config {CONFIG_FILE}: {exc}") from exc
     if path_override:
