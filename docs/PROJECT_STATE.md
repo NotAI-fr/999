@@ -342,6 +342,15 @@ only when picked in the dialog or with `--word`. `word_lyrics = "word"` keeps
 word timing everywhere. A word-timed `.lrc` on disk is offered back as line
 timing ("replaces word-for-word with line timing").
 
+Default config (`config/defaults.py`, 2026-12-10): `999` writes
+`config.toml` on first start if none exists (any command except `completion`
+and `config init`; an unwritable folder is ignored). It lists every option the
+app reads, generated from the `Settings` defaults, all commented out so
+built-in defaults still apply. An existing file is never touched except by
+`999 config init --force`, which backs it up to `config.toml.bak-<time>`
+first; `--print` shows the template without writing. A test keeps the option
+list in step with the `Settings` fields.
+
 Which songs are checked: tracks with a stored `song_id` whose state hash still
 matches, plus tracks recognised during the check by
 `services/catalogue_identity.py`. That module walks the whole catalogue once

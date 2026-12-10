@@ -57,12 +57,12 @@ def print_header(title: str, use_color: bool) -> None:
 
 
 
-def write_default_config(force: bool = False) -> None:
-    CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
-    if CONFIG_FILE.exists() and not force:
-        raise RuntimeError(f"Config already exists: {CONFIG_FILE} (use --force to replace it)")
-    content = f'''# {APP_NAME} configuration\n\nmusic_dir = "{DEFAULT_MUSIC_DIR}"\napi_base = "{DEFAULT_API_BASE}"\ntimeout = {DEFAULT_TIMEOUT}\ndelay = {DEFAULT_DELAY}\nduration_tolerance = {DEFAULT_DURATION_TOLERANCE}\ncache_ttl_hours = {DEFAULT_CACHE_TTL_HOURS}\n# Word-for-word lyrics from the site: "line" (line timing only) or "word"\nword_lyrics = "line"\n'''
-    CONFIG_FILE.write_text(content, encoding="utf-8")
+def write_default_config(force: bool = False) -> Path | None:
+    """Write the default config listing every option; returns any backup made."""
+
+    from .config.defaults import write_default_config as _write
+
+    return _write(CONFIG_FILE, force=force)
 
 
 
@@ -382,6 +382,17 @@ def write_lrc(
     """Write a sidecar LRC; ``out_dir`` is ignored for CLI compatibility."""
 
     return _write_lrc(path, analysis.get("synced") or [], analysis.get("candidate") or {})
+
+
+def _ensure_first_run_config(args: argparse.Namespace) -> None:
+    """On first run, write the default config so there is always one to edit."""
+
+    if args.command == "config" and getattr(args, "action", None) == "init":
+        return  # `config init` reports on the file itself.
+    from .config.defaults import ensure_default_config
+
+    if ensure_default_config(CONFIG_FILE):
+        print(f"Created default config at {CONFIG_FILE}", file=sys.stderr)
 
 
 def load_settings(path_override: str | None = None, api_override: str | None = None) -> Settings:
@@ -756,7 +767,14 @@ def command_doctor(args: argparse.Namespace, settings: Settings, use_color: bool
 
 def command_config(args: argparse.Namespace, settings: Settings | None = None) -> int:
     if args.action == "init":
-        write_default_config(args.force); print(f"Created {CONFIG_FILE}"); return 0
+        if getattr(args, "print", False):
+            from .config.defaults import default_config_text
+
+            print(default_config_text(), end=""); return 0
+        backup = write_default_config(args.force)
+        if backup is not None:
+            print(f"Saved your previous config to {backup}")
+        print(f"Created {CONFIG_FILE}"); return 0
     if args.action == "show":
         effective = settings or load_settings()
         if CONFIG_FILE.exists():
@@ -1402,7 +1420,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     config = sub.add_parser("config", help="Manage configuration.")
     cs = config.add_subparsers(dest="action", required=True)
-    ci = cs.add_parser("init"); ci.add_argument("--force", action="store_true")
+    ci = cs.add_parser("init", help="Write a config file listing every option with its default.")
+    ci.add_argument("--force", action="store_true", help="Replace an existing config (the old one is backed up first).")
+    ci.add_argument("--print", action="store_true", help="Print the default config instead of writing it.")
     cs.add_parser("show")
 
     cache = sub.add_parser("cache", help="Manage API cache.")
@@ -1422,6 +1442,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "completion":
         print(generate_completion(parser, args.shell), end="")
         return 0
+    _ensure_first_run_config(args)
     try:
         try:
             settings = load_settings(getattr(args, "path", None), getattr(args, "api_base", None))

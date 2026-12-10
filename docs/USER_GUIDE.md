@@ -38,14 +38,34 @@ restoring, rebuilding catalogue
 matches, and changing rmpc setup remain cancel-first confirmations: `y`
 confirms immediately, `n`/`Esc` cancels, and initial `Enter` cancels.
 
-Configuration is optional. `999 config init` writes a starter config only.
+999 writes a default config on its first start. `999 config init` writes it
+again on demand (`--print` shows it without writing; `--force` replaces an
+existing config after backing it up).
 `999 setup` remains a compatibility shortcut for an initial library lyric sync;
 it does not configure rmpc. Only the explicit `999 rmpc setup` command changes
 rmpc configuration.
 
 ## Configuration
 
-The application configuration is `~/.config/999/config.toml`. Embedded
+The application configuration is `~/.config/999/config.toml`. 999 creates
+it on first start, listing every option with its default value and a short
+explanation, all commented out so the built-in defaults apply. To change an
+option, remove the leading `#` and edit the value; your edits are never
+overwritten. `999 config init --print` shows the current defaults, and
+`999 config init --force` resets the file (the old one is saved as
+`config.toml.bak-<time>`).
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `music_dir` | `~/Music/Juice WRLD/Unreleased` | Your music folder; downloads go here |
+| `word_lyrics` | `"line"` | `"word"` keeps word-for-word timing |
+| `duration_tolerance` | `3.0` | Seconds of length difference still treated as the same recording |
+| `api_base` | `https://juicewrldapi.com/juicewrld` | Catalogue API address |
+| `timeout` | `20` | Seconds to wait for one API request |
+| `delay` | `0.15` | Seconds between API requests |
+| `cache_ttl_hours` | `24` | Hours to reuse cached catalogue answers |
+
+Embedded
 lyrics remain inside each audio file. External synchronized lyrics are written
 beside the audio with the same basename:
 
