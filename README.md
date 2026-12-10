@@ -237,6 +237,11 @@ To inspect a different library for one command:
 999 --path ~/Music/Juice-WRLD status
 ```
 
+Settings live in `~/.config/999/config.toml`, created on first start with
+every option and its default (commented out). Remove the `#` from a line to
+change it. `999 config init --print` shows the defaults; `999 config init
+--force` resets the file after backing up the old one.
+
 The detailed [user guide](docs/USER_GUIDE.md) covers configuration, keyboard
 controls, acquisition, recovery, and advanced commands.
 

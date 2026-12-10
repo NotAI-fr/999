@@ -91,7 +91,9 @@ def test_no_argument_first_run_opens_tui_without_writing_setup_paths(tmp_path, m
 
     assert cli.main([]) == 0
     assert len(launched) == 1
-    assert not config.exists()
+    # First run writes the default config (every option commented out), and
+    # nothing else: no lyrics folder, no rmpc change.
+    assert config.read_text(encoding="utf-8").startswith("# 999 configuration")
     assert not legacy_lyrics.exists()
     assert rmpc_config.read_text(encoding="utf-8") == "unchanged"
 
@@ -137,6 +139,7 @@ def test_setup_help_keeps_config_and_rmpc_responsibilities_explicit():
         command="config",
         action="init",
         force=False,
+        print=False,
     )
     assert parser.parse_args(["rmpc", "setup"]).action == "setup"
     assert parser.parse_args(["setup"]).command == "setup"
