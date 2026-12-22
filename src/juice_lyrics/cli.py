@@ -306,7 +306,7 @@ from .acquisition import (
 )
 from .acquisition.downloader import DownloadPolicy
 from .library.scanner import find_mp3s as _find_mp3s
-from .backup.manager import make_backup_root as _make_backup_root, backup_file as _backup_file, write_manifest as _write_manifest, restore_backup as _restore_backup
+from .backup.manager import make_backup_root as _make_backup_root, backup_file as _backup_file, write_manifest as _write_manifest, restore_backup as _restore_backup, list_backups
 from .state import load_state as _load_state, save_state as _save_state, sha256_file as _sha256_file
 from .rmpc.integration import patch_rmpc_config as _patch_rmpc_config, rmpc_running as _rmpc_running, notify_rmpc_index as _notify_rmpc_index
 from .services.library_status import get_library_status
@@ -704,7 +704,12 @@ def command_restore(args: argparse.Namespace, settings: Settings, use_color: boo
     roots = sorted(p for p in BACKUP_DIR.iterdir() if p.is_dir()) if BACKUP_DIR.exists() else []
     if not roots:
         print("No backups found."); return 1
-    root = BACKUP_DIR / args.backup if args.backup else roots[-1]
+    if args.backup:
+        root = BACKUP_DIR / args.backup
+    else:
+        # Prefer the last real library backup over a copy of a fresh download.
+        library_backups = [r.path for r in list_backups(BACKUP_DIR) if not r.from_download]
+        root = library_backups[-1] if library_backups else roots[-1]
     if not root.is_dir():
         print(f"Backup not found: {root}"); return 1
     print_header("Restore Lyrics Backup", use_color)

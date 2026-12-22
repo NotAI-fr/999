@@ -855,7 +855,7 @@ class BackupBrowser(ModalScreen[BackupRecord | None]):
         for index, record in enumerate(self.records):
             marker = ">" if index == self.index else " "
             stamp = record.created_at.astimezone().strftime("%Y-%m-%d %H:%M")
-            lines.append(f"{marker} {stamp} · {record.file_count} file{'s' if record.file_count != 1 else ''}")
+            lines.append(f"{marker} {stamp} · {record.file_count} file{'s' if record.file_count != 1 else ''}{' · download' if record.from_download else ''}")
         self.query_one("#library-dialog-body", Static).update("\n".join(lines))
 
     def on_key(self, event: Key) -> None:
