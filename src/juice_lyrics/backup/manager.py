@@ -14,6 +14,9 @@ from typing import Any
 from ..config.settings import BACKUP_DIR, DATA_DIR
 
 BACKUP_RETENTION_COUNT = 10
+# Copies of songs that were only just downloaded. They have their own limit so
+# a long download queue cannot push out backups of the existing library.
+DOWNLOAD_BACKUP_PURPOSE = "acquisition lyric post-processing"
 BACKUP_AUDIO_SUFFIXES = frozenset({".mp3", ".flac", ".m4a"})
 
 logger = logging.getLogger(__name__)
@@ -27,12 +30,19 @@ def _backup_audio_files(root: Path) -> tuple[Path, ...]:
     )
 
 
+def _backup_lrc_files(root: Path) -> tuple[Path, ...]:
+    return tuple(
+        path for path in root.rglob("*") if path.is_file() and path.suffix.casefold() == ".lrc"
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class BackupRecord:
     """A completed backup with an authoritative manifest timestamp."""
 
     path: Path
     created_at: datetime
+    from_download: bool = False
 
     @property
     def file_count(self) -> int:
@@ -40,6 +50,16 @@ class BackupRecord:
 
         try:
             return len(_backup_audio_files(self.path))
+        except OSError:
+            return 0
+
+
+    @property
+    def lrc_count(self) -> int:
+        """Number of ``.lrc`` lyric files saved next to that audio."""
+
+        try:
+            return len(_backup_lrc_files(self.path))
         except OSError:
             return 0
 
@@ -96,8 +116,8 @@ def restore_file(backup: Path, destination: Path) -> None:
         temporary.unlink(missing_ok=True)
 
 
-def _manifest_created_at(root: Path) -> datetime | None:
-    """Return a completed backup's timestamp without trusting its filename."""
+def _read_backup(root: Path) -> BackupRecord | None:
+    """Read a completed backup's manifest without trusting its filename."""
 
     if not root.is_dir() or root.is_symlink():
         return None
@@ -114,7 +134,11 @@ def _manifest_created_at(root: Path) -> datetime | None:
         return None
     if created_at.tzinfo is None:
         created_at = created_at.replace(tzinfo=timezone.utc)
-    return created_at.astimezone(timezone.utc)
+    from_download = isinstance(files, list) and bool(files) and all(
+        isinstance(entry, dict) and entry.get("purpose") == DOWNLOAD_BACKUP_PURPOSE
+        for entry in files
+    )
+    return BackupRecord(root, created_at.astimezone(timezone.utc), from_download)
 
 
 def list_backups(backup_dir: Path = BACKUP_DIR) -> tuple[BackupRecord, ...]:
@@ -129,9 +153,9 @@ def list_backups(backup_dir: Path = BACKUP_DIR) -> tuple[BackupRecord, ...]:
         return ()
     records: list[BackupRecord] = []
     for child in children:
-        created_at = _manifest_created_at(child)
-        if created_at is not None:
-            records.append(BackupRecord(child, created_at))
+        record = _read_backup(child)
+        if record is not None:
+            records.append(record)
     return tuple(sorted(records, key=lambda record: (record.created_at, record.path.name)))
 
 
@@ -142,12 +166,18 @@ def prune_backup_history(
     protected: Path | None = None,
     remover: Callable[[Path], None] = shutil.rmtree,
 ) -> BackupPruneResult:
-    """Keep the newest completed backups and stop on the first prune failure."""
+    """Keep the newest library backups and, separately, the newest download copies.
+
+    Stops on the first prune failure.
+    """
 
     if keep < 0:
         raise ValueError("keep must not be negative")
     records = list_backups(Path(backup_dir))
-    newest = {record.path for record in records[-keep:]} if keep else set()
+    newest: set[Path] = set()
+    for from_download in (False, True):
+        group = [record.path for record in records if record.from_download is from_download]
+        newest.update(group[-keep:] if keep else ())
     if protected is not None:
         newest.add(Path(protected))
     candidates = [record.path for record in records if record.path not in newest]
@@ -193,9 +223,13 @@ def write_manifest(root: Path, entries: list[dict[str, Any]]) -> None:
 
 
 def restore_backup(root: Path, base: Path) -> int:
+    """Put back the saved audio and its ``.lrc`` files; return the audio count."""
+
     restored = 0
     for source in _backup_audio_files(root):
         destination = base / source.relative_to(root)
         restore_file(source, destination)
         restored += 1
+    for source in _backup_lrc_files(root):
+        restore_file(source, base / source.relative_to(root))
     return restored

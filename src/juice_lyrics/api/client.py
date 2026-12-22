@@ -7,7 +7,8 @@ import tempfile
 import time
 from pathlib import Path
 from typing import Any
-from urllib.error import HTTPError, URLError
+from http.client import HTTPException
+from urllib.error import HTTPError
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
@@ -56,7 +57,7 @@ def api_get(url: str, timeout: int) -> Any:
             if exc.code not in RETRYABLE_HTTP_CODES or attempt >= API_RETRIES:
                 raise RuntimeError(f"API returned HTTP {exc.code}: {exc.reason}") from exc
             time.sleep(_retry_after(exc) or API_RETRY_DELAY * (2 ** attempt))
-        except (URLError, TimeoutError) as exc:
+        except (OSError, HTTPException) as exc:  # includes connections dropped mid-answer
             if attempt >= API_RETRIES:
                 reason = getattr(exc, "reason", exc)
                 raise RuntimeError(f"Could not reach the Juice WRLD API: {reason}") from exc
@@ -282,8 +283,8 @@ def get_cover_art(settings: Settings, media_path: str, *, refresh: bool = False)
         if exc.code == 404:
             raise RuntimeError("No cover art is embedded in this song") from exc
         raise RuntimeError(f"API returned HTTP {exc.code}: {exc.reason}") from exc
-    except URLError as exc:
-        raise RuntimeError(f"Could not reach the Juice WRLD API: {exc.reason}") from exc
+    except (OSError, HTTPException) as exc:
+        raise RuntimeError(f"Could not reach the Juice WRLD API: {getattr(exc, 'reason', exc)}") from exc
     if len(data) > MAX_COVER_BYTES:
         raise RuntimeError("The cover art is unexpectedly large")
     suffix = _image_suffix(data)

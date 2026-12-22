@@ -2,6 +2,7 @@ import asyncio
 from pathlib import Path
 import sys
 from threading import Event
+from time import sleep
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -882,3 +883,69 @@ def test_confirmed_download_survives_screen_switch_and_reloads_authoritative_que
         asyncio.run(scenario())
     finally:
         release.set()
+
+
+def _slow_batch(tmp_path):
+    started, songs, seconds = Event(), [], []
+
+    def execute(settings, plan, progress=None, should_stop=None):
+        for number in range(200):
+            if should_stop():
+                break
+            started.set()
+            sleep(0.02)
+            songs.append(number)
+        return DownloadAllResult(DownloadBatchStatus.COMPLETED, "Stopped, the rest stay queued")
+
+    job = _job(1, "job", (_item(tmp_path, "S0", QueueStatus.PENDING), _item(tmp_path, "S1", QueueStatus.PENDING)))
+    app = _app(
+        tmp_path,
+        lambda: _snapshot(job),
+        plan=lambda settings, reference: seconds.append(reference),
+        batch_plan=lambda settings: DownloadAllPlan((_execution_plan(tmp_path, "job:0"),), 0, 0, 0, 0),
+        batch_execute=execute,
+    )
+    return app, started, songs, seconds
+
+
+async def _start_batch(app, pilot, started):
+    screen = await _open_downloads(app, pilot)
+    await pilot.press("A")
+    while app.screen is screen:
+        await pilot.pause(0.01)
+    await pilot.press("y")
+    await asyncio.to_thread(started.wait, 5)
+    return screen
+
+
+def test_s_stops_the_queue_and_d_cannot_start_a_second_download(tmp_path):
+    async def scenario():
+        app, started, songs, seconds = _slow_batch(tmp_path)
+        async with app.run_test() as pilot:
+            screen = await _start_batch(app, pilot, started)
+            worker = screen._batch_worker
+            await pilot.press("d")
+            await pilot.pause()
+            assert seconds == []
+            assert "already in progress" in _text(app, "#downloads-status")
+            await pilot.press("s")
+            await worker.wait()
+            assert len(songs) < 200
+
+    asyncio.run(scenario())
+
+
+def test_quit_during_downloads_finishes_the_current_song_then_exits(tmp_path):
+    async def scenario():
+        app, started, songs, _ = _slow_batch(tmp_path)
+        async with app.run_test() as pilot:
+            screen = await _start_batch(app, pilot, started)
+            worker = screen._batch_worker
+            await pilot.press("2")
+            await pilot.press("q")
+            await worker.wait()
+            await pilot.pause()
+            assert not app.is_running
+            assert len(songs) < 200
+
+    asyncio.run(scenario())

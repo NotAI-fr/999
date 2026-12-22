@@ -2,12 +2,17 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
+import shutil
 from collections.abc import Mapping, Sequence
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from .backup.manager import ensure_data_dirs, now_iso
 from .config.settings import STATE_FILE
+
+logger = logging.getLogger(__name__)
 
 
 def empty_state() -> dict[str, Any]:
@@ -31,16 +36,42 @@ def read_state_file(path: Path = STATE_FILE) -> dict[str, Any]:
     return value
 
 
+def _is_readable_state(path: Path) -> bool:
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return False
+    return isinstance(value, dict) and isinstance(value.get("files", {}), dict)
+
+
+def damaged_state_copies(path: Path = STATE_FILE) -> tuple[Path, ...]:
+    """List damaged state files that were set aside instead of overwritten."""
+
+    source = Path(path)
+    return tuple(sorted(source.parent.glob(f"{source.name}.damaged-*")))
+
+
+def _keep_damaged_state(path: Path) -> None:
+    """Set a damaged state file aside; readers treat it as empty and would lose it."""
+
+    if not path.exists() or _is_readable_state(path):
+        return
+    copy = path.with_name(f"{path.name}.damaged-{datetime.now():%Y%m%d-%H%M%S-%f}")
+    shutil.copy2(path, copy)
+    logger.warning("The library records file was damaged. A copy was kept at %s", copy)
+
+
 def write_state_file(
     path: Path,
     state: Mapping[str, Any],
     *,
     update_timestamp: bool = True,
 ) -> None:
-    """Atomically write state to an explicit path."""
+    """Atomically write state, keeping a copy of a damaged file it replaces."""
 
     destination = Path(path)
     destination.parent.mkdir(parents=True, exist_ok=True)
+    _keep_damaged_state(destination)
     value = dict(state)
     if update_timestamp:
         value["updated"] = now_iso()

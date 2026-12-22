@@ -34,8 +34,7 @@ directly to Downloads; adding does not start a download. In Downloads, `d`
 downloads one selected song, `t` retries a failed song, and `A` starts the
 whole queue after confirmation. Library Sync, local refresh, verification, and
 maintenance preview do not change audio or lyrics. Applying maintenance,
-restoring, rebuilding catalogue
-matches, and changing rmpc setup remain cancel-first confirmations: `y`
+restoring, and changing rmpc setup remain cancel-first confirmations: `y`
 confirms immediately, `n`/`Esc` cancels, and initial `Enter` cancels.
 
 999 writes a default config on its first start. `999 config init` writes it
@@ -324,12 +323,18 @@ MP3, FLAC, and M4A metadata changes create timestamped backups under:
 ~/.local/share/999/backups/
 ```
 
+The newest 10 library backups are kept. Copies made while downloading new songs
+are kept separately (also the newest 10), so downloads never push out library
+backups.
+
 Backups can be browsed and restored from **Library → Backups**. For scripted or
-unusual recovery, restore the most recent backup with:
+unusual recovery, restore the most recent library backup with:
 
 ```bash
 999 restore
 ```
+
+Restoring puts back the audio and any `.lrc` files saved with it.
 
 ## Paths
 

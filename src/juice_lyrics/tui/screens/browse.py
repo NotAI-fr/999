@@ -7,13 +7,11 @@ from typing import Any
 
 from rich.text import Text
 from textual import work
-from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Container, Grid, Vertical, VerticalScroll
 from textual.events import Click, Key, Resize, ScreenResume
 from textual.geometry import Region
 from textual.message import Message
-from textual.screen import ModalScreen
 from textual.widget import Widget
 from textual.widgets import Input, Select, Static
 from textual.worker import Worker, WorkerState
@@ -30,7 +28,6 @@ from ...services.download_queue import (
     QueueAddPlan,
     QueueAddResult,
     QueueAddStatus,
-    QueueBatchAddItemStatus,
     QueueBatchAddPlan,
     QueueBatchAddResult,
     QueueBatchAddStatus,
@@ -165,190 +162,6 @@ class QueuePlanOutcome:
     marked: bool = False
     error: str | None = None
     session_kind: SessionAssetKind | None = None
-
-
-class QueueDialogAction(Static):
-    can_focus = True
-
-    class Activated(Message):
-        def __init__(self, action: str) -> None:
-            self.action = action
-            super().__init__()
-
-    def __init__(self, label: str, action: str, *, id: str) -> None:
-        super().__init__(label, id=id, markup=False)
-        self.action = action
-
-    def on_click(self, event: Click) -> None:
-        self.post_message(self.Activated(self.action))
-
-
-class AddToQueueDialog(ModalScreen[QueuePlanResult | None]):
-    """Explicit, cancel-first confirmation for one or more queue additions."""
-
-    def __init__(self, plan: QueuePlan, creator: QueueAddProvider, *, batch: bool = False) -> None:
-        super().__init__()
-        self.plan = plan
-        self._batch = batch
-        self._creator = creator
-        self._choice = "cancel"
-        self._creating = False
-        self._created_result: QueuePlanResult | None = None
-        self._worker: Worker[QueuePlanResult] | None = None
-
-    @property
-    def _is_batch(self) -> bool:
-        return self._batch
-
-    @property
-    def _add_label(self) -> str:
-        return "Add selected" if self._is_batch else "Add to queue"
-
-    def compose(self) -> ComposeResult:
-        with Container(id="queue-confirm-dialog"):
-            if self._is_batch and isinstance(self.plan, QueueBatchAddPlan):
-                count = self.plan.selected_count
-                title = f"Add {count} selected song{'s' if count != 1 else ''} to Downloads"
-            else:
-                title = "Add to download queue"
-            yield Static(title, id="queue-confirm-title")
-            yield Static(self._body_text(), id="queue-confirm-body", markup=False)
-            yield Static("Choose an action.", id="queue-confirm-status", markup=False)
-            with Grid(id="queue-confirm-actions"):
-                yield QueueDialogAction(self._add_label, "confirm", id="queue-confirm-add")
-                yield QueueDialogAction("Cancel", "cancel", id="queue-confirm-cancel")
-
-    def _body_text(self) -> str:
-        if not self._is_batch:
-            planned = self.plan.items[0] if isinstance(self.plan, QueueAddPlan) else self.plan.eligible[0]
-            item = planned.item
-            return f"Add this song to Downloads?\n\n{item.title}\n\nThis does not start downloading."
-        preview = [item.title for item in self.plan.items[:3]]
-        if self.plan.selected_count > len(preview):
-            preview.append(f"…and {self.plan.selected_count - len(preview)} more")
-        queued = self.plan.count(QueueBatchAddItemStatus.ALREADY_QUEUED)
-        unavailable = self.plan.count(QueueBatchAddItemStatus.UNAVAILABLE) + self.plan.count(QueueBatchAddItemStatus.STALE)
-        local = self.plan.count(QueueBatchAddItemStatus.ALREADY_DOWNLOADED)
-        invalid = self.plan.count(QueueBatchAddItemStatus.INVALID)
-        count = self.plan.eligible_count
-        lines = [f"Add {count} song{'s' if count != 1 else ''} to Downloads?"]
-        skipped = queued + unavailable + invalid + local
-        if skipped:
-            lines.extend(("", f"{skipped} selected song{'s' if skipped != 1 else ''} will be skipped."))
-        if preview:
-            lines.extend(("", *preview))
-        lines.extend(("", "This does not start downloading."))
-        return "\n".join(lines)
-
-    def on_mount(self) -> None:
-        self._render_choice()
-        self.query_one("#queue-confirm-cancel", QueueDialogAction).focus()
-
-    def _render_choice(self) -> None:
-        if self._created_result is not None:
-            self.query_one("#queue-confirm-add", Static).update("[v View Downloads]")
-            self.query_one("#queue-confirm-cancel", Static).update("[Enter Close]")
-            return
-        add = f"[{self._add_label}]" if self._choice == "confirm" else self._add_label
-        cancel = "[Cancel]" if self._choice == "cancel" else "Cancel"
-        self.query_one("#queue-confirm-add", Static).update(add)
-        self.query_one("#queue-confirm-cancel", Static).update(cancel)
-
-    def on_queue_dialog_action_activated(self, event: QueueDialogAction.Activated) -> None:
-        if self._created_result is not None:
-            if event.action == "confirm":
-                self._view_downloads()
-            else:
-                self.dismiss(self._created_result)
-            return
-        self._choice = event.action
-        self._render_choice()
-        self._activate_choice()
-
-    def on_key(self, event: Key) -> None:
-        if self._creating:
-            event.prevent_default()
-            event.stop()
-            return
-        if self._created_result is not None:
-            if event.key == "v":
-                self._view_downloads()
-            elif event.key in {"enter", "escape"}:
-                self.dismiss(self._created_result)
-            else:
-                return
-        elif event.key in {"escape", "n"}:
-            self.dismiss(None)
-        elif event.key == "y":
-            self._choice = "confirm"
-            self._render_choice()
-            self._activate_choice()
-        elif event.key in {"left", "right", "tab", "shift+tab"}:
-            self._choice = "confirm" if self._choice == "cancel" else "cancel"
-            self._render_choice()
-            self.query_one(
-                "#queue-confirm-add" if self._choice == "confirm" else "#queue-confirm-cancel",
-                QueueDialogAction,
-            ).focus()
-        elif event.key == "enter":
-            self._activate_choice()
-        else:
-            return
-        event.prevent_default()
-        event.stop()
-
-    def _activate_choice(self) -> None:
-        if self._choice == "cancel":
-            self.dismiss(None)
-            return
-        if self._creating:
-            return
-        self._creating = True
-        self.query_one("#queue-confirm-status", Static).update("Adding to queue…")
-        self._worker = self._create_queue_item()
-
-    @work(thread=True, exclusive=True, group="queue-add", exit_on_error=False)
-    def _create_queue_item(self) -> QueuePlanResult:
-        try:
-            return self._creator(self.plan)
-        except Exception as exc:
-            if isinstance(self.plan, QueueBatchAddPlan):
-                return QueueBatchAddResult(QueueBatchAddStatus.SAVE_FAILED, f"Unable to save Downloads: {exc}", plan=self.plan)
-            return QueueAddResult(QueueAddStatus.SAVE_FAILED, f"Unable to save the queue: {exc}")
-
-    def on_worker_state_changed(self, event: Worker.StateChanged) -> None:
-        if event.worker is not self._worker:
-            return
-        if event.state is WorkerState.SUCCESS:
-            result = event.worker.result
-        elif event.state is WorkerState.ERROR:
-            result = (
-                QueueBatchAddResult(QueueBatchAddStatus.SAVE_FAILED, "Unable to save Downloads.", plan=self.plan)
-                if isinstance(self.plan, QueueBatchAddPlan)
-                else QueueAddResult(QueueAddStatus.SAVE_FAILED, "Unable to save the queue.")
-            )
-        else:
-            return
-        self._creating = False
-        if result.status in {QueueAddStatus.ADDED, QueueBatchAddStatus.ADDED}:
-            self._created_result = result
-            invalidate = getattr(self.app, "invalidate_download_queue", None)
-            if callable(invalidate):
-                invalidate()
-            self.query_one("#queue-confirm-status", Static).update(
-                f"{result.message} Nothing has started."
-            )
-            self._render_choice()
-        else:
-            self._choice = "cancel"
-            self.query_one("#queue-confirm-status", Static).update(result.message)
-            self._render_choice()
-
-    def _view_downloads(self) -> None:
-        result = self._created_result
-        self.dismiss(result)
-        if result is not None:
-            self.app.call_after_refresh(self.app.action_show_section, "downloads")
 
 
 class BrowseScreen(HubScreen):

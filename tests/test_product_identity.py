@@ -58,7 +58,6 @@ def test_tui_and_documentation_prefer_999_branding():
         "docs/USER_GUIDE.md",
         "docs/DEVELOPMENT.md",
         "docs/PROJECT_STATE.md",
-        "docs/JUICE_WRLD_V2_CONTINUITY_BRIEF.md",
     ):
         text = (PROJECT_ROOT / relative).read_text(encoding="utf-8")
         assert "999" in text

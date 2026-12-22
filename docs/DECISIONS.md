@@ -183,19 +183,10 @@ work for unchanged files, retires removed paths without deleting historical
 records, and cannot run twice concurrently. It never rewrites audio, lyrics,
 backups, downloads, or rmpc configuration.
 
-A full catalogue-identity rebuild is an explicit recovery operation, not a
-library reset. It removes/replaces only `song_id` and `api_name` for current
-tracks after rerunning the conservative matcher. Preview is read-only; apply
-builds the result in memory, preserves isolated-failure identities, creates a
-complete state backup, and performs one atomic state write. Stale and
-non-current historical records are not deleted by the rebuild.
-
 An explicit manual catalogue choice is stored with `identity_source =
 "manual"` and `identity_locked = true`, tied to the current file hash.
 Automatic operations preserve a valid lock. Changed/replaced audio invalidates
-it; ordinary rebuild preserves it; only the advanced `--include-locked`
-rebuild option may override it. Unlocking clears identity/provenance fields so a
-later Sync can reconsider the track, while lyric and custom state survive.
+it, and choosing a different match replaces it.
 
 Duration remains a primary matching safeguard. The configured tolerance is the
 normal trusted range. A small catalogue-duration discrepancy is eligible only

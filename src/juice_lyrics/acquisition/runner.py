@@ -75,7 +75,19 @@ def _can_retry_postprocessing(entry: Any) -> bool:
         return False
 
 
-def _record_postprocessing_failure(entry: Any, exc: AcquisitionPostProcessingError) -> None:
+def _record_postprocessing_failure(entry: Any, exc: Exception) -> None:
+    """Mark the item failed, remembering the finished file so a retry can reuse it.
+
+    Without that record a retry finds the audio already on disk, counts it as a
+    duplicate and reports success without ever adding the lyrics.
+    """
+
+    if not isinstance(exc, AcquisitionPostProcessingError):
+        # For example the lyric lookup failed because the site did not answer.
+        exc = AcquisitionPostProcessingError(
+            AcquisitionFailureStage.LYRICS,
+            f"Audio download completed, but post-processing failed: {exc}",
+        )
     entry.state = AcquisitionState.FAILED
     entry.error = str(exc)
     entry.failure_stage = exc.stage
@@ -136,17 +148,9 @@ def run_job(
                     postprocess(result)
                 job.record_result(index, result)
                 _persist_entry(store, job, index)
-            except AcquisitionPostProcessingError as exc:
-                _record_postprocessing_failure(entry, exc)
-                entry.error = f"Post-processing retry from existing finalized file failed: {entry.error}"
-                job.touch()
-                _persist_entry(store, job, index)
             except Exception as exc:
-                entry.state = AcquisitionState.FAILED
+                _record_postprocessing_failure(entry, exc)
                 entry.error = f"Post-processing retry from existing finalized file failed: {exc}"
-                entry.failure_stage = AcquisitionFailureStage.LYRICS
-                entry.retry_file_size = None
-                entry.retry_file_sha256 = None
                 job.touch()
                 _persist_entry(store, job, index)
             continue
@@ -195,21 +199,10 @@ def run_job(
             if result.state is AcquisitionState.COMPLETE and postprocess is not None:
                 try:
                     postprocess(result)
-                except AcquisitionPostProcessingError as exc:
+                except Exception as exc:
                     entry.bytes_written = result.bytes_written
                     entry.resumed = result.resumed
                     _record_postprocessing_failure(entry, exc)
-                    job.touch()
-                    _persist_entry(store, job, index)
-                    continue
-                except Exception as exc:
-                    entry.state = AcquisitionState.FAILED
-                    entry.bytes_written = result.bytes_written
-                    entry.resumed = result.resumed
-                    entry.error = f"Audio download completed, but post-processing failed: {exc}"
-                    entry.failure_stage = AcquisitionFailureStage.LYRICS
-                    entry.retry_file_size = None
-                    entry.retry_file_sha256 = None
                     job.touch()
                     _persist_entry(store, job, index)
                     continue

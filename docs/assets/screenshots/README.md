@@ -14,13 +14,9 @@ using synthetic data. The following manually captured images are still wanted:
    panel using public catalogue data.
 3. `library-health.png` — Library showing healthy, follow-up (`~`), Unknown,
    and genuine-error (`!`) distinctions using disposable media.
-4. `issues.png` — Issues reasons and safe actions using disposable media and
-   synthetic paths.
-5. `downloads-queue.png` — A non-active disposable queue with no signed or
+4. `downloads-queue.png` — A non-active disposable queue with no signed or
    private download URL visible.
-6. `metadata-repair-preview.png` — A preview before confirmation, using a
-   disposable file and generic metadata.
-7. `lyrics-search.png` — Offline local lyric phrase results, including a timed
+5. `lyrics-search.png` — Offline local lyric phrase results, including a timed
    LRC match with its real timestamp, using disposable media.
 
 Use a consistent terminal theme and crop away unrelated desktop content. Check

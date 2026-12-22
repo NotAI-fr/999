@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from ..backup.manager import (
+    DOWNLOAD_BACKUP_PURPOSE,
     backup_file,
     make_backup_root,
     now_iso,
@@ -94,7 +95,7 @@ def integrate_downloaded_mp3(
                 [{
                     "file": str(path),
                     "sha256_before": original_hash,
-                    "purpose": "acquisition lyric post-processing",
+                    "purpose": DOWNLOAD_BACKUP_PURPOSE,
                 }],
             )
         except Exception as exc:
