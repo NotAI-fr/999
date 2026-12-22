@@ -63,7 +63,7 @@ files are not moved automatically; migration remains a separate explicit task.
 
 Therefore:
 
-- SYLT lyrics should generate `.lrc` files.
+- SYLT lyrics should generate `.lrc` files, whether or not rmpc is installed.
 - USLT-only lyrics should remain embedded but cannot produce valid `.lrc` files.
 
 Reason:
@@ -93,7 +93,7 @@ API synced lyrics
 Embed SYLT
         |
         v
-Generate LRC for rmpc
+Generate LRC beside the song
 
 
 API plain lyrics only
