@@ -365,7 +365,26 @@ SongFetcher = Callable[[Settings, int], dict[str, object]]
 
 
 _EXECUTION_CLAIM_LOCK = Lock()
-_ACTIVE_EXECUTIONS: set[str] = set()
+# Songs being downloaded right now, as (job id, song id, destination). A queue
+# position is not enough: it shifts when other items are removed or cleared.
+_ACTIVE_EXECUTIONS: set[tuple[str, str, Path]] = set()
+
+
+def _execution_key(plan: DownloadExecutionPlan | DownloadRetryPlan) -> tuple[str, str, Path]:
+    return plan.job_id, plan.song_id, plan.destination
+
+
+def _is_active(job_id: str, item: AcquisitionItem) -> bool:
+    return (job_id, item.identifier, item.destination) in _ACTIVE_EXECUTIONS
+
+
+def _find_planned_index(job: AcquisitionJob | None, plan: DownloadExecutionPlan | DownloadRetryPlan) -> int | None:
+    """Find where the planned song sits now; None when it left the queue."""
+
+    for index, entry in enumerate(job.items if job is not None else ()):
+        if entry.item.identifier == plan.song_id and entry.item.destination == plan.destination:
+            return index
+    return None
 
 
 def _metadata(item: QueueItem) -> dict[str, str]:
@@ -767,14 +786,12 @@ def remove_queue_item(
         return QueueMutationResult(QueueMutationStatus.NOT_FOUND, "This queued song no longer exists.")
     job_id, index = parsed
     with _EXECUTION_CLAIM_LOCK:
-        if reference in _ACTIVE_EXECUTIONS:
-            return QueueMutationResult(QueueMutationStatus.ACTIVE, "This song is currently being processed and cannot be removed.")
         try:
             store = store_factory(Path(jobs_path)); job = store.get(job_id)
             if job is None or index < 0 or index >= len(job.items):
                 return QueueMutationResult(QueueMutationStatus.NOT_FOUND, "This queued song no longer exists.")
             entry = job.items[index]
-            if entry.state in {AcquisitionState.CHECKING_EXISTING, AcquisitionState.DOWNLOADING, AcquisitionState.DOWNLOADED, AcquisitionState.VALIDATING, AcquisitionState.IMPORTED}:
+            if _is_active(job_id, entry.item) or entry.state in {AcquisitionState.CHECKING_EXISTING, AcquisitionState.DOWNLOADING, AcquisitionState.DOWNLOADED, AcquisitionState.VALIDATING, AcquisitionState.IMPORTED}:
                 return QueueMutationResult(QueueMutationStatus.ACTIVE, "This song is currently being processed and cannot be removed.")
             if entry.state in {AcquisitionState.COMPLETE, AcquisitionState.SKIPPED}:
                 return QueueMutationResult(QueueMutationStatus.NOT_ELIGIBLE, "Completed songs are managed as history.")
@@ -798,11 +815,10 @@ def clear_download_queue(*, jobs_path: Path = DEFAULT_JOBS_FILE, store_factory: 
             store = store_factory(Path(jobs_path))
             for job in list(store.list()):
                 kept = []
-                for index, entry in enumerate(job.items):
-                    ref = f"{job.job_id}:{index}"
+                for entry in job.items:
                     if entry.state in {AcquisitionState.COMPLETE, AcquisitionState.SKIPPED}:
                         kept.append(entry); continue
-                    if entry.state in {AcquisitionState.CHECKING_EXISTING, AcquisitionState.DOWNLOADING, AcquisitionState.DOWNLOADED, AcquisitionState.VALIDATING, AcquisitionState.IMPORTED} or ref in _ACTIVE_EXECUTIONS:
+                    if entry.state in {AcquisitionState.CHECKING_EXISTING, AcquisitionState.DOWNLOADING, AcquisitionState.DOWNLOADED, AcquisitionState.VALIDATING, AcquisitionState.IMPORTED} or _is_active(job.job_id, entry.item):
                         kept.append(entry); retained += 1
                     else:
                         removed += 1
@@ -930,11 +946,23 @@ def plan_download_all(
             if status in {DownloadQueueItemStatus.DOWNLOADING, DownloadQueueItemStatus.PROCESSING}: active += 1; continue
             if item.destination is None or not item.identifier:
                 skipped += 1; continue
-            if reference in _ACTIVE_EXECUTIONS:
+            if (job.job_id, item.identifier, item.destination) in _ACTIVE_EXECUTIONS:
                 active += 1; continue
             metadata = dict(item.metadata)
             eligible.append(DownloadExecutionPlan(reference, job.job_id, index, item.identifier, item.title or "Unknown song", metadata.get("artist"), item.destination, DownloadQueueItemStatus.QUEUED, DownloadExecutionAction.RESUME if item.destination.with_name(item.destination.name + ".part").is_file() else DownloadExecutionAction.START))
     return DownloadAllPlan(tuple(eligible), failed, active, completed, skipped)
+
+
+def _current_reference(plan: DownloadExecutionPlan, jobs_path: Path) -> str:
+    """Follow a song whose queue position moved after the batch was planned."""
+
+    try:
+        job = JobStore(Path(jobs_path)).get(plan.job_id)
+    except (JobStoreError, OSError):
+        return plan.reference  # planning reports the store problem itself
+    index = _find_planned_index(job, plan)
+    # -1 never parses as a position, so a removed song is reported as gone.
+    return f"{plan.job_id}:{index if index is not None else -1}"
 
 
 def execute_download_all(
@@ -947,13 +975,20 @@ def execute_download_all(
     song_fetcher: SongFetcher = get_song,
     lyrics_dir: Path | None = None,
     progress: Callable[[DownloadBatchProgress], None] | None = None,
+    should_stop: Callable[[], bool] | None = None,
 ) -> DownloadAllResult:
+    """Download the planned songs in order; ``should_stop`` is asked between songs."""
+
     results: list[DownloadBatchItemResult] = []
     completed = failed = skipped = 0
+    stopped = False
     for position, execution_plan in enumerate(plan.eligible, 1):
+        if should_stop is not None and should_stop():
+            stopped = True
+            break
         if progress:
             progress(DownloadBatchProgress(position - 1, len(plan.eligible), execution_plan.reference, execution_plan.title, DownloadExecutionStatus.READY))
-        current = plan_download_execution(settings, execution_plan.reference, jobs_path=jobs_path)
+        current = plan_download_execution(settings, _current_reference(execution_plan, jobs_path), jobs_path=jobs_path)
         if current.plan is None:
             skipped += 1
             results.append(DownloadBatchItemResult(execution_plan.reference, execution_plan.title, DownloadBatchStatus.FAILED, current.message))
@@ -964,7 +999,8 @@ def execute_download_all(
         else:
             failed += 1; batch_status = DownloadBatchStatus.FAILED
         results.append(DownloadBatchItemResult(execution_plan.reference, execution_plan.title, batch_status, result.message))
-    return DownloadAllResult(DownloadBatchStatus.COMPLETED if failed == 0 else DownloadBatchStatus.FAILED, f"Download all finished · {completed} completed · {failed} failed · {skipped} skipped", completed, failed, skipped, tuple(results))
+    outcome = "Stopped, the rest stay queued" if stopped else "Download all finished"
+    return DownloadAllResult(DownloadBatchStatus.COMPLETED if failed == 0 else DownloadBatchStatus.FAILED, f"{outcome} · {completed} completed · {failed} failed · {skipped} skipped", completed, failed, skipped, tuple(results))
 
 
 def _verified_retry_file(entry: Any) -> bool:
@@ -1038,7 +1074,7 @@ def execute_selected_download(
         # This closes the same-process double-submit race without changing the
         # durable job schema or runner semantics.
         with _EXECUTION_CLAIM_LOCK:
-            if plan.reference in _ACTIVE_EXECUTIONS:
+            if _execution_key(plan) in _ACTIVE_EXECUTIONS:
                 return _execution_failure(DownloadExecutionStatus.ALREADY_RUNNING, "This song is already downloading or processing.")
             job = store.get(plan.job_id)
             if job is None or plan.item_index < 0 or plan.item_index >= len(job.items):
@@ -1063,7 +1099,7 @@ def execute_selected_download(
             entry.failure_stage = None
             job.touch()
             _save_entry(store, job, plan.item_index)
-            _ACTIVE_EXECUTIONS.add(plan.reference)
+            _ACTIVE_EXECUTIONS.add(_execution_key(plan))
         if progress:
             progress(DownloadProgress(plan.reference, DownloadExecutionStatus.DOWNLOADING, message="Downloading…"))
 
@@ -1102,18 +1138,19 @@ def execute_selected_download(
         )
         authoritative = store.get(plan.job_id)
     except PermissionError:
-        with _EXECUTION_CLAIM_LOCK: _ACTIVE_EXECUTIONS.discard(plan.reference)
+        with _EXECUTION_CLAIM_LOCK: _ACTIVE_EXECUTIONS.discard(_execution_key(plan))
         return _execution_failure(DownloadExecutionStatus.STORE_FAILED, "Unable to update the download queue: permission denied.")
     except (JobStoreError, OSError) as exc:
-        with _EXECUTION_CLAIM_LOCK: _ACTIVE_EXECUTIONS.discard(plan.reference)
+        with _EXECUTION_CLAIM_LOCK: _ACTIVE_EXECUTIONS.discard(_execution_key(plan))
         return _execution_failure(DownloadExecutionStatus.STORE_FAILED, f"Unable to update the download queue: {exc}")
     except Exception as exc:
-        with _EXECUTION_CLAIM_LOCK: _ACTIVE_EXECUTIONS.discard(plan.reference)
+        with _EXECUTION_CLAIM_LOCK: _ACTIVE_EXECUTIONS.discard(_execution_key(plan))
         error = str(exc) or type(exc).__name__
         try:
             interrupted = store.get(plan.job_id)
-            if interrupted is not None and plan.item_index < len(interrupted.items):
-                failed_entry = interrupted.items[plan.item_index]
+            failed_index = _find_planned_index(interrupted, plan)
+            if interrupted is not None and failed_index is not None:
+                failed_entry = interrupted.items[failed_index]
                 if failed_entry.state not in {
                     AcquisitionState.COMPLETE,
                     AcquisitionState.SKIPPED,
@@ -1123,7 +1160,7 @@ def execute_selected_download(
                     failed_entry.error = error
                     failed_entry.failure_stage = AcquisitionFailureStage.TRANSPORT
                     interrupted.touch()
-                    _save_entry(store, interrupted, plan.item_index)
+                    _save_entry(store, interrupted, failed_index)
         except Exception:
             pass
         return DownloadExecutionResult(
@@ -1134,9 +1171,10 @@ def execute_selected_download(
         )
 
     try:
-        if authoritative is None or plan.item_index >= len(authoritative.items):
+        final_index = _find_planned_index(authoritative, plan)
+        if authoritative is None or final_index is None:
             return _execution_failure(DownloadExecutionStatus.NOT_FOUND, "The queue record disappeared after execution.")
-        final_entry = authoritative.items[plan.item_index]
+        final_entry = authoritative.items[final_index]
         if final_entry.state in {AcquisitionState.COMPLETE, AcquisitionState.SKIPPED}:
             message = (f"{plan.title} was already present and left the active queue." if final_entry.state is AcquisitionState.SKIPPED else f"{plan.title} finished downloading.")
             return DownloadExecutionResult(DownloadExecutionStatus.COMPLETED, message, plan=plan)
@@ -1151,7 +1189,7 @@ def execute_selected_download(
         return DownloadExecutionResult(DownloadExecutionStatus.FAILED, stage, plan=plan, failure_stage=stage, error=final_entry.error or "The selected download did not complete.")
     finally:
         with _EXECUTION_CLAIM_LOCK:
-            _ACTIVE_EXECUTIONS.discard(plan.reference)
+            _ACTIVE_EXECUTIONS.discard(_execution_key(plan))
 
 
 def execute_selected_retry(
@@ -1167,7 +1205,7 @@ def execute_selected_retry(
     progress: ExecutionProgressCallback | None = None,
 ) -> DownloadRetryResult:
     with _EXECUTION_CLAIM_LOCK:
-        if plan.reference in _ACTIVE_EXECUTIONS:
+        if _execution_key(plan) in _ACTIVE_EXECUTIONS:
             return DownloadRetryResult(DownloadRetryStatus.ALREADY_RUNNING, "This song is already downloading or processing.", plan=plan)
         try:
             store = store_factory(Path(jobs_path)); job = store.get(plan.job_id)
@@ -1182,7 +1220,7 @@ def execute_selected_retry(
             return DownloadRetryResult(DownloadRetryStatus.NOT_FOUND, "The selected queue item changed before retry could start.", plan=plan)
         if entry.state is not AcquisitionState.FAILED:
             return DownloadRetryResult(DownloadRetryStatus.ALREADY_RUNNING, "This song is no longer failed and cannot be retried here.", plan=plan)
-        _ACTIVE_EXECUTIONS.add(plan.reference)
+        _ACTIVE_EXECUTIONS.add(_execution_key(plan))
     try:
         def report(index: int, total: int, written: int, remote_total: int | None) -> None:
             if progress:
@@ -1197,7 +1235,8 @@ def execute_selected_retry(
             )
         runner(job, store, policy=DownloadPolicy(), progress=report, postprocess=postprocess, item_indexes={plan.item_index})
         authoritative = store.get(plan.job_id)
-        final = authoritative.items[plan.item_index] if authoritative is not None and plan.item_index < len(authoritative.items) else None
+        final_index = _find_planned_index(authoritative, plan)
+        final = authoritative.items[final_index] if authoritative is not None and final_index is not None else None
         if final is not None and final.state in {AcquisitionState.COMPLETE, AcquisitionState.SKIPPED}:
             return DownloadRetryResult(DownloadRetryStatus.COMPLETED, f"{plan.title} finished successfully.", plan=plan)
         error = final.error if final is not None else "The queue record disappeared after retry."
@@ -1205,4 +1244,4 @@ def execute_selected_retry(
     except Exception as exc:
         return DownloadRetryResult(DownloadRetryStatus.FAILED, "Retry failed", plan=plan, error=str(exc) or type(exc).__name__)
     finally:
-        with _EXECUTION_CLAIM_LOCK: _ACTIVE_EXECUTIONS.discard(plan.reference)
+        with _EXECUTION_CLAIM_LOCK: _ACTIVE_EXECUTIONS.discard(_execution_key(plan))

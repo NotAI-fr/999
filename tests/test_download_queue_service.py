@@ -1,3 +1,4 @@
+import pytest
 from pathlib import Path
 
 from juice_lyrics.acquisition.jobs import JobStore
@@ -556,3 +557,73 @@ def test_unexpected_runner_failure_is_persisted_and_exact_destination_is_recheck
     assert authoritative is not None
     assert authoritative.items[1].state is AcquisitionState.FAILED
     assert authoritative.items[1].failure_stage is AcquisitionFailureStage.TRANSPORT
+
+
+def _real_queue(tmp_path, monkeypatch, count, during=None):
+    """A queue whose fake downloads write a file; ``during`` runs inside song S2."""
+
+    from juice_lyrics.acquisition import runner
+    from juice_lyrics.acquisition.jobs import JobStore
+    from juice_lyrics.acquisition.models import AcquisitionItem, AcquisitionResult, AcquisitionState
+
+    path = tmp_path / "jobs.json"
+    items = [
+        AcquisitionItem(identifier=str(i), title=f"S{i}", url="https://example.invalid/x", destination=tmp_path / f"S{i}.mp3")
+        for i in range(count)
+    ]
+    job = JobStore(path).create(items)
+    downloaded = []
+
+    def download(item, policy=None, *, progress=None):
+        downloaded.append(item.title)
+        item.destination.write_bytes(b"audio")
+        if during is not None and item.title == "S2":
+            during(path, job.job_id)
+        return AcquisitionResult(item=item, state=AcquisitionState.COMPLETE, destination=item.destination, bytes_written=5)
+
+    monkeypatch.setattr(runner, "download_to", download)
+    return path, downloaded
+
+
+@pytest.mark.parametrize("change", ["clear history", "remove"])
+def test_queue_changes_during_download_all_do_not_mix_up_songs(tmp_path, monkeypatch, change):
+    from juice_lyrics.config.settings import Settings
+    from juice_lyrics.services import download_queue as queue
+
+    def during(path, job_id):
+        if change == "clear history":
+            assert queue.clear_completed_history(jobs_path=path).removed_count == 2
+            blocked = queue.remove_queue_item(f"{job_id}:0", jobs_path=path)
+            assert blocked.status is queue.QueueMutationStatus.ACTIVE
+        else:
+            assert queue.remove_queue_item(f"{job_id}:3", jobs_path=path).removed_count == 1
+
+    path, downloaded = _real_queue(tmp_path, monkeypatch, 6, during)
+    settings = Settings(music_dir=tmp_path)
+    result = queue.execute_download_all(
+        settings, queue.plan_download_all(settings, jobs_path=path), jobs_path=path, integration=lambda *a, **k: None
+    )
+
+    expected = [f"S{i}" for i in range(6) if change == "clear history" or i != 3]
+    assert downloaded == expected
+    assert (result.completed_count, result.failed_count, result.skipped_count) == (len(expected), 0, 6 - len(expected))
+    assert not queue._ACTIVE_EXECUTIONS
+
+
+def test_download_all_stops_between_songs_and_keeps_the_rest(tmp_path, monkeypatch):
+    from juice_lyrics.config.settings import Settings
+    from juice_lyrics.services import download_queue as queue
+
+    path, downloaded = _real_queue(tmp_path, monkeypatch, 4)
+    settings = Settings(music_dir=tmp_path)
+    result = queue.execute_download_all(
+        settings,
+        queue.plan_download_all(settings, jobs_path=path),
+        jobs_path=path,
+        integration=lambda *a, **k: None,
+        should_stop=lambda: len(downloaded) >= 2,
+    )
+
+    assert downloaded == ["S0", "S1"]
+    assert "Stopped" in result.message
+    assert len(queue.plan_download_all(settings, jobs_path=path).eligible) == 2
