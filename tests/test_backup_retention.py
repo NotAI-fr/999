@@ -63,6 +63,27 @@ def test_backup_roots_are_unique_within_the_same_second(tmp_path, monkeypatch):
     assert len({first, second, third}) == 3
 
 
+def test_restore_brings_back_lrc_files_with_the_audio(tmp_path):
+    music = tmp_path / "music"
+    (music / "Era").mkdir(parents=True)
+    audio, lrc = music / "Era" / "Song.mp3", music / "Era" / "Song.lrc"
+    audio.write_bytes(b"old audio")
+    lrc.write_text("[00:01.00] old", encoding="utf-8")
+    root = tmp_path / "backups" / "one"
+    manager.backup_file(audio, root, music)
+    manager.backup_file(lrc, root, music)
+    manager.write_manifest(root, [{"file": str(audio)}])
+    audio.write_bytes(b"new audio")
+    lrc.write_text("[00:01.00] new", encoding="utf-8")
+
+    record = manager.list_backups(tmp_path / "backups")[0]
+    assert (record.file_count, record.lrc_count) == (1, 1)
+    assert manager.restore_backup(root, music) == 1
+
+    assert audio.read_bytes() == b"old audio"
+    assert lrc.read_text(encoding="utf-8") == "[00:01.00] old"
+
+
 @pytest.mark.parametrize("count", [9, 10])
 def test_retention_does_nothing_at_or_below_limit(tmp_path, count):
     backup_dir = tmp_path / "backups"

@@ -27,6 +27,12 @@ def _backup_audio_files(root: Path) -> tuple[Path, ...]:
     )
 
 
+def _backup_lrc_files(root: Path) -> tuple[Path, ...]:
+    return tuple(
+        path for path in root.rglob("*") if path.is_file() and path.suffix.casefold() == ".lrc"
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class BackupRecord:
     """A completed backup with an authoritative manifest timestamp."""
@@ -40,6 +46,16 @@ class BackupRecord:
 
         try:
             return len(_backup_audio_files(self.path))
+        except OSError:
+            return 0
+
+
+    @property
+    def lrc_count(self) -> int:
+        """Number of ``.lrc`` lyric files saved next to that audio."""
+
+        try:
+            return len(_backup_lrc_files(self.path))
         except OSError:
             return 0
 
@@ -193,9 +209,13 @@ def write_manifest(root: Path, entries: list[dict[str, Any]]) -> None:
 
 
 def restore_backup(root: Path, base: Path) -> int:
+    """Put back the saved audio and its ``.lrc`` files; return the audio count."""
+
     restored = 0
     for source in _backup_audio_files(root):
         destination = base / source.relative_to(root)
         restore_file(source, destination)
         restored += 1
+    for source in _backup_lrc_files(root):
+        restore_file(source, base / source.relative_to(root))
     return restored

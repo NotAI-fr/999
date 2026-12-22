@@ -714,8 +714,9 @@ def command_restore(args: argparse.Namespace, settings: Settings, use_color: boo
             print("Non-interactive mode: use --yes to confirm restore."); return 2
         if input("Restore this backup? [y/N] ").strip().lower() not in {"y", "yes"}:
             print("Cancelled."); return 0
+    lrc_count = sum(1 for path in root.rglob("*") if path.is_file() and path.suffix.casefold() == ".lrc")
     count = restore_backup(root, settings.music_dir)
-    print(f"Restored {count} audio file(s).")
+    print(f"Restored {count} audio file(s) and {lrc_count} .lrc file(s).")
     return 0
 
 

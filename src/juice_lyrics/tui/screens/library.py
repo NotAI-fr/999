@@ -830,6 +830,11 @@ class MaintenanceDialog(ModalScreen[LibrarySyncPlan | None]):
             self.dismiss(self.plan)
 
 
+def _lrc_note(record: BackupRecord) -> str:
+    count = record.lrc_count
+    return f" and {count} .lrc file{'s' if count != 1 else ''}" if count else ""
+
+
 class BackupBrowser(ModalScreen[BackupRecord | None]):
     """Read-only valid backup browser; choosing Restore returns a record."""
 
@@ -878,7 +883,7 @@ class RestoreDialog(ModalScreen[BackupRecord | None]):
         with Container(id="library-dialog"):
             yield Static("Restore backup?", id="library-dialog-title")
             yield Static(
-                f"This will replace {self.record.file_count} current audio file{'s' if self.record.file_count != 1 else ''}\nwith copies from the selected backup.",
+                f"This will replace {self.record.file_count} current audio file{'s' if self.record.file_count != 1 else ''}{_lrc_note(self.record)}\nwith copies from the selected backup.",
                 id="library-dialog-body", markup=False,
             )
             with Grid(id="library-dialog-actions"):
@@ -1112,6 +1117,7 @@ class LibraryScreen(HubScreen):
         self._execution_worker: Worker[ExecutionOutcome] | None = None
         self._backup_worker: Worker[BackupOutcome] | None = None
         self._restore_worker: Worker[tuple[int | None, str | None]] | None = None
+        self._restore_lrc_note = ""
         self._rmpc_worker: Worker[tuple[SettingsSnapshot | None, str | None]] | None = None
         self._rmpc_setup_worker: Worker[tuple[Path | None, str | None]] | None = None
         self._snapshot_action = "scan"
@@ -1954,6 +1960,7 @@ class LibraryScreen(HubScreen):
             self._set_status("Restore cancelled. No files were changed.")
             return
         self._set_status("Restoring backup…")
+        self._restore_lrc_note = _lrc_note(record)
         self._restore_worker = self._restore(record)
 
     @work(thread=True, exclusive=True, group="library-restore", exit_on_error=False)
@@ -1969,7 +1976,7 @@ class LibraryScreen(HubScreen):
             self._set_status(f"Restore failed safely: {error or 'Unknown error'}", error=True)
             return
         self._completion_message = (
-            f"Restored {count} audio file{'s' if count != 1 else ''}.",
+            f"Restored {count} audio file{'s' if count != 1 else ''}{self._restore_lrc_note}.",
             False,
         )
         self.snapshot = None
