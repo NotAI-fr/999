@@ -20,7 +20,8 @@ from ..library.media import (
 )
 from ..lyrics.engine import parse_synced_lyrics, verify_file
 from ..lyrics.sidecar import sidecar_lrc_path
-from ..state import file_fingerprint, resolve_state_entry, sha256_file
+from ..state import file_fingerprint, resolve_state_entry
+from .hash_cache import HashCache
 from .manual_identity import is_identity_locked
 
 LyricsVerifier = Callable[[Path], tuple[bool, str]]
@@ -241,7 +242,7 @@ def get_library_snapshot(
     state_file: Path = STATE_FILE,
     verifier: LyricsVerifier = verify_file,
     duration_reader: DurationReader = local_duration,
-    hasher: Callable[[Path], str] = sha256_file,
+    hasher: Callable[[Path], str] | None = None,
     metadata_reader: Callable[[Path], AudioMetadata] = read_tagged_metadata,
     previous_snapshot: LibrarySnapshot | None = None,
 ) -> LibrarySnapshot:
@@ -256,6 +257,8 @@ def get_library_snapshot(
             (f"Music directory does not exist: {library_path}",),
         )
 
+    hash_cache = HashCache() if hasher is None else None
+    hasher = hasher or hash_cache
     state, warnings = _read_state_snapshot(Path(state_file))
     try:
         state_signature = hashlib.sha256(Path(state_file).read_bytes()).hexdigest()
@@ -468,6 +471,8 @@ def get_library_snapshot(
                 state_entry_signature=entry_signature,
             )
         )
+    if hash_cache is not None:
+        hash_cache.save()
     return LibrarySnapshot(library_path, True, tuple(tracks), warnings, state_signature)
 
 
@@ -487,6 +492,7 @@ def get_library_status(
     if not isinstance(state_files, dict):
         state_files = {}
 
+    hasher = HashCache()
     synced = plain = missing = new_or_changed = lrc = 0
     relative_paths = tuple(path.relative_to(library_path) for path in files)
     for path in files:
@@ -501,7 +507,7 @@ def get_library_status(
 
         relative = str(path.relative_to(library_path))
         _, entry = resolve_state_entry(state_files, Path(relative), relative_paths)
-        if not isinstance(entry, dict) or entry.get("sha256") != sha256_file(path):
+        if not isinstance(entry, dict) or entry.get("sha256") != hasher(path):
             new_or_changed += 1
         adjacent_lrc = sidecar_lrc_path(path)
         if adjacent_lrc.is_file() and _has_timed_lrc(adjacent_lrc)[0] and (
@@ -509,6 +515,7 @@ def get_library_status(
         ):
             lrc += 1
 
+    hasher.save()
     backup_count = len(list_backups(Path(backup_dir)))
     return LibraryStatus(
         library_path=library_path,

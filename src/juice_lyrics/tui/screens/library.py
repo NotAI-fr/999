@@ -26,6 +26,7 @@ from ...services.library_status import (
     LibraryStateStatus,
     LibraryTrack,
 )
+from ...services.hash_cache import forget_hashes
 from ...services.library_identity import IdentityBackfillResult
 from ...services.library_index_sync import LibraryIndexSyncResult
 from ...services.lyrics_search import (
@@ -1238,6 +1239,8 @@ class LibraryScreen(HubScreen):
     @work(thread=True, exclusive=True, group="library-snapshot", exit_on_error=False)
     def _load_snapshot(self) -> SnapshotOutcome:
         try:
+            if self._snapshot_action == "verify":
+                forget_hashes()  # Verify always reads every file in full.
             return SnapshotOutcome(self._snapshot_provider(self.settings))
         except Exception as exc:
             return SnapshotOutcome(error=str(exc) or type(exc).__name__)
