@@ -1198,6 +1198,7 @@ class JuiceLyricsApp(App[None]):
         self.settings_snapshot_provider = settings_snapshot_provider
         self.catalogue_stats_provider = catalogue_stats_provider
         self.cover_art_provider = cover_art_provider
+        self._quit_after_download = False
 
     def on_mount(self) -> None:
         self.install_screen(
@@ -1278,7 +1279,24 @@ class JuiceLyricsApp(App[None]):
         self.switch_screen(section)
 
     def action_quit(self) -> None:
-        if not isinstance(self.screen, ModalScreen):
+        if isinstance(self.screen, ModalScreen):
+            return
+        downloads = self.get_screen("downloads")
+        if self._quit_after_download or not getattr(downloads, "downloading", False):
+            self.exit()
+            return
+        # The download thread outlives the window, so quitting at once would
+        # leave the terminal hanging until the whole queue had finished.
+        self._quit_after_download = True
+        downloads.stop_after_current()
+        self.notify(
+            "Finishing the current song, then closing. The rest stay queued. "
+            "Press q again to close the window now.",
+            timeout=30,
+        )
+
+    def download_finished(self) -> None:
+        if self._quit_after_download:
             self.exit()
 
     def invalidate_download_queue(self) -> None:
