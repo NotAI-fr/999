@@ -6,7 +6,8 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
-from urllib.error import HTTPError, URLError
+from http.client import HTTPException
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from .models import AcquisitionFailureStage, AcquisitionItem, AcquisitionResult, AcquisitionState
@@ -197,7 +198,7 @@ def download_to(
                 break
             time.sleep(policy.retry_delay * (2 ** attempt))
 
-        except (URLError, OSError, RuntimeError) as exc:
+        except (OSError, HTTPException, RuntimeError) as exc:
             last_error = exc
             if attempt >= policy.retries:
                 break
