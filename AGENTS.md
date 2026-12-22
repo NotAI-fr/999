@@ -13,8 +13,8 @@ the other `docs/` files for architecture, decisions, and user behavior.
 - XDG storage namespace: `999`. Legacy `juice-lyrics` folders are adopted by
   an in-place rename plus symlink in `config.settings.storage_dir`; never
   duplicate or copy user data, and keep that fallback working.
-- Current beta release: `2.0.0b3` / tag `v2.0.0b3`
-- Previous fallback releases: `2.0.0b2` and `2.0.0b1`
+- Current beta release: `2.0.0b4` / tag `v2.0.0b4`
+- Previous fallback releases: `2.0.0b3`, `2.0.0b2` and `2.0.0b1`
 - Active development branch: `main`
 - Purpose: a Linux CLI/TUI for a local Juice WRLD library, catalogue browsing,
   safe lyric maintenance, downloads, backups, and optional rmpc integration.

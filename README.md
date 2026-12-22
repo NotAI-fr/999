@@ -13,14 +13,19 @@ local Juice WRLD music library.
 Requires Linux, Python 3.11 or newer, and
 [`pipx`](https://pipx.pypa.io/) on your `PATH`.
 
-### Recommended: GitHub Release v2.0.0b3
+### Recommended: GitHub Release v2.0.0b4
 
-GitHub Releases are the recommended version for normal users. Install the
-latest prerelease directly by its immutable tag; you do not need to clone the
-repository:
+If you installed 999 before v2.0.0b4, remove the old install once. It used the
+name `juice-wrld-lyrics`. Your settings, library data and backups are kept:
 
 ```bash
-pipx install --force "git+https://github.com/NotAI-fr/999.git@v2.0.0b3"
+pipx uninstall juice-wrld-lyrics
+```
+
+Then install the latest release; you do not need to clone the repository:
+
+```bash
+pipx install --force "git+https://github.com/NotAI-fr/999.git@v2.0.0b4"
 ```
 
 Check the install, then launch 999:
@@ -31,32 +36,14 @@ Check the install, then launch 999:
 999
 ```
 
-### Earlier fallback releases: v2.0.0b2 and v2.0.0b1
+### Earlier releases
 
-If you need an earlier build, both published releases remain available:
-
-```bash
-pipx install --force "git+https://github.com/NotAI-fr/999.git@v2.0.0b2"
-```
-
-Or use the older fallback:
+To go back to `v2.0.0b3`, `v2.0.0b2` or `v2.0.0b1`, remove the current install
+first, because those versions use the old name:
 
 ```bash
-pipx install --force "git+https://github.com/NotAI-fr/999.git@v2.0.0b1"
-```
-
-Use `pipx install --force` with either command to switch between versions.
-Some pipx versions that use the `uv` backend do not replace an existing Git
-tag install in place. If pipx reports that it cannot switch, run
-`pipx uninstall 999` (or `pipx uninstall juice-wrld-lyrics` for v2.0.0b3 and
-earlier, which still used the old name), then install the other tag command.
-If you installed 999 back when it was called `juice-wrld-lyrics`, remove that
-install once before installing a current build (your settings, library data
-and backups are kept):
-
-```bash
-pipx uninstall juice-wrld-lyrics
-pipx install "git+https://github.com/NotAI-fr/999.git"
+pipx uninstall 999
+pipx install "git+https://github.com/NotAI-fr/999.git@v2.0.0b3"
 ```
 
 For the newest unreleased code, install the moving `main` branch instead:
@@ -86,9 +73,6 @@ Search Lyrics** and type part of the lyric. 999 searches embedded MP3, FLAC,
 and M4A lyrics plus adjacent plain or timed `.lrc` files; timed matches can
 show their real timestamp. Search is local, offline, and does not rescan media
 as you type.
-
-Lyrics Search arrived in `v2.0.0b2` and is included in `v2.0.0b3`; it is
-**not** included in the older `v2.0.0b1` fallback release.
 
 **Browse and Catalogue Search** — Search and filter the Juice WRLD catalogue,
 inspect recording details, and connect local files with the correct catalogue
@@ -260,8 +244,8 @@ To create a report you can inspect before sharing:
 999 doctor --save-report ./999-support.json
 ```
 
-If the current beta is not working for you, install `v2.0.0b2` or `v2.0.0b1`
-using the fallback commands in [Quick Install](#earlier-fallback-releases-v200b2-and-v200b1).
+If the current beta is not working for you, go back to `v2.0.0b3`
+using the commands in [Earlier releases](#earlier-releases).
 
 Current limitations:
 

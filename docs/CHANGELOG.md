@@ -6,6 +6,42 @@ published.
 
 ## [Unreleased]
 
+## [2.0.0b4] - 2026-12-22
+
+Before installing this version, run `pipx uninstall juice-wrld-lyrics` once.
+
+### Fixed
+
+- Retrying a download whose lyrics request failed now fetches the lyrics
+  instead of finishing without them.
+- Downloads no longer push out library backups. Each kind keeps its newest 10,
+  and `999 restore` picks the latest library backup by default.
+- Restoring a backup also restores the `.lrc` files in it.
+- Owning a song no longer blocks its remix, demo or other bracketed version.
+- Quitting during a batch waits only for the current song. `s` stops the queue
+  after the current song.
+- Changing the queue during a batch no longer mixes up songs, and `d`/`t`
+  cannot start a second download alongside it.
+- A damaged state file is kept as a copy instead of being overwritten, and
+  Doctor reports it.
+- Lyric Updates stays open while it is writing.
+- A connection that drops mid-answer is retried.
+
+### Changed
+
+- Start-up no longer re-reads every unchanged song in the library.
+- `.lrc` files are written even when rmpc is not installed; `--no-rmpc` turns
+  them off.
+- `sync`, `setup` and `embed` share one engine.
+- Removed unused dialogs and helpers.
+
+### Lyric Updates and settings
+
+- Added Lyric Updates (Library → `n`, or `999 lyrics-updates`), which finds
+  corrected or new lyrics for the whole library and backs up before writing.
+- Word-for-word lyrics are reduced to line timing unless `word_lyrics = "word"`.
+- `config.toml` is created on first start with every option explained.
+
 ### Naming
 
 - Removed the remaining juice-wrld-lyrics naming. The pipx/pip distribution is
@@ -26,8 +62,7 @@ published.
   session entries whose own audio is unavailable. CLI:
   `999 acquire sessions QUERY [--index N] [--files | --all]`.
 - Session edits get embedded lyrics and an `.lrc` sidecar like normal songs.
-  Files are saved under `<library>/Session Edits/<era>/` and
-  `<library>/Studio Sessions/<era>/`.
+  Files are saved in the normal download folder.
 - Session edits and songs no longer count as duplicates of each other, and a
   file size reported by the site lifts the 1 GB download cap for that file.
 
@@ -197,5 +232,6 @@ This is the first beta release of the redesigned `999` product.
 
 [2.0.0b2]: https://github.com/NotAI-fr/999/releases/tag/v2.0.0b2
 [2.0.0b1]: https://github.com/NotAI-fr/999/releases/tag/v2.0.0b1
+[2.0.0b4]: https://github.com/NotAI-fr/999/releases/tag/v2.0.0b4
 [2.0.0b3]: https://github.com/NotAI-fr/999/releases/tag/v2.0.0b3
 [1.4.0]: https://github.com/NotAI-fr/999/releases/tag/v1.4.0-backend-complete

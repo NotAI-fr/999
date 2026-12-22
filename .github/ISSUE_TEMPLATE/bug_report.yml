@@ -13,7 +13,7 @@ body:
     attributes:
       label: 999 version
       description: Paste the output of `999 --version`.
-      placeholder: 999 2.0.0b1
+      placeholder: 999 2.0.0b4
     validations:
       required: true
   - type: input

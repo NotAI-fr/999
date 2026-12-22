@@ -103,7 +103,7 @@ Sync keeps unchanged tracks fast and checks eligible unknown tracks against
 the catalogue. Only confident identities are saved. A catalogue outage does
 not erase trusted choices or make local Library functions unavailable.
 
-### Search local lyrics (2.0.0b2)
+### Search local lyrics
 
 Press `f` in Library and type remembered words or a
 phrase. Results update as you type. Use ↑/↓ to choose a track, Enter to return
@@ -120,8 +120,7 @@ The first search lazily refreshes a rebuildable cache. Later openings reuse
 unchanged tracks; changed audio or LRC files are re-read individually and
 removed tracks disappear. Typing never rescans media. Search makes no catalogue
 or API request and does not run Sync or modify audio, lyrics, state, backups,
-downloads, or rmpc configuration. This feature is included in `v2.0.0b2`; it
-is not part of the previous `v2.0.0b1` fallback.
+downloads, or rmpc configuration.
 
 Missing Library loads cached/paginated catalogue data in the background. It
 uses stable catalogue IDs only: duplicate titles and live, remix, session,
