@@ -1416,3 +1416,22 @@ def test_job_store_concurrent_writers_do_not_lose_jobs(tmp_path):
 
     stored_ids = {item.job_id for item in store.list()}
     assert set(created) <= stored_ids
+
+
+@pytest.mark.parametrize(
+    ("wanted", "owned", "same"),
+    [
+        ("Song (Remix)", "Song", False),
+        ("Song", "Song (Remix)", False),
+        ("Song (Instrumental)", "Song", False),
+        ("Song [Demo]", "Song", False),
+        ("Song (Remix)", "Song [Remix]", True),
+        ("Song (with Future)", "Song", True),
+    ],
+)
+def test_other_recordings_of_a_song_do_not_count_as_owned(tmp_path, wanted, owned, same):
+    (tmp_path / f"{owned}.mp3").write_bytes(b"audio")
+    item = AcquisitionItem(
+        identifier="1", title=wanted, url="https://example.invalid/x", destination=tmp_path / "hosted-name.mp3"
+    )
+    assert (find_duplicate(item) is not None) is same
