@@ -325,3 +325,28 @@ def test_cli_retry_reports_existing_file_postprocessing_path(tmp_path, monkeypat
     assert result == 0
     assert "Retrying post-processing from existing finalized file" in output
     assert "Completed: 1" in output
+
+
+def test_failed_lyric_lookup_is_retried_instead_of_skipped(tmp_path, monkeypatch):
+    """A site outage after the download must not turn the retry into a silent skip."""
+
+    item = _item(tmp_path)
+    store = JobStore(tmp_path / "jobs.json")
+    job = store.create([item], job_id="lookup")
+    downloads = []
+    monkeypatch.setattr(runner, "download_to", _complete_download(downloads))
+
+    def site_down(result):
+        raise RuntimeError("Could not reach the Juice WRLD API")
+
+    assert runner.run_job(job, store, postprocess=site_down).failed == 1
+    # Still down on the first retry: it must stay failed, not count as finished.
+    assert runner.run_job(store.get("lookup"), store, postprocess=site_down).failed == 1
+    assert "Could not reach" in store.get("lookup").items[0].error
+
+    processed = []
+    final = runner.run_job(store.get("lookup"), store, postprocess=processed.append)
+
+    assert final.completed == 1 and final.skipped == 0
+    assert len(processed) == 1
+    assert downloads == [item.destination]
