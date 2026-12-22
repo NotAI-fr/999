@@ -6,6 +6,16 @@ published.
 
 ## [Unreleased]
 
+### Fixed
+
+- The Category and Era filters in Browse no longer keep saying "Loading…" after
+  they have loaded.
+
+### Changed
+
+- The README has one install command, which installs `main`, and new
+  screenshots.
+
 ## [2.0.0b4] - 2026-12-22
 
 Before installing this version, run `pipx uninstall juice-wrld-lyrics` once.

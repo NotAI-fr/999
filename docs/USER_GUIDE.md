@@ -358,6 +358,19 @@ The audio path is authoritative; no global LRC destination is configured.
 Existing centralized LRC files are not moved automatically. Use the separate
 explicit migration utility if migration is required.
 
+## Installing an older version
+
+The [README](../README.md#install) installs the newest code. To go back to a
+published version, remove the current copy and add the version's tag:
+
+```bash
+pipx uninstall 999
+pipx install "git+https://github.com/NotAI-fr/999.git@v2.0.0b4"
+```
+
+`v2.0.0b3` and older were named `juice-wrld-lyrics`, so remove them with
+`pipx uninstall juice-wrld-lyrics` before installing a newer version again.
+
 ## Data folders and older installs
 
 999 keeps its data in the standard XDG folders:

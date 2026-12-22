@@ -217,10 +217,10 @@ class BrowseScreen(HubScreen):
                 yield BrowseSelect(list(_SEARCH_MODES), allow_blank=False, value="title", id="browse-mode")
             with Vertical(classes="browse-filter"):
                 yield Static("Category", classes="filter-label")
-                yield BrowseSelect([("Loading…", "")], allow_blank=False, id="browse-category", disabled=True)
+                yield BrowseSelect([("All", "")], allow_blank=False, id="browse-category", disabled=True)
             with Vertical(classes="browse-filter"):
                 yield Static("Era", classes="filter-label")
-                yield BrowseSelect([("Loading…", "")], allow_blank=False, id="browse-era", disabled=True)
+                yield BrowseSelect([("All", "")], allow_blank=False, id="browse-era", disabled=True)
         yield Static("Enter a title or choose at least one filter.", id="browse-status", markup=False)
         with Grid(id="browse-main"):
             with Container(classes="browse-panel", id="browse-results-panel"):

@@ -6,7 +6,7 @@ from threading import Event
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from textual.containers import VerticalScroll
-from textual.widgets import Input, Select
+from textual.widgets import Input, Select, Static
 
 from juice_lyrics.config.settings import Settings
 from juice_lyrics.services import LibraryStatus, QueueSnapshot
@@ -249,6 +249,19 @@ def test_filter_only_searches_forward_category_era_and_both_from_filter_fields(t
             assert calls[-1] == ("", {"category": "unreleased", "era": "DRFL", "page": 1, "page_size": 50, "refresh": False})
             assert "Filtered Song" in _text(app, "#browse-results")
             assert "Filters: category=unreleased, era=DRFL" in _text(app, "#browse-status")
+
+    asyncio.run(scenario())
+
+
+def test_filter_boxes_show_all_once_the_options_have_loaded(tmp_path):
+    async def scenario():
+        app = _app(tmp_path, search=lambda *args, **kwargs: ())
+        async with app.run_test() as pilot:
+            await _open_browse(app, pilot)
+            for selector in ("#browse-category", "#browse-era"):
+                field = app.query_one(selector, Select)
+                assert not field.disabled
+                assert "'All'" in str(field.query_one("#label", Static).render())
 
     asyncio.run(scenario())
 
