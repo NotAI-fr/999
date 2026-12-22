@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Sequence
 
+from ..library.matching import named_variants
 from .models import AcquisitionItem
 
 # Only real audio files count as "already have it". Without this a leftover
@@ -90,6 +91,10 @@ def _title_matches(item: AcquisitionItem, path: Path) -> bool:
     wanted = _normalize_title(item.title)
     candidate = _normalize_title(path.stem)
     if not wanted or wanted != candidate:
+        return False
+    # _normalize_title drops bracketed tags, so compare words like remix, demo
+    # or instrumental separately: those are different recordings.
+    if named_variants(item.title) != named_variants(path.stem):
         return False
     if _session_variant(item.title) != _session_variant(path.stem):
         return False
