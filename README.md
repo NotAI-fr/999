@@ -181,9 +181,7 @@ linked yet:
 - `dashboard.png` — overview and library health;
 - `browse-search.png` — catalogue browsing and search;
 - `library-health.png` — local collection status;
-- `issues.png` — combined follow-ups;
 - `downloads-queue.png` — explicit download queue;
-- `metadata-repair-preview.png` — review before applying a repair;
 - `lyrics-search.png` — offline lyric phrase search and timed results.
 
 Lyrics Search will be featured prominently when the real captures are added.

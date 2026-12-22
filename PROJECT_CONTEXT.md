@@ -37,7 +37,7 @@ The core download journey is:
 Browse → Add → Downloads → Download queue → Done
 ```
 
-The normal local-library action is Library → `s` → **Sync Library**.
+The normal local-library action is Library → `r` → **Refresh Library**.
 
 ```text
 common safe routine work → automatic/simple

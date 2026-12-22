@@ -1,8 +1,8 @@
 # 999 agent handoff
 
-Start with [docs/PROJECT_STATE.md](docs/PROJECT_STATE.md). It is the canonical
-current-state handoff. Use `PROJECT_CONTEXT.md` for durable product context and
-the other `docs/` files for architecture, decisions, workflows, and UI detail.
+Start with [docs/PROJECT_STATE.md](docs/PROJECT_STATE.md). It is the current
+state of the app. Use `PROJECT_CONTEXT.md` for durable product context and
+the other `docs/` files for architecture, decisions, and user behavior.
 
 ## Identity and purpose
 
@@ -33,8 +33,7 @@ the other `docs/` files for architecture, decisions, workflows, and UI detail.
 - Wrong confident catalogue matches are worse than `Unknown`. Do not weaken
   matcher thresholds, version/variant safeguards, duration rules, or ambiguity
   handling without a reproduced generic bug and regression tests.
-- Automatic Sync, backfill, refresh, cache changes, and ordinary identity
-  rebuilds must not overwrite a valid file-bound manual identity lock.
+- Automatic Sync, backfill, refresh, and cache changes must not overwrite a valid file-bound manual identity lock.
 - Preserve downloader destination checks, `.part` handling, response/content
   validation, checksums, resume safety, and atomic finalization.
 - Do not make normal Sync modify audio, lyrics, backups, downloads, or rmpc
@@ -99,7 +98,7 @@ media the user already has.
 
 ## Roadmap discipline
 
-The current roadmap is in `docs/PROJECT_STATE.md` and `docs/ROADMAP.md`. Keep
+The current roadmap is in `docs/PROJECT_STATE.md`. Keep
 normal Library UX centered on search, refresh, and lyrics; keep
 repair/recovery tools secondary. After substantial milestones, update
-`docs/PROJECT_STATE.md` and any directly affected design/user documentation.
+`docs/PROJECT_STATE.md` and any directly affected user documentation.
