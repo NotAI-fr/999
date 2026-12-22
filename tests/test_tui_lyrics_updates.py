@@ -117,3 +117,50 @@ def test_s_shows_skipped_songs_with_reasons():
             assert "Purple Potion.mp3" in detail and "no site song has this file name" in detail
 
     asyncio.run(scenario())
+
+
+def test_dialog_stays_open_while_lyrics_are_being_written():
+    from threading import Event
+
+    release = Event()
+    closed: list[bool] = []
+    report = LyricsUpdateReport((_update("Alpha"),), 1, 0, 1, "per-song")
+
+    def apply(settings, chosen, progress=None):
+        release.wait(5)
+        return LyricsApplyResult(tuple(LyricsApplyItem(u.path, True, "ok") for u in chosen), None)
+
+    class Host(App):
+        def on_mount(self) -> None:
+            self.push_screen(
+                LyricsUpdatesDialog(
+                    object(),
+                    LibrarySnapshot(Path("/music"), True, ()),
+                    check_provider=lambda settings, snapshot, progress: report,
+                    apply_provider=apply,
+                ),
+                closed.append,
+            )
+
+    async def scenario():
+        app = Host()
+        async with app.run_test(size=(140, 40)) as pilot:
+            await app.screen._check_worker.wait()
+            await pilot.pause()
+            await pilot.press("y", "y")
+            await pilot.pause()
+            worker = app.screen._apply_worker
+            await pilot.press("escape", "q")
+            await pilot.pause()
+            assert closed == []
+            release.set()
+            await worker.wait()
+            await pilot.pause()
+            await pilot.press("escape")
+            await pilot.pause()
+            assert closed == [True]
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        release.set()
