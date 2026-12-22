@@ -139,10 +139,7 @@ local title/filename search and use the Status selector for Matched, Unmatched,
 Synced lyrics, Plain lyrics, No lyrics, or Needs attention. These filters operate
 on the loaded snapshot and do not contact the catalogue API or rescan files.
 Press Enter for track details in narrow terminals, Escape to return, and `r` to
-refresh the read-only snapshot. Press `s` explicitly to generate an API-backed
-sync plan. It is a preview only: no audio, state, backup, LRC, configuration, or
-rmpc changes are made. The existing API cache may be updated by that explicit
-preview. Actual library sync remains CLI-only via `999 sync`. The
+refresh the read-only snapshot. The
 scanner recursively supports MP3, FLAC, and M4A. FLAC and M4A matching reads
 native title, artist, album, and duration metadata and conservatively leaves
 tracks with missing title or artist metadata unmatched.

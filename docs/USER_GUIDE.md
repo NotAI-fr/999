@@ -34,8 +34,7 @@ directly to Downloads; adding does not start a download. In Downloads, `d`
 downloads one selected song, `t` retries a failed song, and `A` starts the
 whole queue after confirmation. Library Sync, local refresh, verification, and
 maintenance preview do not change audio or lyrics. Applying maintenance,
-restoring, rebuilding catalogue
-matches, and changing rmpc setup remain cancel-first confirmations: `y`
+restoring, and changing rmpc setup remain cancel-first confirmations: `y`
 confirms immediately, `n`/`Esc` cancels, and initial `Enter` cancels.
 
 999 writes a default config on its first start. `999 config init` writes it

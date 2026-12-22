@@ -130,13 +130,6 @@ Do not hard-code a particular user's home directory.
 
 ## State layer
 
-Catalogue identity rebuilds are explicit state-only transactions. Preview scans
-the current library without API calls or writes. Apply rematches every current
-track in memory, preserves non-identity fields, ignores stale external records,
-backs up the complete source state, and performs one atomic replacement. A
-provider-wide failure aborts; an isolated request failure preserves that
-track's prior identity.
-
 Track enough information to skip unchanged files safely.
 
 State should include a local file identity/fingerprint and enough processing information to know whether lyrics/rmpc output are current.
