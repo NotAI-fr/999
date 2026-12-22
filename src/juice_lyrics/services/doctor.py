@@ -17,6 +17,7 @@ from typing import Any
 from .. import __version__
 from ..api.client import api_get
 from ..backup.manager import list_backups
+from ..state import damaged_state_copies
 from ..config.settings import Settings
 from .settings_snapshot import _rmpc_configured
 
@@ -152,6 +153,13 @@ def _check_state(state_file: Path) -> DoctorCheck:
             "state", "Library state", DoctorStatus.WARN,
             f"State loaded, but {malformed} record(s) have an unsupported shape.",
             "Run the state maintenance preview before removing anything.",
+        )
+    damaged = damaged_state_copies(state_file)
+    if damaged:
+        return DoctorCheck(
+            "state", "Library state", DoctorStatus.WARN,
+            f"State is valid ({len(files)} record(s)), but an earlier damaged file was kept at {damaged[-1]}.",
+            "Run Library Sync to recognise songs again. Delete the damaged copy once nothing is missing.",
         )
     return DoctorCheck("state", "Library state", DoctorStatus.PASS, f"State is valid at {state_file} ({len(files)} record(s)).")
 
