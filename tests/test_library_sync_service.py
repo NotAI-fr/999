@@ -567,3 +567,20 @@ def test_cli_sync_dry_run_reports_exact_sidecar_destination(tmp_path, monkeypatc
     assert result == 0
     assert f"  - {path.with_suffix('.lrc')}" in capsys.readouterr().out
     assert not path.with_suffix(".lrc").exists()
+
+
+def test_lrc_files_are_written_without_rmpc(tmp_path, monkeypatch):
+    path = tmp_path / "Track.mp3"
+    path.write_bytes(b"original")
+    deps, _, _, lrc_calls = _dependencies(tmp_path, {"Track": _candidate()})
+    deps.embedder = lambda target, *_: target.write_bytes(b"modified") and "SYLT"
+    deps.verifier = lambda target: (True, "SYLT")
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+
+    preview = get_library_sync_preview(
+        Settings(music_dir=tmp_path), state_file=tmp_path / "state.json", dependencies=deps
+    )
+    result = execute_library_sync_preview(preview, dependencies=deps)
+
+    assert preview.tracks[0].lrc_path == path.with_suffix(".lrc")
+    assert result.lrc_files_generated == 1

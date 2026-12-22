@@ -26,6 +26,7 @@ from ...services.library_status import (
     LibraryStateStatus,
     LibraryTrack,
 )
+from ...services.hash_cache import forget_hashes
 from ...services.library_identity import IdentityBackfillResult
 from ...services.library_index_sync import LibraryIndexSyncResult
 from ...services.lyrics_search import (
@@ -830,6 +831,11 @@ class MaintenanceDialog(ModalScreen[LibrarySyncPlan | None]):
             self.dismiss(self.plan)
 
 
+def _lrc_note(record: BackupRecord) -> str:
+    count = record.lrc_count
+    return f" and {count} .lrc file{'s' if count != 1 else ''}" if count else ""
+
+
 class BackupBrowser(ModalScreen[BackupRecord | None]):
     """Read-only valid backup browser; choosing Restore returns a record."""
 
@@ -855,7 +861,7 @@ class BackupBrowser(ModalScreen[BackupRecord | None]):
         for index, record in enumerate(self.records):
             marker = ">" if index == self.index else " "
             stamp = record.created_at.astimezone().strftime("%Y-%m-%d %H:%M")
-            lines.append(f"{marker} {stamp} · {record.file_count} file{'s' if record.file_count != 1 else ''}")
+            lines.append(f"{marker} {stamp} · {record.file_count} file{'s' if record.file_count != 1 else ''}{' · download' if record.from_download else ''}")
         self.query_one("#library-dialog-body", Static).update("\n".join(lines))
 
     def on_key(self, event: Key) -> None:
@@ -878,7 +884,7 @@ class RestoreDialog(ModalScreen[BackupRecord | None]):
         with Container(id="library-dialog"):
             yield Static("Restore backup?", id="library-dialog-title")
             yield Static(
-                f"This will replace {self.record.file_count} current audio file{'s' if self.record.file_count != 1 else ''}\nwith copies from the selected backup.",
+                f"This will replace {self.record.file_count} current audio file{'s' if self.record.file_count != 1 else ''}{_lrc_note(self.record)}\nwith copies from the selected backup.",
                 id="library-dialog-body", markup=False,
             )
             with Grid(id="library-dialog-actions"):
@@ -1112,6 +1118,7 @@ class LibraryScreen(HubScreen):
         self._execution_worker: Worker[ExecutionOutcome] | None = None
         self._backup_worker: Worker[BackupOutcome] | None = None
         self._restore_worker: Worker[tuple[int | None, str | None]] | None = None
+        self._restore_lrc_note = ""
         self._rmpc_worker: Worker[tuple[SettingsSnapshot | None, str | None]] | None = None
         self._rmpc_setup_worker: Worker[tuple[Path | None, str | None]] | None = None
         self._snapshot_action = "scan"
@@ -1232,6 +1239,8 @@ class LibraryScreen(HubScreen):
     @work(thread=True, exclusive=True, group="library-snapshot", exit_on_error=False)
     def _load_snapshot(self) -> SnapshotOutcome:
         try:
+            if self._snapshot_action == "verify":
+                forget_hashes()  # Verify always reads every file in full.
             return SnapshotOutcome(self._snapshot_provider(self.settings))
         except Exception as exc:
             return SnapshotOutcome(error=str(exc) or type(exc).__name__)
@@ -1954,6 +1963,7 @@ class LibraryScreen(HubScreen):
             self._set_status("Restore cancelled. No files were changed.")
             return
         self._set_status("Restoring backup…")
+        self._restore_lrc_note = _lrc_note(record)
         self._restore_worker = self._restore(record)
 
     @work(thread=True, exclusive=True, group="library-restore", exit_on_error=False)
@@ -1969,7 +1979,7 @@ class LibraryScreen(HubScreen):
             self._set_status(f"Restore failed safely: {error or 'Unknown error'}", error=True)
             return
         self._completion_message = (
-            f"Restored {count} audio file{'s' if count != 1 else ''}.",
+            f"Restored {count} audio file{'s' if count != 1 else ''}{self._restore_lrc_note}.",
             False,
         )
         self.snapshot = None
@@ -2098,7 +2108,7 @@ def _lyrics_timestamp(milliseconds: int | None) -> str:
 
 def _track_preview_text(plan: LibrarySyncPlan | None, path: Path) -> str:
     if plan is None:
-        return "  Not generated. Press l for this song or m for the library."
+        return "  Not generated. Press l for this song."
     track = next((item for item in plan.tracks if item.path == path), None)
     if track is None:
         return "  Track was not present in the latest preview."

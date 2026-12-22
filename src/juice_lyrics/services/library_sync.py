@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import shutil
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from enum import Enum
@@ -10,7 +9,7 @@ from typing import Any
 
 from ..api.client import search_song_names
 from ..backup.manager import backup_file, make_backup_root, restore_file, write_manifest
-from ..config.settings import DEFAULT_RMPC_CONFIG, STATE_FILE, Settings
+from ..config.settings import STATE_FILE, Settings
 from ..library.matching import choose_candidate, search_title_for
 from ..library.media import MediaMetadataError, is_flac, is_m4a
 from ..library.scanner import find_mp3s
@@ -63,6 +62,7 @@ class LibrarySyncOptions:
     music_dir: Path
     dry_run: bool = False
     refresh: bool = False
+    # Write .lrc files, and tell rmpc about them when it is running.
     rmpc_enabled: bool = False
     lyrics_dir: Path | None = None
     rmpc_config_path: Path | None = None
@@ -432,7 +432,7 @@ def plan_library_sync(
 def get_library_sync_preview(
     settings: Settings,
     *,
-    rmpc_enabled: bool | None = None,
+    rmpc_enabled: bool = True,
     lyrics_dir: Path | None = None,
     state_file: Path = STATE_FILE,
     dependencies: LibrarySyncDependencies | None = None,
@@ -443,8 +443,6 @@ def get_library_sync_preview(
 ) -> LibrarySyncPlan:
     """Build a non-mutating sync plan suitable for read-only frontends."""
 
-    if rmpc_enabled is None:
-        rmpc_enabled = shutil.which("rmpc") is not None and DEFAULT_RMPC_CONFIG.exists()
     options = LibrarySyncOptions.from_settings(
         settings,
         dry_run=True,

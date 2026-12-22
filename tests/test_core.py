@@ -288,14 +288,11 @@ def test_library_setup_never_rewrites_rmpc_configuration(tmp_path, monkeypatch):
         "patch_rmpc_config",
         lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("rmpc rewritten")),
     )
-    monkeypatch.setattr(cli, "find_mp3s", lambda settings: [])
     calls = []
     monkeypatch.setattr(
         cli,
-        "embed_batch",
-        lambda settings, files, use_color, refresh, dry_run, yes, with_rmpc: (
-            calls.append((files, with_rmpc)) or 0
-        ),
+        "_run_library_sync",
+        lambda settings, use_color, **options: calls.append(options) or 0,
     )
 
     result = cli.command_setup(
@@ -305,7 +302,7 @@ def test_library_setup_never_rewrites_rmpc_configuration(tmp_path, monkeypatch):
     )
 
     assert result == 0
-    assert calls == [([], True)]
+    assert calls == [{"refresh": False, "dry_run": False, "yes": True, "with_lrc": True}]
     assert rmpc_config.read_text(encoding="utf-8") == "original rmpc configuration"
 
 

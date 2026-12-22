@@ -118,3 +118,20 @@ def test_existing_absolute_external_record_is_preserved(tmp_path):
     assert result.removed_count == 0
     assert result.backup_path is None
     assert state_file.read_bytes() == original
+
+
+@pytest.mark.parametrize("damaged", ['{"files": {"a.mp3": {"song_id"', "", "[]", '{"files": []}'])
+def test_damaged_state_is_kept_when_it_is_replaced(tmp_path, damaged):
+    from juice_lyrics.services.doctor import DoctorStatus, _check_state
+    from juice_lyrics.state import damaged_state_copies, write_state_file
+
+    path = tmp_path / "state.json"
+    path.write_text(damaged, encoding="utf-8")
+
+    write_state_file(path, {"files": {"new.mp3": {}}})
+    write_state_file(path, {"files": {"newer.mp3": {}}})
+
+    copies = damaged_state_copies(path)
+    assert [copy.read_text(encoding="utf-8") for copy in copies] == [damaged]
+    check = _check_state(path)
+    assert check.status is DoctorStatus.WARN and copies[0].name in check.detail

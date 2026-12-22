@@ -37,7 +37,6 @@ from .download_queue import (
     DownloadBatchItemResult,
     DownloadBatchProgress,
     DownloadBatchStatus,
-    QueueMutationPlan,
     QueueMutationResult,
     QueueMutationStatus,
     DownloadProgress,

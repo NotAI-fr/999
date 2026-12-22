@@ -101,18 +101,6 @@ def read_m4a_metadata(path: Path) -> AudioMetadata:
     )
 
 
-def read_audio_metadata(path: Path) -> AudioMetadata:
-    """Read common metadata from every supported local-library format."""
-
-    if is_flac(path):
-        return read_flac_metadata(path)
-    if is_m4a(path):
-        return read_m4a_metadata(path)
-    if Path(path).suffix.casefold() == ".mp3":
-        return read_mp3_metadata(path)
-    raise MediaMetadataError(f"Unsupported audio format: {path.suffix or '(none)'}")
-
-
 def read_tagged_metadata(path: Path) -> AudioMetadata:
     if is_flac(path):
         return read_flac_metadata(path)
@@ -149,9 +137,3 @@ def tagged_matching_title(path: Path) -> str:
             f"{format_name} metadata is missing {', '.join(missing)}; track left unmatched"
         )
     return metadata.title or ""
-
-
-def flac_matching_title(path: Path) -> str:
-    """Backward-compatible FLAC-specific matching helper."""
-
-    return tagged_matching_title(path)

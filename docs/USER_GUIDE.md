@@ -322,12 +322,18 @@ MP3, FLAC, and M4A metadata changes create timestamped backups under:
 ~/.local/share/999/backups/
 ```
 
+The newest 10 library backups are kept. Copies made while downloading new songs
+are kept separately (also the newest 10), so downloads never push out library
+backups.
+
 Backups can be browsed and restored from **Library → Backups**. For scripted or
-unusual recovery, restore the most recent backup with:
+unusual recovery, restore the most recent library backup with:
 
 ```bash
 999 restore
 ```
+
+Restoring puts back the audio and any `.lrc` files saved with it.
 
 ## Paths
 

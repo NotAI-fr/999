@@ -56,6 +56,7 @@ KEY_GUIDE: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
     ("Downloads", (("↑/↓ or j/k", "Select queue item"), ("Enter", "Item details"),
                    ("d", "Download selected song"), ("t", "Retry failed song"),
                    ("A", "Download entire queue (confirmation)"),
+                   ("s", "Stop after the current song"),
                    ("x", "Remove selected waiting/failed item"),
                    ("c", "Clear waiting/failed queue (confirmation)"),
                    ("H", "Clear completed history"),

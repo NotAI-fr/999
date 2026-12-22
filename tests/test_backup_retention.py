@@ -63,6 +63,27 @@ def test_backup_roots_are_unique_within_the_same_second(tmp_path, monkeypatch):
     assert len({first, second, third}) == 3
 
 
+def test_restore_brings_back_lrc_files_with_the_audio(tmp_path):
+    music = tmp_path / "music"
+    (music / "Era").mkdir(parents=True)
+    audio, lrc = music / "Era" / "Song.mp3", music / "Era" / "Song.lrc"
+    audio.write_bytes(b"old audio")
+    lrc.write_text("[00:01.00] old", encoding="utf-8")
+    root = tmp_path / "backups" / "one"
+    manager.backup_file(audio, root, music)
+    manager.backup_file(lrc, root, music)
+    manager.write_manifest(root, [{"file": str(audio)}])
+    audio.write_bytes(b"new audio")
+    lrc.write_text("[00:01.00] new", encoding="utf-8")
+
+    record = manager.list_backups(tmp_path / "backups")[0]
+    assert (record.file_count, record.lrc_count) == (1, 1)
+    assert manager.restore_backup(root, music) == 1
+
+    assert audio.read_bytes() == b"old audio"
+    assert lrc.read_text(encoding="utf-8") == "[00:01.00] old"
+
+
 @pytest.mark.parametrize("count", [9, 10])
 def test_retention_does_nothing_at_or_below_limit(tmp_path, count):
     backup_dir = tmp_path / "backups"
@@ -309,3 +330,40 @@ def test_completed_m4a_backup_uses_existing_retention_policy(tmp_path):
     assert result.removed == (roots[0],)
     assert len(manager.list_backups(backup_dir)) == 10
     assert newest.is_dir()
+
+
+def test_downloads_never_push_out_library_backups(tmp_path):
+    backup_dir = tmp_path / "backups"
+    library = _backup_set(backup_dir, 10)
+    entry = {"file": "New.mp3", "purpose": manager.DOWNLOAD_BACKUP_PURPOSE}
+    downloads = []
+    for index in range(12):
+        root = backup_dir / f"download-{index:02d}"
+        root.mkdir()
+        (root / "New.mp3").write_bytes(b"new")
+        manager.write_manifest(root, [entry])
+        downloads.append(root)
+
+    assert all(root.exists() for root in library)
+    assert [root.exists() for root in downloads] == [False] * 2 + [True] * 10
+    assert sum(record.from_download for record in manager.list_backups(backup_dir)) == 10
+
+
+def test_restore_command_defaults_to_library_backup_not_a_download(tmp_path, monkeypatch, capsys):
+    from argparse import Namespace
+
+    from juice_lyrics import cli
+
+    backup_dir = tmp_path / "backups"
+    _completed_backup(backup_dir, "20260101-000000", datetime(2026, 1, 1, tzinfo=timezone.utc))
+    download = backup_dir / "20260201-000000"
+    download.mkdir()
+    (download / "New.mp3").write_bytes(b"new")
+    manager.write_manifest(download, [{"file": "New.mp3", "purpose": manager.DOWNLOAD_BACKUP_PURPOSE}])
+    monkeypatch.setattr(cli, "BACKUP_DIR", backup_dir)
+    music = tmp_path / "music"
+
+    assert cli.command_restore(Namespace(backup=None, yes=True), Settings(music_dir=music), False) == 0
+
+    assert (music / "Track.mp3").exists()
+    assert not (music / "New.mp3").exists()

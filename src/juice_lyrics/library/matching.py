@@ -185,10 +185,6 @@ def album_match_kind(path: Path, candidate: dict[str, Any]) -> str | None:
     return None
 
 
-def album_matches(path: Path, candidate: dict[str, Any]) -> bool:
-    return album_match_kind(path, candidate) is not None
-
-
 def _duration_grace_allowed(
     settings: Settings,
     *,
