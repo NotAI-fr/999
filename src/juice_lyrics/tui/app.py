@@ -62,8 +62,6 @@ from .screens.dashboard import DashboardScreen
 from .screens.downloads import DownloadsScreen
 from .screens.library import (
     LibraryScreen,
-    LyricsSearchDialog,
-    ManualMatchDialog,
     MissingLibraryDialog,
 )
 from .screens.settings import SettingsScreen
@@ -495,58 +493,6 @@ class JuiceLyricsApp(App[None]):
         color: ansi_default;
     }
 
-    AddToQueueDialog {
-        align: center middle;
-        background: transparent;
-    }
-
-    #queue-confirm-dialog {
-        width: 72;
-        max-width: 92%;
-        height: auto;
-        max-height: 92%;
-        padding: 1 2;
-        border: round ansi_cyan;
-        background: transparent;
-    }
-
-    #queue-confirm-title {
-        height: 2;
-        text-style: bold;
-        color: ansi_blue;
-    }
-
-    #queue-confirm-body {
-        height: auto;
-    }
-
-    #queue-confirm-status {
-        height: 2;
-        padding-top: 1;
-    }
-
-    #queue-confirm-actions {
-        height: 2;
-        layout: grid;
-        grid-size: 2 1;
-        grid-columns: 1fr 1fr;
-    }
-
-    #queue-confirm-actions QueueDialogAction {
-        background: transparent;
-        border: none;
-        color: ansi_blue;
-        text-style: bold;
-        text-align: center;
-    }
-
-    #queue-confirm-actions QueueDialogAction:hover {
-        background: transparent;
-        text-style: bold;
-    }
-
-    DownloadSelectedDialog,
-    RetryFailedDialog,
     QueueCleanupDialog,
     DownloadAllDialog {
         align: center middle;

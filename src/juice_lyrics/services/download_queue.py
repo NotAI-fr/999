@@ -297,13 +297,6 @@ class QueueMutationStatus(str, Enum):
 
 
 @dataclass(frozen=True, slots=True)
-class QueueMutationPlan:
-    action: str
-    reference: str | None = None
-    count: int = 0
-
-
-@dataclass(frozen=True, slots=True)
 class QueueMutationResult:
     status: QueueMutationStatus
     message: str

@@ -3,7 +3,6 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any
 
 from ..config.settings import Settings
 from .catalogue import CataloguePage, CatalogueSearchResult, search_catalogue_page

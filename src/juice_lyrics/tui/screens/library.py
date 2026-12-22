@@ -2108,7 +2108,7 @@ def _lyrics_timestamp(milliseconds: int | None) -> str:
 
 def _track_preview_text(plan: LibrarySyncPlan | None, path: Path) -> str:
     if plan is None:
-        return "  Not generated. Press l for this song or m for the library."
+        return "  Not generated. Press l for this song."
     track = next((item for item in plan.tracks if item.path == path), None)
     if track is None:
         return "  Track was not present in the latest preview."

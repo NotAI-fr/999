@@ -277,7 +277,6 @@ def get_settings_snapshot(
             "Local library scanning supports MP3, FLAC, and M4A files.",
             "FLAC and M4A timing use adjacent LRC; embedded lyrics are plain text.",
             "Settings inspection remains read-only in the TUI.",
-            "Library sync execution remains CLI-only.",
             "Configuration changes remain CLI-only.",
         ),
         warnings=warnings,
