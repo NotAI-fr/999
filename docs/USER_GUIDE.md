@@ -335,6 +335,8 @@ unusual recovery, restore the most recent library backup with:
 999 restore
 ```
 
+Restoring puts back the audio and any `.lrc` files saved with it.
+
 ## Paths
 
 Default local library:
