@@ -74,11 +74,11 @@ installed pipx copy is a frozen package snapshot and does not follow this workin
 tree; reinstall it deliberately after a checkpoint or use the explicit `.venv`
 command above.
 
-For a deterministic pipx installation that does not depend on the checkout
-after installation:
+For a pipx installation of `main` that does not depend on the checkout:
 
 ```bash
-pipx install --force "git+https://github.com/NotAI-fr/999.git@v2.0.0b4"
+pipx uninstall 999
+pipx install "git+https://github.com/NotAI-fr/999.git"
 hash -r
 command -v 999
 999 --version

@@ -5,8 +5,8 @@ approval. Never test against real music or real 999 folders.
 
 ## Before merging
 
-- [ ] `juice_lyrics.__version__`, `tests/test_packaging.py`, the README install
-      command and the changelog all name the new version.
+- [ ] `juice_lyrics.__version__`, `tests/test_packaging.py` and the changelog
+      all name the new version. The README installs `main`, so it needs no change.
 - [ ] The changelog heading has the release date instead of `Unreleased`.
 - [ ] These pass from a clean checkout:
 
@@ -25,13 +25,12 @@ python -m build
 
 ## Releasing
 
-The README points at the new tag, so do this right after merging.
-
 - [ ] Create and push an annotated tag on the merge commit.
 - [ ] Build from the tag and write `SHA256SUMS`.
 - [ ] Create a GitHub **pre-release** with the wheel, source package and
       `SHA256SUMS`.
-- [ ] Install with the README command in a temporary home and run `999 doctor`.
+- [ ] Install the tag, and `main` with the README command, each in a temporary
+      home, and run `999 doctor`.
 
 ## Stop if
 

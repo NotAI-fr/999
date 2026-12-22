@@ -1,288 +1,146 @@
 # 999
 
-![999 dashboard with synthetic demonstration data](docs/assets/screenshots/dashboard-synthetic.png)
-
-[![GitHub release](https://img.shields.io/github/v/release/NotAI-fr/999?include_prereleases&label=current%20beta)](https://github.com/NotAI-fr/999/releases/tag/v2.0.0b3)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-A keyboard-first Linux app for browsing, understanding, and maintaining a
-local Juice WRLD music library.
+A Linux terminal app for finding, downloading and keeping a local Juice WRLD
+library, with synced lyrics saved as `.lrc` files next to each song.
 
-## Quick Install
+![The 999 dashboard: library lyric coverage, download queue and catalogue counts](docs/assets/screenshots/dashboard.png)
 
-Requires Linux, Python 3.11 or newer, and
-[`pipx`](https://pipx.pypa.io/) on your `PATH`.
-
-### Recommended: GitHub Release v2.0.0b4
-
-If you installed 999 before v2.0.0b4, remove the old install once. It used the
-name `juice-wrld-lyrics`. Your settings, library data and backups are kept:
+## Install
 
 ```bash
-pipx uninstall juice-wrld-lyrics
+pipx install "git+https://github.com/NotAI-fr/999.git"
 ```
 
-Then install the latest release; you do not need to clone the repository:
+Then run `999`.
 
-```bash
-pipx install --force "git+https://github.com/NotAI-fr/999.git@v2.0.0b4"
-```
+You need Linux, Python 3.11 or newer, `git` and
+[`pipx`](https://pipx.pypa.io/). If the `999` command is not found afterwards,
+run `pipx ensurepath` and open a new terminal.
 
-Check the install, then launch 999:
+### Update
 
-```bash
-999 --version
-999 doctor
-999
-```
-
-### Earlier releases
-
-To go back to `v2.0.0b3`, `v2.0.0b2` or `v2.0.0b1`, remove the current install
-first, because those versions use the old name:
+Remove the old copy, then install again. Your music, settings, library data and
+backups are kept.
 
 ```bash
 pipx uninstall 999
-pipx install "git+https://github.com/NotAI-fr/999.git@v2.0.0b3"
+pipx install "git+https://github.com/NotAI-fr/999.git"
 ```
 
-For the newest unreleased code, install the moving `main` branch instead:
+If `999 --version` still shows `2.0.0b3` or older, that copy was installed
+under the app's old name. Run `pipx uninstall juice-wrld-lyrics` as well, then
+the two commands above.
 
-```bash
-pipx install --force "git+https://github.com/NotAI-fr/999.git@main"
-```
+## What it does
 
-`main` is the development version and may change before the next release. See
-[GitHub Releases](https://github.com/NotAI-fr/999/releases) for the
-recommended published build. See [Troubleshooting](#troubleshooting) or
-[Uninstall](#uninstall) for help.
+- **Queue and download many songs at once.** Search the
+  [juicewrldapi.com](https://juicewrldapi.com/) catalogue, mark what you want
+  and download it as a batch. Songs you already have are skipped.
+- **Save synced lyrics as `.lrc`.** Lyrics are embedded in the song, and timed
+  lyrics are also written beside it for your music player.
+- **Keep lyrics up to date.** The site often corrects lyrics. 999 checks your
+  whole library, shows what changed and updates the songs you choose.
+- **Find a song from a line.** Search the lyrics in your own library offline, or
+  search the whole catalogue by lyric.
+- **Get session material.** Queue session edits and studio session files where
+  the site has them.
+- **See what you are missing.** Compare your library with the catalogue.
 
-## Why 999?
-
-999 brings catalogue discovery, downloads, local-library health, lyrics,
-matching, careful repairs, and diagnostics into one terminal interface. It is
-designed to replace a pile of one-off file and tagging scripts—not your music
-player.
-
-## Features
-
-### 🔎 Find and discover
-
-**Search by Lyrics** — Remember a line but not the title? Open **Library →
-Search Lyrics** and type part of the lyric. 999 searches embedded MP3, FLAC,
-and M4A lyrics plus adjacent plain or timed `.lrc` files; timed matches can
-show their real timestamp. Search is local, offline, and does not rescan media
-as you type.
-
-**Browse and Catalogue Search** — Search and filter the Juice WRLD catalogue,
-inspect recording details, and connect local files with the correct catalogue
-recording. Local-library features remain useful if the catalogue service is
-offline; catalogue-backed results naturally require it to be available.
-Songs with a session edit or studio session files on the site can queue them
-with `s` and `S` (CLI: `999 acquire sessions`).
-
-**Missing Library** — Compare confirmed local catalogue identities with the
-catalogue to see recordings that appear to be missing. Unknown local tracks
-are kept separate, and a selected missing recording can be added to the normal
-download queue without starting a download.
-
-**Lyric Updates** — The site regularly corrects lyrics and timing. Press `n`
-in Library (or run `999 lyrics-updates`) to check every song with a confirmed
-catalogue match, review the line-by-line diff, and apply all or only the
-selected corrections. Embedded lyrics and the `.lrc` beside each song are
-rewritten only after a backup, and nothing changes until you confirm.
-Word-for-word (karaoke) lyrics from the site are written with line timing, so
-a line-synced `.lrc` is never replaced with them. Where the site only adds
-word timing, the update is listed as "word-for-word (opt-in)" and is written
-only if you select it (or pass `--word`). Set `word_lyrics = "word"` in
-`config.toml` to always keep word timing.
-
-### 📚 Manage your library
-
-**Local Library** — Scan and manage a local Juice WRLD collection from one
-place. Library inspection, metadata, and lyric workflows support MP3, FLAC,
-and M4A without converting the audio.
-
-**Library Sync** — Detect new, changed, unchanged, and removed tracks, then
-update 999's local view of the collection. Sync reuses what it already knows
-about unchanged files and does not rewrite audio, embedded lyrics, sidecars,
-backups, downloads, or rmpc configuration.
-
-**Lyrics and LRC Management** — Inspect, verify, preview, and explicitly apply
-supported lyric maintenance. 999 handles embedded plain and synchronized MP3
-lyrics, plain FLAC and M4A lyrics, and adjacent timed `.lrc` files where
-supported.
-
-**Downloads and Queue** — Add one or several catalogue selections to a durable
-queue, review them, then explicitly start one download or the eligible queue.
-Failed items remain visible for retry, and adding an item never starts a
-download. Acquisition and download post-processing are currently MP3-focused.
-
-**Manual Catalogue Matching** — When automatic matching is uncertain, choose
-the correct catalogue recording yourself and lock that identity to the current
-file. Normal Sync preserves a valid manual choice until the audio is replaced
-or you pick a different match.
-
-### 🛡️ Repair and safety
-
-**Backups and Restore** — Important media-mutation workflows create timestamped
-backups before changing a file. Browse valid backups in the Library and restore
-one through an explicit confirmation; scripted recovery is also available with
-`999 restore`.
-
-### 🩺 Diagnostics and integration
-
-**Doctor and Support Reports** — `999 doctor` performs bounded, read-only
-checks of the installation, configuration, local storage, one small catalogue
-request, backups, and optional player integration. It reports clear PASS,
-WARN, and FAIL results. Support reports omit song lists and state contents and
-redact home paths and common credential forms by default; always review one
-before sharing it.
-
-**Optional rmpc Integration** — 999 can check rmpc and explicitly configure it
-to use adjacent timed lyric sidecars. rmpc is not required, and normal startup
-or Library Sync does not rewrite its configuration. Plain lyrics without
-timestamps do not appear as synchronized lyrics in rmpc's Lyrics pane.
-
-### Supported local formats
-
-| Format | Embedded lyrics | Timed lyrics |
-| --- | --- | --- |
-| MP3 | ID3 USLT and SYLT | ID3 SYLT and adjacent `.lrc` |
-| FLAC | Vorbis `LYRICS` | Adjacent `.lrc` |
-| M4A | MP4 `©lyr` | Adjacent `.lrc` |
-
-An adjacent sidecar uses the audio file's basename and directory, such as
-`song.flac` with `song.lrc`.
+999 backs up songs before changing their lyrics, and never starts a download
+just because you added a song to the queue.
 
 ## Screenshots
 
-The dashboard at the top of this page was rendered by the real TUI using
-synthetic data and a generic path. It is the only screenshot currently checked
-into the repository, so the planned real captures below are deliberately not
-linked yet:
+These are real captures of the app. The songs, lyrics and counts in them are
+made up.
 
-- `dashboard.png` — overview and library health;
-- `browse-search.png` — catalogue browsing and search;
-- `library-health.png` — local collection status;
-- `downloads-queue.png` — explicit download queue;
-- `lyrics-search.png` — offline lyric phrase search and timed results.
+**Browse:** search by title, alternate title or lyric, then mark songs to add.
 
-Lyrics Search will be featured prominently when the real captures are added.
-See the [screenshot plan](docs/assets/screenshots/README.md) for capture rules.
+![Browse with a title search, two marked songs and the details panel](docs/assets/screenshots/browse.png)
 
-## Usage
+**Downloads:** review the queue, then start it when you are ready.
 
-Press `?` anywhere in the TUI for the complete key map. The usual Library
-routine is:
+![Downloads with two songs waiting in the queue](docs/assets/screenshots/downloads.png)
 
-```text
-Library → r Refresh Library
-```
+**Lyric Updates:** see exactly which lines the site corrected before applying.
 
-To find a local track from remembered words:
+![Lyric Updates showing old and new lines for one song](docs/assets/screenshots/lyric-updates.png)
 
-```text
-Library → f Search Lyrics → type a phrase → Enter
-```
+**Search Lyrics:** find a song in your library from a few words.
 
-Useful read-only command-line checks:
+![Search Lyrics showing a matching line with its timestamp](docs/assets/screenshots/lyrics-search.png)
 
-```bash
-999 --version
-999 status
-999 doctor
-999 guide
-```
+## Using it
 
-Catalogue search is also available from the command line when the service is
-available:
+Press `1` to `5` to switch sections and `?` for every key.
+
+| I want to | Do this |
+| --- | --- |
+| Download songs | `2` Browse → `/` search → `Space` to mark → `a` to add → `4` Downloads → `A` to start |
+| Get a session edit or session files | Browse → select the song → `s` or `S` |
+| Pick up songs I added or changed myself | `3` Library → `r` |
+| Check for corrected lyrics | Library → `n` |
+| Find a song from a line I remember | Library → `f` |
+| Fix a wrong or unknown match | Library → select the song → `c` |
+| See which songs I am missing | Library → `x` → `g` |
+| Restore a backup | Library → `x` → `b` |
+
+The same work can be done from the command line:
 
 ```bash
-999 search "Bandit"
-999 info "10 Feet"
+999 search "Bandit"           # search the catalogue
+999 status                    # check your library
+999 lyrics-updates            # list corrected lyrics; changes nothing
+999 lyrics-updates --apply    # back up, then write them
+999 restore                   # undo from the latest library backup
 ```
 
-Check the whole library for corrected or newly added lyrics:
+The [user guide](docs/USER_GUIDE.md) covers everything else.
 
-```bash
-999 lyrics-updates            # list updates; no files change
-999 lyrics-updates --diff     # also show what changed in each song
-999 lyrics-updates --apply    # back up, then write embedded lyrics and .lrc
-999 lyrics-updates --apply --only "Lucid" --yes
-999 lyrics-updates --apply --word   # also write word-for-word lyrics
-```
+## Settings
 
-To inspect a different library for one command:
+Settings are in `~/.config/999/config.toml`, created on first start with every
+option explained. The one you are most likely to change is `music_dir`. It is
+where 999 looks for songs and saves downloads, and it defaults to
+`~/Music/Juice WRLD/Unreleased`.
 
-```bash
-999 --path ~/Music/Juice-WRLD status
-```
+## Supported formats
 
-Settings live in `~/.config/999/config.toml`, created on first start with
-every option and its default (commented out). Remove the `#` from a line to
-change it. `999 config init --print` shows the defaults; `999 config init
---force` resets the file after backing up the old one.
+| Format | Lyrics inside the file | Synced lyrics |
+| --- | --- | --- |
+| MP3 | Plain and synced | In the file and in `.lrc` |
+| FLAC | Plain | In `.lrc` |
+| M4A | Plain | In `.lrc` |
 
-The detailed [user guide](docs/USER_GUIDE.md) covers configuration, keyboard
-controls, acquisition, recovery, and advanced commands.
+Downloads are MP3-focused. Files are never converted. The `.lrc` has the same
+name as the song, such as `song.flac` and `song.lrc`. 999 can also set up
+[rmpc](https://github.com/mierak/rmpc) to show them, but rmpc is optional.
 
-## Troubleshooting
+## Problems
 
-Confirm which build is installed, then run the read-only diagnostic:
+Run `999 doctor` first. It checks the install, settings, library and connection
+without changing anything.
 
-```bash
-999 --version
-999 doctor
-pipx list
-```
+To report a bug, open a [GitHub issue](https://github.com/NotAI-fr/999/issues)
+with your `999 --version`, your Linux distribution, what you did and what
+happened. `999 doctor --support-report` prints a report you can include. Read it
+before you post it, and do not attach music, lyrics or passwords.
 
-To create a report you can inspect before sharing:
+To remove 999, run `pipx uninstall 999`. Your music and 999's data folders stay
+where they are.
 
-```bash
-999 doctor --support-report
-999 doctor --save-report ./999-support.json
-```
+## More
 
-If the current beta is not working for you, go back to `v2.0.0b3`
-using the commands in [Earlier releases](#earlier-releases).
+[User guide](docs/USER_GUIDE.md) ·
+[Changelog](docs/CHANGELOG.md) ·
+[Development](docs/DEVELOPMENT.md)
 
-Current limitations:
+999 is an unofficial fan-made project. It is not affiliated with or endorsed by
+Juice WRLD's estate, record labels, or the Juice WRLD API. This repository
+contains no music or lyric collection. You are responsible for the media, lyrics
+and services you access, and for complying with applicable law and service
+terms.
 
-- Acquisition and download post-processing are MP3-focused; local library,
-  metadata, lyrics, backup, and restore workflows support MP3, FLAC, and M4A.
-- Active download cancellation is not implemented.
-- Configuration editing is primarily command-line based.
-- Appearance can vary between terminal emulators.
-
-For deeper detail, see the [user guide](docs/USER_GUIDE.md),
-[changelog](docs/CHANGELOG.md), and
-[development guide](docs/DEVELOPMENT.md).
-
-## Uninstall
-
-```bash
-pipx uninstall 999
-```
-
-Uninstalling the pipx app removes the command and its isolated environment. It
-does not intentionally remove your music or your 999 library data,
-configuration, state, cache, or backups.
-
-## Reporting bugs
-
-Use the [GitHub issue tracker](https://github.com/NotAI-fr/999/issues).
-Include `999 --version`, your Linux distribution, installation method, steps
-to reproduce, expected result, and actual result.
-
-Do not attach music, lyric collections, credentials, tokens, private
-configuration/state files, or unreviewed support reports. Prefer synthetic
-names and paths.
-
-999 is an unofficial fan-made project. It is not affiliated with or endorsed
-by Juice WRLD's estate, record labels, or the Juice WRLD API. This repository
-contains no music or lyric collection.
-
-999 is available under the [MIT License](LICENSE). Users are responsible for
-the media, lyrics, and services they access and for complying with applicable
-law and service terms.
+Available under the [MIT License](LICENSE).
