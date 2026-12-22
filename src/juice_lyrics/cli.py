@@ -55,8 +55,6 @@ def print_header(title: str, use_color: bool) -> None:
     print(colorize("─" * len(title), DIM, use_color))
 
 
-
-
 def write_default_config(force: bool = False) -> Path | None:
     """Write the default config listing every option; returns any backup made."""
 
@@ -65,53 +63,7 @@ def write_default_config(force: bool = False) -> Path | None:
     return _write(CONFIG_FILE, force=force)
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 LRC_RE = re.compile(r"\[(?P<m>\d+):(?P<s>\d{2})(?:[.:](?P<f>\d{1,3}))?\]\s*(?P<t>.*)")
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def analyse(settings: Settings, path: Path, refresh: bool = False) -> dict[str, Any]:
@@ -126,165 +78,6 @@ def analyse(settings: Settings, path: Path, refresh: bool = False) -> dict[str, 
         synced = list(site_synced_lines(parse_synced_lyrics(str(candidate.get("synced_lyrics") or "")), settings.word_lyrics))
         plain = str(candidate.get("lyrics") or "")
     return {"path": path, "search_title": search_title, "candidate": candidate, "score": score, "reasons": reasons, "ranked": ranked, "synced": synced, "plain": plain}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-def write_state_entry(state: dict[str, Any], path: Path, settings: Settings, analysis: dict[str, Any], lrc_path: Path | None) -> None:
-    relative = str(path.relative_to(settings.music_dir))
-    state.setdefault("files", {})[relative] = {
-        "sha256": sha256_file(path),
-        "song_id": analysis["candidate"].get("id") if analysis.get("candidate") else None,
-        "api_name": analysis["candidate"].get("name") if analysis.get("candidate") else None,
-        "lyric_type": (
-            "FLAC_LYRICS_SYNCED" if analysis.get("synced") else "FLAC_LYRICS_PLAIN"
-        ) if path.suffix.casefold() == ".flac" else (
-            (
-                "M4A_LYRICS_SYNCED" if analysis.get("synced") else "M4A_LYRICS_PLAIN"
-            ) if path.suffix.casefold() == ".m4a" else (
-                "SYLT" if analysis.get("synced") else ("USLT" if analysis.get("plain") else "NONE")
-            )
-        ),
-        "lrc": str(lrc_path) if lrc_path else None,
-        "updated": now_iso(),
-    }
-
-
-def state_is_current(state: dict[str, Any], path: Path, settings: Settings, want_rmpc: bool) -> bool:
-    relative = str(path.relative_to(settings.music_dir))
-    entry = state.get("files", {}).get(relative)
-    if not isinstance(entry, dict):
-        return False
-    try:
-        if entry.get("sha256") != sha256_file(path):
-            return False
-    except OSError:
-        return False
-    valid, _ = verify_file(path)
-    if not valid:
-        return False
-    if want_rmpc and entry.get("lyric_type") in {
-        "SYLT",
-        "FLAC_LYRICS_SYNCED",
-        "M4A_LYRICS_SYNCED",
-    }:
-        if not sidecar_lrc_path(path).is_file():
-            return False
-    return True
-
-
-def embed_batch(settings: Settings, files: list[Path], use_color: bool, refresh: bool, dry_run: bool, yes: bool, with_rmpc: bool) -> int:
-    state = load_state()
-    work: list[dict[str, Any]] = []
-    skipped_unchanged = 0
-    for index, path in enumerate(files, 1):
-        if not refresh and state_is_current(state, path, settings, bool(with_rmpc)):
-            skipped_unchanged += 1
-            print(f"\rScanning: [{index:>2}/{len(files)}] {path.name:<42} (unchanged)", end="", flush=True)
-            continue
-        print(f"\rScanning: [{index:>2}/{len(files)}] {path.name:<42}", end="", flush=True)
-        try:
-            analysis = analyse(settings, path, refresh=refresh)
-        except Exception as exc:
-            print()
-            print(colorize(f"✗ {path.name} — {exc}", RED, use_color))
-            continue
-        work.append(analysis)
-    if files:
-        print("\r" + " " * 100 + "\r", end="")
-    ready = [a for a in work if a.get("candidate") and (a.get("synced") or a.get("plain", "").strip())]
-    unresolved = [a for a in work if not a.get("candidate")]
-    no_lyrics = [a for a in work if a.get("candidate") and not a.get("synced") and not a.get("plain", "").strip()]
-    lrc_ready = sum(1 for a in ready if a.get("synced")) if with_rmpc else 0
-    print_header("Library Sync", use_color)
-    print(f"Changed/new:     {len(work)}")
-    print(f"Unchanged:       {skipped_unchanged}")
-    print(f"Ready:           {len(ready)}")
-    print(f"  Synced:        {sum(bool(a.get('synced')) for a in ready)}")
-    print(f"  Plain fallback: {sum(not bool(a.get('synced')) for a in ready)}")
-    if with_rmpc:
-        print(f"rmpc LRC ready:  {lrc_ready}")
-    print(f"Unresolved:      {len(unresolved)}")
-    print(f"No lyrics:       {len(no_lyrics)}")
-    if unresolved:
-        print(colorize("Unresolved:", YELLOW, use_color))
-        for a in unresolved:
-            print(f"  - {a['path'].name}")
-    if no_lyrics:
-        print(colorize("No lyrics:", YELLOW, use_color))
-        for a in no_lyrics:
-            print(f"  - {a['path'].name}")
-    if dry_run:
-        print(colorize("\nDry run: no files changed.", CYAN, use_color))
-        return 0
-    if not ready:
-        save_state(state)
-        print("Nothing needs updating.")
-        return 0
-    if not yes:
-        if not sys.stdin.isatty():
-            print("Non-interactive mode: use --yes to confirm synchronization.")
-            return 2
-        if input(f"Apply lyrics to {len(ready)} changed/new audio file(s)? [y/N] ").strip().lower() not in {"y", "yes"}:
-            print("Cancelled. No files changed.")
-            return 0
-    backup_root = make_backup_root()
-    manifest: list[dict[str, Any]] = []
-    generated_lrc: list[Path] = []
-    embedded = 0
-    errors = 0
-    for analysis in ready:
-        path = analysis["path"]
-        try:
-            original_hash = sha256_file(path)
-            backup = backup_file(path, backup_root, settings.music_dir)
-            lyric_type = embed_lyrics(path, analysis["synced"], analysis["plain"])
-            valid, message = verify_file(path)
-            if not valid:
-                shutil.copy2(backup, path)
-                raise RuntimeError(f"verification failed: {message}")
-            lrc_path = None
-            if with_rmpc and analysis["synced"]:
-                lrc_path = write_lrc(path, analysis)
-                generated_lrc.append(lrc_path)
-            write_state_entry(state, path, settings, analysis, lrc_path)
-            manifest.append({"file": str(path), "sha256_before": original_hash, "lyric_type": lyric_type, "verification": message})
-            extra = f" + LRC" if lrc_path else ""
-            print(colorize(f"✓ {path.name}", GREEN, use_color) + f" → {lyric_type}{extra}")
-            embedded += 1
-        except Exception as exc:
-            print(colorize(f"✗ {path.name} — {exc}", RED, use_color))
-            errors += 1
-    write_manifest(backup_root, manifest)
-    save_state(state)
-    indexed = notify_rmpc_index(generated_lrc) if with_rmpc else 0
-    print()
-    print(colorize("Sync complete", BOLD, use_color))
-    print(f"  Updated:        {embedded}")
-    print(f"  Unchanged:      {skipped_unchanged}")
-    print(f"  rmpc LRC files: {len(generated_lrc)}")
-    if indexed:
-        print(f"  rmpc notified:  {indexed}")
-    print(f"  Errors:         {errors}")
-    print(f"  Backup:         {backup_root}")
-    return 1 if errors else 0
-
 
 
 # Core-engine adapters. These keep the CLI commands backward-compatible while
@@ -441,21 +234,34 @@ def command_setup(args: argparse.Namespace, settings: Settings, use_color: bool)
         if input("Continue? [Y/n] ").strip().lower() not in {"", "y", "yes"}:
             print("Cancelled.")
             return 0
-    files = find_mp3s(settings)
-    return embed_batch(settings, files, use_color, args.refresh, False, True, rmpc_available)
+    return _run_library_sync(
+        settings, use_color, refresh=args.refresh, dry_run=False, yes=True, with_lrc=rmpc_available
+    )
 
 
 def command_sync(args: argparse.Namespace, settings: Settings, use_color: bool) -> int:
-    rmpc_enabled = args.no_rmpc is False
-    if rmpc_enabled and not (shutil.which("rmpc") is not None and DEFAULT_RMPC_CONFIG.exists()):
-        rmpc_enabled = False
+    rmpc_available = shutil.which("rmpc") is not None and DEFAULT_RMPC_CONFIG.exists()
+    return _run_library_sync(
+        settings,
+        use_color,
+        refresh=args.refresh,
+        dry_run=args.dry_run,
+        yes=args.yes,
+        with_lrc=rmpc_available and not args.no_rmpc,
+    )
+
+
+def _run_library_sync(
+    settings: Settings, use_color: bool, *, refresh: bool, dry_run: bool, yes: bool, with_lrc: bool
+) -> int:
+    """Shared by the sync, setup and embed commands."""
+
     options = LibrarySyncOptions.from_settings(
         settings,
-        dry_run=args.dry_run,
-        refresh=args.refresh,
-        rmpc_enabled=rmpc_enabled,
-        lyrics_dir=None,
-        rmpc_config_path=DEFAULT_RMPC_CONFIG if rmpc_enabled else None,
+        dry_run=dry_run,
+        refresh=refresh,
+        rmpc_enabled=with_lrc,
+        rmpc_config_path=DEFAULT_RMPC_CONFIG if with_lrc else None,
         state_file=STATE_FILE,
     )
 
@@ -476,7 +282,7 @@ def command_sync(args: argparse.Namespace, settings: Settings, use_color: bool) 
     print(f"Ready:           {plan.ready_files}")
     print(f"  Synced:        {plan.synced_files}")
     print(f"  Plain fallback: {plan.plain_files}")
-    if rmpc_enabled:
+    if with_lrc:
         print(f"rmpc LRC ready:  {plan.synced_files}")
     print(f"Unresolved:      {plan.unresolved_files}")
     print(f"No lyrics:       {plan.no_lyrics_files}")
@@ -490,7 +296,7 @@ def command_sync(args: argparse.Namespace, settings: Settings, use_color: bool) 
         print(colorize("No lyrics:", YELLOW, use_color))
         for track in no_lyrics:
             print(f"  - {track.path.name}")
-    if args.dry_run:
+    if dry_run:
         sidecars = [track.lrc_path for track in plan.tracks if track.lrc_path is not None]
         if sidecars:
             print("LRC sidecars:")
@@ -502,7 +308,7 @@ def command_sync(args: argparse.Namespace, settings: Settings, use_color: bool) 
         execute_library_sync(plan)
         print("Nothing needs updating.")
         return 0
-    if not args.yes:
+    if not yes:
         if not sys.stdin.isatty():
             print("Non-interactive mode: use --yes to confirm synchronization.")
             return 2
@@ -683,7 +489,9 @@ WHAT SYNC DOES
 
 
 def command_embed(args: argparse.Namespace, settings: Settings, use_color: bool) -> int:
-    return embed_batch(settings, find_mp3s(settings), use_color, args.refresh, args.dry_run, args.yes, False)
+    return _run_library_sync(
+        settings, use_color, refresh=args.refresh, dry_run=args.dry_run, yes=args.yes, with_lrc=False
+    )
 
 
 def command_verify(args: argparse.Namespace, settings: Settings, use_color: bool) -> int:
@@ -875,7 +683,6 @@ def command_rmpc_verify(args: argparse.Namespace, settings: Settings, use_color:
     return 1 if bad else 0
 
 
-
 def _acquisition_resource_url(resource: dict[str, Any], api_base: str = DEFAULT_API_BASE) -> str | None:
     for field in ("resource_url", "download_url", "audio_url", "file_url", "url"):
         value = resource.get(field)
@@ -978,8 +785,6 @@ def _select_acquisition_results(
             raise RuntimeError(f"--index {idx} is out of range (must be between 1 and {len(objects)})")
         selected.append(objects[idx - 1])
     return selected
-
-
 
 
 def command_acquire_add(args: argparse.Namespace, settings: Settings, use_color: bool) -> int:
@@ -1321,7 +1126,7 @@ def build_parser() -> argparse.ArgumentParser:
     sync.add_argument("--refresh", action="store_true")
     sync.add_argument("--no-rmpc", action="store_true", help="Do not generate rmpc LRC files.")
 
-    status = sub.add_parser("status", help="Show library state without contacting the API.")
+    sub.add_parser("status", help="Show library state without contacting the API.")
 
     scan = sub.add_parser("scan", help="Scan the API and report matches.")
     scan.add_argument("--refresh", action="store_true")
@@ -1331,7 +1136,7 @@ def build_parser() -> argparse.ArgumentParser:
     embed.add_argument("--dry-run", action="store_true")
     embed.add_argument("--refresh", action="store_true")
 
-    verify = sub.add_parser("verify", help="Verify embedded lyrics.")
+    sub.add_parser("verify", help="Verify embedded lyrics.")
 
     restore = sub.add_parser("restore", help="Restore a previous audio backup.")
     restore.add_argument("--backup")
@@ -1347,7 +1152,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     completion.add_argument("shell", choices=("bash", "zsh", "fish"))
 
-    guide = sub.add_parser("guide", help="Show the built-in quick guide.")
+    sub.add_parser("guide", help="Show the built-in quick guide.")
 
     sub.add_parser("tui", help="Launch the 999 terminal interface.")
 

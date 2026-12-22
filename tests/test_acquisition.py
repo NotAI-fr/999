@@ -1166,6 +1166,11 @@ def test_integrate_acquired_mp3_updates_state_json(tmp_path, monkeypatch):
 
 
 def test_later_sync_recognizes_acquired_file_as_already_processed(tmp_path, monkeypatch):
+    from juice_lyrics.services.library_sync import (
+        LibrarySyncDependencies,
+        LibrarySyncOptions,
+        plan_library_sync,
+    )
     import juice_lyrics.cli as cli
     import juice_lyrics.state as state_mod
     from juice_lyrics.config.settings import Settings
@@ -1193,9 +1198,14 @@ def test_later_sync_recognizes_acquired_file_as_already_processed(tmp_path, monk
         settings=settings,
     )
 
-    # Verify state recognizes it as current
-    state = state_mod.load_state()
-    assert cli.state_is_current(state, mp3, settings, want_rmpc=True) is True
+    # A later sync recognizes it as already done and never searches the catalogue.
+    plan = plan_library_sync(
+        LibrarySyncOptions.from_settings(settings, rmpc_enabled=True, state_file=state_file),
+        dependencies=LibrarySyncDependencies(
+            searcher=lambda *a, **k: (_ for _ in ()).throw(AssertionError("searched"))
+        ),
+    )
+    assert plan.unchanged_files == 1
 
 
 def test_synchronized_acquired_lyrics_trigger_rmpc_notification(tmp_path, monkeypatch):
