@@ -163,3 +163,31 @@ def test_api_get_does_not_retry_not_found(monkeypatch):
     else:
         raise AssertionError("expected an error")
     assert calls == [1]
+
+
+def test_connection_dropped_mid_answer_is_retried_then_uses_saved_copy(tmp_path, monkeypatch):
+    from http.client import IncompleteRead
+
+    for error in (ConnectionResetError("reset"), IncompleteRead(b"x")):
+        attempts = []
+
+        class Response:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                attempts.append(1)
+                raise error
+
+        monkeypatch.setattr(client, "CACHE_DIR", tmp_path)
+        monkeypatch.setattr(client, "urlopen", lambda *args, **kwargs: Response())
+        monkeypatch.setattr(client.time, "sleep", lambda seconds: None)
+        (tmp_path / "saved.json").write_text('{"saved": 1}', encoding="utf-8")
+
+        result = client._cached_get(Settings(cache_ttl_hours=0), "https://example.invalid", "saved.json", False)
+
+        assert result == {"saved": 1}
+        assert len(attempts) == client.API_RETRIES + 1
