@@ -10,7 +10,7 @@ with ``word_lyrics = "word"`` in config.toml or picks such an update by hand.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Sequence
 from typing import Any
 
 WORD_MODE_LINE = "line"
