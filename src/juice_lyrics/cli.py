@@ -235,19 +235,18 @@ def command_setup(args: argparse.Namespace, settings: Settings, use_color: bool)
             print("Cancelled.")
             return 0
     return _run_library_sync(
-        settings, use_color, refresh=args.refresh, dry_run=False, yes=True, with_lrc=rmpc_available
+        settings, use_color, refresh=args.refresh, dry_run=False, yes=True, with_lrc=True
     )
 
 
 def command_sync(args: argparse.Namespace, settings: Settings, use_color: bool) -> int:
-    rmpc_available = shutil.which("rmpc") is not None and DEFAULT_RMPC_CONFIG.exists()
     return _run_library_sync(
         settings,
         use_color,
         refresh=args.refresh,
         dry_run=args.dry_run,
         yes=args.yes,
-        with_lrc=rmpc_available and not args.no_rmpc,
+        with_lrc=not args.no_rmpc,
     )
 
 
@@ -283,7 +282,7 @@ def _run_library_sync(
     print(f"  Synced:        {plan.synced_files}")
     print(f"  Plain fallback: {plan.plain_files}")
     if with_lrc:
-        print(f"rmpc LRC ready:  {plan.synced_files}")
+        print(f"LRC ready:       {plan.synced_files}")
     print(f"Unresolved:      {plan.unresolved_files}")
     print(f"No lyrics:       {plan.no_lyrics_files}")
     unresolved = [track for track in plan.tracks if track.outcome is MatchOutcome.UNRESOLVED]
@@ -327,7 +326,7 @@ def _run_library_sync(
     print(colorize("Sync complete", BOLD, use_color))
     print(f"  Updated:        {result.updated_files}")
     print(f"  Unchanged:      {plan.unchanged_files}")
-    print(f"  rmpc LRC files: {result.lrc_files_generated}")
+    print(f"  LRC files:      {result.lrc_files_generated}")
     if result.rmpc_notifications:
         print(f"  rmpc notified:  {result.rmpc_notifications}")
     print(f"  Errors:         {result.processing_failed_files}")
@@ -481,7 +480,7 @@ WHAT SYNC DOES
   1. Matches new/changed MP3, FLAC, and M4A files to the API.
   2. Prefers synchronized lyrics and adjacent LRC files.
   3. Embeds supported lyrics without converting audio.
-  4. Generates .lrc files for rmpc when synced lyrics exist.
+  4. Writes .lrc files beside songs with synced lyrics.
   5. Backs up files before changing them.
   6. Verifies the result.
 """)
@@ -1126,11 +1125,11 @@ def build_parser() -> argparse.ArgumentParser:
     setup.add_argument("--yes", action="store_true")
     setup.add_argument("--refresh", action="store_true")
 
-    sync = sub.add_parser("sync", help="Update only new/changed files and refresh rmpc LRC files.")
+    sync = sub.add_parser("sync", help="Update only new/changed files and write LRC files beside songs with synced lyrics.")
     sync.add_argument("--yes", action="store_true")
     sync.add_argument("--dry-run", action="store_true")
     sync.add_argument("--refresh", action="store_true")
-    sync.add_argument("--no-rmpc", action="store_true", help="Do not generate rmpc LRC files.")
+    sync.add_argument("--no-rmpc", action="store_true", help="Do not write .lrc files or notify rmpc.")
 
     sub.add_parser("status", help="Show library state without contacting the API.")
 
