@@ -117,6 +117,35 @@ def test_slow_dashboard_library_does_not_delay_queue_summary(tmp_path):
         release_library.set()
 
 
+def test_dashboard_shows_the_current_queue_when_you_come_back_to_it(tmp_path):
+    waiting = 1
+    library_loads = []
+
+    def library(settings):
+        library_loads.append(settings)
+        return _library_status(tmp_path)
+
+    async def scenario():
+        nonlocal waiting
+        app = _app(tmp_path, library=library, queue=lambda: _queue_snapshot(pending_job_count=waiting))
+        async with app.run_test() as pilot:
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert "1 song ready to download" in _rendered(app, "#queue-data")
+
+            await pilot.press("4")
+            await pilot.pause()
+            waiting = 3
+            await pilot.press("1")
+            await pilot.pause()
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert "3 songs ready to download" in _rendered(app, "#queue-data")
+            assert len(library_loads) == 1
+
+    asyncio.run(scenario())
+
+
 def test_dashboard_renders_empty_library_and_queue(tmp_path):
     async def scenario():
         app = _app(

@@ -10,6 +10,8 @@ published.
 
 - The Category and Era filters in Browse no longer keep saying "Loading…" after
   they have loaded.
+- The Dashboard shows the current download count when you come back to it,
+  without pressing `r`.
 
 ### Changed
 

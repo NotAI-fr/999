@@ -107,6 +107,9 @@ class DashboardScreen(HubScreen):
     def on_screen_resume(self, event: ScreenResume) -> None:
         if self._invalidated:
             self.refresh_snapshot(refresh_catalogue=False)
+        elif self._queue_worker is not None and self._queue_worker.is_finished:
+            # Songs may have been queued, removed or downloaded meanwhile.
+            self._queue_worker = self._load_queue()
 
     def refresh_snapshot(self, *, refresh_catalogue: bool = True) -> None:
         self._invalidated = False
