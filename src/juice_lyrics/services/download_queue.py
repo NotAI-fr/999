@@ -454,6 +454,19 @@ def get_download_queue_snapshot(path: Path = DEFAULT_JOBS_FILE) -> DownloadQueue
     return project_download_queue(get_queue_snapshot(path))
 
 
+def recover_interrupted_downloads(jobs_path: Path = DEFAULT_JOBS_FILE) -> int:
+    """Put songs back in the queue that a killed 999 left "downloading".
+
+    Call it once when a frontend starts. An unreadable queue is left alone here;
+    the Downloads view reports it.
+    """
+
+    try:
+        return len(JobStore(Path(jobs_path)).recover_interrupted())
+    except (JobStoreError, OSError, KeyError, TypeError, ValueError):
+        return 0
+
+
 def _selection_resource(selection: CatalogueSearchResult) -> dict[str, object]:
     return {
         "id": selection.song_id,

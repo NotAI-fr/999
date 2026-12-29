@@ -58,6 +58,7 @@ from .download_queue import (
     execute_selected_download,
     execute_selected_retry,
     get_download_queue_snapshot,
+    recover_interrupted_downloads,
     plan_queue_additions,
     plan_queue_batch_additions,
     plan_download_execution,
@@ -251,5 +252,6 @@ __all__ = [
     "add_batch_to_download_queue",
     "search_catalogue",
     "search_catalogue_page",
+    "recover_interrupted_downloads",
     "resolve_queue_reference",
 ]

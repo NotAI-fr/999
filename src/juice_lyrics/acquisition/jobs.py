@@ -315,24 +315,63 @@ class JobStore:
             self._save_raw(raw)
             return True
 
+    @property
+    def _running_path(self) -> Path:
+        return self.path.with_name(self.path.name + ".running")
+
+    @contextmanager
+    def running(self) -> Iterator[None]:
+        """Show other 999 processes that a job is being run right now.
+
+        The system drops the lock when the process ends, even if it is killed,
+        so a leftover lock file never looks like a running download.
+        """
+
+        if fcntl is None:
+            yield
+            return
+        self._ensure_parent()
+        with self._running_path.open("a") as handle:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_SH)
+            yield
+
     def recover_interrupted(self) -> list[AcquisitionJob]:
-        """Reset transient in-progress items so a new process can resume safely."""
-        jobs = self.list()
+        """Reset in-progress items left by a killed run so they can start again.
+
+        Does nothing while any 999 process is running a job, because its items
+        are in progress for real.
+        """
+
+        if fcntl is None or not self.path.exists():
+            return []
+        with self._running_path.open("a") as handle:
+            try:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return []
+            return self._reset_transient()
+
+    def _reset_transient(self) -> list[AcquisitionJob]:
         changed: list[AcquisitionJob] = []
         transient = {
             AcquisitionState.CHECKING_EXISTING,
             AcquisitionState.DOWNLOADING,
             AcquisitionState.VALIDATING,
         }
-        for job in jobs:
-            job_changed = False
-            for entry in job.items:
-                if entry.state in transient:
+        with self._locked():
+            raw = self._load_raw()
+            for job_id, payload in raw.get("jobs", {}).items():
+                job = AcquisitionJob.from_dict(payload)
+                interrupted = [entry for entry in job.items if entry.state in transient]
+                if not interrupted:
+                    continue
+                for entry in interrupted:
                     entry.state = AcquisitionState.PENDING
                     entry.error = "Recovered after an interrupted acquisition run"
                     entry.resumed = False
-                    job_changed = True
-            if job_changed:
-                self.save(job)
+                job.touch()
+                raw["jobs"][job_id] = job.to_dict()
                 changed.append(job)
+            if changed:
+                self._save_raw(raw)
         return changed
