@@ -32,6 +32,8 @@ from ...services.download_queue import (
     QueueBatchAddResult,
     QueueBatchAddStatus,
 )
+from ...playback import PlayerUnavailable
+from ...services.preview import preview_track
 from ...services.session_media import SessionAssetKind, SongSessionMedia
 from .base import HubScreen
 from .cover import CoverArtDialog, CoverArtProvider
@@ -235,7 +237,7 @@ class BrowseScreen(HubScreen):
             yield PaginationControl("p Previous", -1, id="browse-previous")
             yield Static("No catalogue page loaded", id="browse-page-position", markup=False)
             yield PaginationControl("n Next", 1, id="browse-next")
-        yield Static("↑↓ Move · Enter Details · Space Mark · a Add · ? Help", id="browse-shortcuts", markup=False)
+        yield Static("↑↓ Move · Enter Details · l Listen · Space Mark · a Add · ? Help", id="browse-shortcuts", markup=False)
 
     def action_focus_search(self) -> None:
         self.query_one("#browse-query", Input).focus()
@@ -580,6 +582,8 @@ class BrowseScreen(HubScreen):
             self._add_selected_to_queue(SessionAssetKind.EDIT)
         elif event.key in {"S", "shift+s"}:
             self._add_selected_to_queue(SessionAssetKind.FILES)
+        elif event.key == "l":
+            self._listen()
         elif event.key == "c":
             self._show_cover_art()
         elif event.key == "space":
@@ -644,6 +648,31 @@ class BrowseScreen(HubScreen):
             else f"Checking {count} selected songs and Downloads…"
         )
         self._queue_plan_worker = self._plan_queue_add(selections, marked)
+
+    def _listen(self) -> None:
+        """Preview the selected song, or pause it when it is already playing."""
+
+        if not self.results:
+            self._set_status("Select a song first to listen to it.", error=True)
+            return
+        track = preview_track(self.settings, self.results[self.selected_index])
+        if track is None:
+            self._set_status("This song has no audio to listen to.", error=True)
+            return
+        preview = self.app.preview
+        if preview.snapshot.track == track:
+            preview.toggle()
+            return
+        try:
+            preview.play(track)
+        except (PlayerUnavailable, ValueError) as exc:
+            self._set_status(str(exc), error=True)
+
+    def playing_changed(self) -> None:
+        """Move the note that marks the playing song."""
+
+        if self.results:
+            self._render_results()
 
     def _show_cover_art(self) -> None:
         if not self.results:
@@ -779,8 +808,11 @@ class BrowseScreen(HubScreen):
         panel_width = self.query_one("#browse-results-scroll", VerticalScroll).size.width
         title_width = max(26, min(64, panel_width - 62))
         lines: list[str] = []
+        playing = self.app.preview.snapshot.track
         for index, result in enumerate(self.results):
             marker = ">" if index == self.selected_index else " "
+            if marker == " " and playing is not None and preview_track(self.settings, result) == playing:
+                marker = "♪"
             song_key = self._song_key(result)
             marked = (
                 "[x]" if song_key is not None and song_key in self.marked else "[ ]"
@@ -930,12 +962,12 @@ class BrowseScreen(HubScreen):
             text = (
                 f"Space {toggle.lower()} · a add selected · ? help"
                 if count
-                else "↑↓ move · Enter details · a add · ? help"
+                else "↑↓ move · l listen · Enter details · a add · ? help"
             )
         elif count:
-            text = f"↑↓ Move · Enter Details · Space {toggle} · a Add selected · c Cover · ? Help"
+            text = f"↑↓ Move · Enter Details · l Listen · Space {toggle} · a Add selected · c Cover · ? Help"
         else:
-            text = "↑↓ Move · Enter Details · Space Mark · a Add · c Cover · ? Help"
+            text = "↑↓ Move · Enter Details · l Listen · Space Mark · a Add · c Cover · ? Help"
         shortcuts.update(Text(text, no_wrap=True, overflow="ellipsis"))
 
     @staticmethod

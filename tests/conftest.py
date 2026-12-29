@@ -36,12 +36,18 @@ def _offline_catalogue_extras(monkeypatch):
     """The Dashboard and cover viewer must never reach the live API from tests."""
 
     import juice_lyrics.tui.app as tui_app
+    from juice_lyrics.playback import PlayerUnavailable
 
     def offline(*args, **kwargs):
         raise RuntimeError("The catalogue API is offline in tests")
 
     monkeypatch.setattr(tui_app, "get_catalogue_stats", offline)
     monkeypatch.setattr(tui_app, "get_cover_art", offline)
+
+    def silent(*args, **kwargs):
+        raise PlayerUnavailable("Audio is off in tests")
+
+    monkeypatch.setattr(tui_app, "MpvPlayer", silent)
 
 
 @pytest.fixture(autouse=True)

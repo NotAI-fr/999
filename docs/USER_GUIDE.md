@@ -29,6 +29,11 @@ Covers are fetched only when you ask and are cached; with the optional
 `Pillow` package installed (`pipx inject 999 Pillow`, or the
 `covers` extra) the cover is drawn in the terminal, otherwise `o` opens it in
 your image viewer.
+Press `l` in Browse to listen to the selected song before acquiring it, and `l`
+again to pause. A small player stays at the bottom while you keep browsing:
+`P` pauses or resumes in any section, `[` and `]` skip 5 seconds, and `X` closes
+it. You can also click its time line and buttons. The song is streamed, so
+nothing is saved. This needs `mpv` from your system's packages.
 Browse uses `Space` to mark songs and `a` to add the current or marked songs
 directly to Downloads; adding does not start a download. In Downloads, `d`
 downloads one selected song, `t` retries a failed song, and `A` starts the
