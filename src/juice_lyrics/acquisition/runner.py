@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import dataclass
 import hashlib
 import time
@@ -119,6 +120,27 @@ def run_job(
     the downloader remains responsible for HTTP transport and file validation.
     """
 
+    running = getattr(store, "running", nullcontext)
+    with running():
+        return _run_items(
+            job,
+            store,
+            policy=policy,
+            progress=progress,
+            postprocess=postprocess,
+            item_indexes=item_indexes,
+        )
+
+
+def _run_items(
+    job: AcquisitionJob,
+    store: JobStore,
+    *,
+    policy: DownloadPolicy | None,
+    progress: ItemProgressCallback | None,
+    postprocess: PostprocessCallback | None,
+    item_indexes: set[int] | None,
+) -> AcquisitionRunSummary:
     policy = policy or DownloadPolicy()
     total = len(job.items)
 

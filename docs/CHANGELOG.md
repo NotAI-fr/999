@@ -12,6 +12,9 @@ published.
   they have loaded.
 - The Dashboard shows the current download count when you come back to it,
   without pressing `r`.
+- A song no longer stays stuck as "downloading" when 999 was killed just before
+  its download started. It goes back in the queue the next time 999 opens,
+  unless another 999 is still downloading.
 
 ### Changed
 

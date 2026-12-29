@@ -38,6 +38,7 @@ from ..services.download_queue import (
     plan_download_retry,
     plan_queue_batch_additions,
     project_download_queue,
+    recover_interrupted_downloads,
 )
 from ..services.library_status import LibrarySnapshot, LibraryStatus, get_library_snapshot, get_library_status
 from ..services.library_identity import IdentityBackfillResult, backfill_catalogue_identities
@@ -1282,5 +1283,6 @@ class JuiceLyricsApp(App[None]):
 def run_tui(settings: Any) -> int:
     """Run the interactive application and return a CLI-compatible exit code."""
 
+    recover_interrupted_downloads()
     JuiceLyricsApp(settings).run()
     return 0
