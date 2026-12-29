@@ -25,6 +25,8 @@ jobs:
           cache: pip
       - name: Install project and test tools
         run: python -m pip install --upgrade pip build pytest && python -m pip install -e .
+      - name: Install mpv for the playback tests
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mpv
       - name: Run tests
         run: pytest -q
       - name: Compile sources

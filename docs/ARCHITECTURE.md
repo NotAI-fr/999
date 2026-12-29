@@ -235,6 +235,22 @@ Interrupted `.part` files are not treated as completed resources.
 
 Different explicit versions, such as v1 and v2, must not automatically be considered duplicates.
 
+## Playback layer
+
+`playback/base.py` describes an audio player (play a URL, pause, seek, stop,
+status). `playback/mpv.py` implements it with one hidden `mpv` process, which
+is optional and started by the first song. mpv holds one end of a private
+socket pair and quits when that closes, so nothing keeps playing after 999 is
+killed. The user's own mpv configuration is ignored and never changed.
+
+`services/preview.py` holds the rules for listening to a catalogue song before
+acquiring it. Neither module may import Textual: other front ends reuse them.
+Status arrives on a background thread, so a front end hands it over to its own
+thread. Previews only stream. They never touch the library, the download queue
+or the disk.
+
+No screen uses the preview player yet.
+
 ## CLI layer
 
 Responsibilities:
