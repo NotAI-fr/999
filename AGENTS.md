@@ -65,6 +65,8 @@ the other `docs/` files for architecture, decisions, and user behavior.
 - Shell completion generation: `src/juice_lyrics/services/shell_completion.py`
 - Matching/identity: `src/juice_lyrics/library/matching.py` and
   `src/juice_lyrics/services/library_identity.py`
+- Preview playback: `src/juice_lyrics/services/preview.py` and
+  `src/juice_lyrics/playback/` (no Textual imports)
 - State: `src/juice_lyrics/state.py`
 - Media/sidecars/backups: `src/juice_lyrics/library/media.py`,
   `src/juice_lyrics/lyrics/sidecar.py`, `src/juice_lyrics/backup/manager.py`

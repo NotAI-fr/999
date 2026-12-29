@@ -45,6 +45,9 @@ Do not rewrite working behavior without a clear reason.
 
 Do not make unit tests depend on the live Juice WRLD API.
 
+`tests/test_playback_mpv.py` runs the real `mpv` against a local server, without
+sound. Those tests are skipped where mpv is not installed; CI installs it.
+
 Use fixed/mock API responses for deterministic tests.
 
 New components should receive focused tests before being integrated into the main sync workflow.
