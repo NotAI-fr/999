@@ -99,7 +99,7 @@ def draw_bar(snapshot: PreviewSnapshot, width: int, colors: Mapping[str, str] = 
     toggle = "p Pause" if pausable else "p Play again" if state is PlaybackState.ENDED else (
         "p Try again" if state is PlaybackState.FAILED else "p Play"
     )
-    labels = [(toggle, "toggle"), ("← ", "back"), ("→ Skip", "forward")]
+    labels = [(toggle, "toggle"), ("← ", "back"), ("→ Skip   ", "forward"), ("Esc Close", "stop")]
     if width < 50:
         labels = [("p", "toggle"), ("← ", "back"), ("→", "forward")]
     keys_width = sum(len(label) for label, _ in labels) + 3

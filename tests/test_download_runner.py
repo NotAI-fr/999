@@ -1,4 +1,5 @@
 import threading
+from dataclasses import replace
 from pathlib import Path
 
 from juice_lyrics.config.settings import Settings
@@ -168,3 +169,28 @@ def test_the_summary_leaves_out_what_did_not_happen():
     assert batch_message(1, 2, 1) == "Downloaded 1 song · 2 failed · 1 skipped"
     assert batch_message(0, 1, 0) == "1 song failed"
     assert batch_message(0, 0, 2, stopped=True) == "Stopped, the rest stay queued · 2 songs skipped"
+
+
+def test_a_song_queued_for_later_starts_without_the_ones_queued_with_it():
+    release, begun, ran = threading.Event(), threading.Event(), []
+    songs = tuple(replace(_plan(f"job:{n}"), song_id=str(n)) for n in range(3))
+
+    def execute(settings, plan, **kwargs):
+        ran.extend(song.reference for song in plan.eligible)
+        begun.set()
+        release.wait(5)
+        return DownloadAllResult(DownloadBatchStatus.COMPLETED, "Done", len(plan.eligible))
+
+    runner = DownloadRunner(
+        Settings(), plan_all=lambda settings: DownloadAllPlan(songs, 0, 0, 0, 0), execute_all=execute
+    )
+    try:
+        assert runner.start_waiting([("job:1", "1")])
+        assert begun.wait(5)
+        assert not runner.start_waiting([("job:1", "1")])
+        assert runner.start_waiting([("job:2", "2")])
+        assert runner.activity.total == 2
+    finally:
+        release.set()
+    assert runner.wait(5)
+    assert ran == ["job:1", "job:2"]

@@ -254,6 +254,8 @@ def test_filter_only_searches_forward_category_era_and_both_from_filter_fields(t
     calls = []
 
     def search(settings, query, **kwargs):
+        if kwargs["category"] == "recording_session":
+            return ()
         calls.append((query, kwargs))
         return (_result(1, "Filtered Song"),)
 
@@ -358,6 +360,8 @@ def test_filter_only_refresh_and_screen_switch_preserve_blank_title_and_state(tm
     results = (_result(1, "One"), _result(2, "Two"))
 
     def search(settings, query, **kwargs):
+        if kwargs["category"] == "recording_session":
+            return ()
         calls.append((query, kwargs))
         return results
 
@@ -430,6 +434,8 @@ def test_search_forwards_filters_and_preserves_service_order(tmp_path):
     expected = (_result(1, "First"), _result(2, "Second"), _result(3, "Third"))
 
     def search(settings, query, **kwargs):
+        if kwargs["category"] == "recording_session":
+            return ()
         calls.append((query, kwargs))
         return expected
 
@@ -1546,5 +1552,39 @@ def test_messages_appear_in_the_frame_and_never_as_a_pop_up(tmp_path):
             await pilot.pause(0.3)
             assert "Search" in _text(app, "#key-line")
             assert browse is app.screen and not app._notifications
+
+    asyncio.run(scenario())
+
+
+def test_queue_for_later_waits_until_a_is_pressed_on_it(tmp_path):
+    added, started, waiting = [], [], []
+    song = _result(1, "Rental")
+    item = DownloadQueueItem(
+        reference="job:1", song_id="1", title="Rental", artist=None, category=None, era=None,
+        destination=tmp_path / "Rental.mp3", status=DownloadQueueItemStatus.QUEUED, bytes_written=0,
+        expected_bytes=None, failure_stage=None, error=None, retryable=True, queued_at="2026-08-30T12:00:00+00:00",
+    )
+
+    def creator(plan):
+        waiting.append(item)
+        return QueueAddResult(QueueAddStatus.ADDED, "Added 1 song", added_count=1, queue_references=("job:1",))
+
+    async def scenario():
+        app = _app(
+            tmp_path, search=lambda *args, **kwargs: (song,), queue_add=creator,
+            queue_plan=lambda settings, songs: QueueAddResult(QueueAddStatus.READY, "Ready", plan=_queue_plan(tmp_path, songs[0])),
+            downloads=lambda: DownloadQueueSnapshot(tuple(waiting), len(waiting), 0, 0, 0, 0),
+        )
+        async with app.run_test(size=(120, 32)) as pilot:
+            app.download_runner.add = added.append
+            app.download_runner.start_waiting = lambda songs: started.append(songs) or True
+            await _open_browse(app, pilot)
+            await _submit(app, pilot, "rental")
+            await pilot.press("enter", "w")
+            await _until(pilot, lambda: app.screen.queued)
+            assert added == [] and started == []
+            assert "waiting in Downloads" in _text(app, "#browse-status")
+            await pilot.press("a")
+            assert started == [[("job:1", "1")]] and added == []
 
     asyncio.run(scenario())

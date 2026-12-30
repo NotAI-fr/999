@@ -62,6 +62,10 @@ class DownloadFinished:
     skipped: int = 0
 
 
+# A job in the queue, and the song in it or None for every song it has.
+_Added = tuple[str, str | None]
+
+
 class DownloadRunner:
     def __init__(
         self,
@@ -90,7 +94,9 @@ class DownloadRunner:
         self._thread: threading.Thread | None = None
         self._activity = DownloadActivity()
         # Songs to download after the ones that are running.
-        self._waiting: list[str] = []
+        self._waiting: list[_Added] = []
+        # Those, and the ones that are running.
+        self._lined_up: set[_Added] = set()
         self._done = 0
 
     @property
@@ -105,24 +111,38 @@ class DownloadRunner:
     def start_all(self, plan: DownloadAllPlan) -> bool:
         """Download the planned songs in order. False when a download is running."""
 
-        return self._start(lambda: self._run_all(plan), total=len(plan.eligible))
+        return self._start(lambda: self._run_all(plan), total=len(plan.eligible),
+                           lined_up=[(song.job_id, None) for song in plan.eligible])
 
     def add(self, references: Iterable[str]) -> None:
         """Download these queued songs now, or right after the running ones."""
 
-        references = list(references)
-        if not references:
-            return
+        # Songs that were added together share a job. Matching on that instead of
+        # the position also works after another song of the queue was removed.
+        self._line_up([(reference.rpartition(":")[0], None) for reference in references])
+
+    def start_waiting(self, songs: Iterable[tuple[str, str]]) -> bool:
+        """Start songs that were queued for later, given as (reference, song ID).
+
+        Unlike ``add`` this leaves the songs they were queued with alone. False
+        when they were already in line, or the queue is stopping.
+        """
+
+        return self._line_up([(reference.rpartition(":")[0], song_id) for reference, song_id in songs])
+
+    def _line_up(self, added: list[_Added]) -> bool:
         with self._lock:
-            if self._activity.running and not self._stop.is_set():
-                self._waiting.extend(references)
-                self._activity = replace(
-                    self._activity, total=self._activity.total + len(references), is_batch=True
-                )
-                return
             if self._activity.running:
-                return  # stopping: the songs stay queued like the rest
-        self._start(lambda: self._run_added(references), total=len(references))
+                added = [(job, song) for job, song in added if not {(job, song), (job, None)} & self._lined_up]
+                if not added or self._stop.is_set():
+                    return False  # stopping: the songs stay queued like the rest
+                self._waiting.extend(added)
+                self._lined_up.update(added)
+                self._activity = replace(
+                    self._activity, total=self._activity.total + len(added), is_batch=True
+                )
+                return True
+        return bool(added) and self._start(lambda: self._run_added(added), total=len(added), lined_up=added)
 
     def start_one(self, reference: str, title: str = "") -> bool:
         return self._start(lambda: self._run_one(reference), reference, title)
@@ -151,7 +171,8 @@ class DownloadRunner:
         return not thread.is_alive()
 
     def _start(
-        self, run: Callable[[], DownloadFinished], reference: str | None = None, title: str = "", total: int = 1
+        self, run: Callable[[], DownloadFinished], reference: str | None = None, title: str = "", total: int = 1,
+        lined_up: Iterable[_Added] = (),
     ) -> bool:
         song = None if reference is None else DownloadProgress(reference, DownloadExecutionStatus.DOWNLOADING)
         with self._lock:
@@ -159,6 +180,7 @@ class DownloadRunner:
                 return False
             self._stop.clear()
             self._waiting.clear()
+            self._lined_up = set(lined_up)
             self._done = 0
             self._activity = DownloadActivity(
                 running=True,
@@ -189,14 +211,14 @@ class DownloadRunner:
                     False, f"Download failed safely: {exc or type(exc).__name__}", library_changed=True
                 ))
             with self._lock:
-                references, self._waiting = self._waiting, []
+                added, self._waiting = self._waiting, []
                 stopped = self._stop.is_set()
-                if stopped or not references:
+                if stopped or not added:
                     # In one step with the check, so no added song is missed.
                     self._activity = DownloadActivity()
                     break
-                self._done = self._activity.total - len(references)
-            run = partial(self._run_added, references)
+                self._done = self._activity.total - len(added)
+            run = partial(self._run_added, added)
         if self._on_finished is not None:
             self._on_finished(_together(results, stopped=stopped))
 
@@ -213,14 +235,13 @@ class DownloadRunner:
             result.skipped_count,
         )
 
-    def _run_added(self, references: list[str]) -> DownloadFinished:
+    def _run_added(self, added: list[_Added]) -> DownloadFinished:
         planned = self._plan_all(self._settings)
         if isinstance(planned, DownloadAllResult):
             return DownloadFinished(False, planned.message)
-        # Songs that were added together share a job. Matching on that instead of
-        # the position also works after another song of the queue was removed.
-        jobs = {reference.rpartition(":")[0] for reference in references}
-        eligible = tuple(song for song in planned.eligible if song.job_id in jobs)
+        eligible = tuple(
+            song for song in planned.eligible if {(song.job_id, None), (song.job_id, song.song_id)} & set(added)
+        )
         return self._run_all(replace(planned, eligible=eligible)) if eligible else DownloadFinished(True, "")
 
     def _run_one(self, reference: str) -> DownloadFinished:

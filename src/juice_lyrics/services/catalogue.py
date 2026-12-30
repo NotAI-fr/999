@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 import re
@@ -51,6 +51,8 @@ class CatalogueSearchResult:
     alternate_titles: tuple[str, ...] = ()
     lyric_match: str | None = None
     facts: tuple[tuple[str, str], ...] = ()
+    # The site's own entry for the recording session; see recording_sessions.py.
+    recording: CatalogueSearchResult | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -278,6 +280,8 @@ _FACTS = (
     ("Version", "leak_type", ""),
     ("Tempo", "", ""),
     ("Engineers", "engineers", ""),
+    ("Session name", "session_titles", ""),
+    ("Vocal takes", "session_tracking", "total vocal takes"),
     ("Notes", "additional_information", ""),
     ("Instrumental", "instrumentals", ""),
     ("Originals", "bitrate", ""),

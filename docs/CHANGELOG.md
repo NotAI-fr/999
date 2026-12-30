@@ -15,6 +15,8 @@ published.
   folder, a clock for songs in Downloads, and a sign when the site has no audio.
   They need a Nerd Font; `icons = "plain"` in `config.toml` works with any font.
 - `m` opens a menu with the things that are needed now and then.
+- "Queue for later" in the Enter menu of Browse adds songs without starting them.
+- `Esc` closes the player when no window or field is open.
 
 ### Changed
 
@@ -25,6 +27,8 @@ published.
   already waiting in Downloads keep waiting. 999 asks first above 500 MB.
 - Browse is one long list that loads more songs by itself, with the search and
   the filters on one line.
+- A song and its recording session are one row in Browse, with a microphone beside
+  the title, instead of two rows of which one had no audio.
 - The panel in Browse shows song info: recording dates, studio, release or leak date,
   tempo, engineers and notes from the site. `y` opens the lyrics in their own window.
 - Fewer keys. In Browse, `n`, `p`, `M`, `u`, `c`, `s` and `S` moved into the Enter

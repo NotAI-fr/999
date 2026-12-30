@@ -166,6 +166,7 @@ class JuiceLyricsApp(App[None]):
         Binding("p", "player('toggle')", "Pause or resume", show=False),
         Binding("left", "player('back')", "Back", show=False),
         Binding("right", "player('forward')", "Forward", show=False),
+        Binding("escape", "player('stop')", "Close the player", show=False),
     ]
 
     def _get_dom_base(self):
@@ -444,6 +445,16 @@ class JuiceLyricsApp(App[None]):
         self._downloads_screen.invalidate_snapshot()
         self.download_runner.add(added.queue_references)
         self._show_downloading()
+
+    def start_waiting(self, songs: list[tuple[str, str]]) -> bool:
+        """Download songs that were queued for later."""
+
+        started = self.download_runner.start_waiting(songs)
+        self._show_downloading()
+        return started
+
+    def queue_changed(self) -> None:
+        self._downloads_screen.invalidate_snapshot()
 
     @property
     def _browse_screen(self) -> BrowseScreen:

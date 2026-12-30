@@ -185,7 +185,7 @@ def test_bar_can_be_clicked(tmp_path):
         for button_start, _, _ in layout.buttons:
             await pilot.click(PlayerBar, offset=(left + button_start + 1, first_line + 1))
         await pilot.pause()
-        assert [call[0] for call in fake.calls] == ["seek", "pause", "seek", "seek"]
+        assert [call[0] for call in fake.calls] == ["seek", "pause", "seek", "seek", "stop"]
         assert fake.calls[0][1] == pytest.approx(100, abs=3)
 
     _run(tmp_path, scenario)
@@ -311,3 +311,20 @@ def test_choosing_another_song_cancels_a_session_edit_lookup(tmp_path):
         assert fake.calls == [("play", "Neon Rain")]
 
     _run(tmp_path, scenario, session_media_provider=slow)
+
+
+def test_esc_closes_the_player_after_windows_and_fields(tmp_path):
+    async def scenario(app, pilot, fake):
+        await pilot.press("l")
+        fake.set(state=PlaybackState.PLAYING, position=1.0, duration=200.0)
+        await pilot.pause()
+        bar = app.screen.query_one(PlayerBar)
+        for keys in (("enter", "escape"), ("m", "escape"), ("slash", "escape"), ("enter", "i", "escape")):
+            await pilot.press(*keys)
+            await pilot.pause()
+            assert bar.display and app.screen.id == "screen-browse"
+        await pilot.press("escape")
+        await pilot.pause()
+        assert not bar.display and ("stop",) in fake.calls
+
+    _run(tmp_path, scenario)

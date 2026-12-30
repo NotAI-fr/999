@@ -58,7 +58,7 @@ made up.
 **Browse:** search by title, alternate title or lyric, listen to a song, and
 download it while you keep browsing.
 
-![Browse with a title search, ticks on songs that are in the library, a clock on one that is downloading, the details of the selected song and a song playing in the player bar](docs/assets/screenshots/browse.png)
+![Browse with a title search, ticks on songs that are in the library, a clock on one that is downloading, microphones on songs with a recording session, the details of the selected song and a song playing in the player bar](docs/assets/screenshots/browse.png)
 
 **Lyric Updates:** see exactly which lines the site corrected before applying.
 

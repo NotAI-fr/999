@@ -45,13 +45,20 @@ audio on the site. The panel on the right says the same in words. The icons need
 a [Nerd Font](https://www.nerdfonts.com) in your terminal. If you see boxes
 instead, set `icons = "plain"` in `config.toml`.
 
+A song and the site's separate entry for its recording session share one row, with
+a microphone beside the title. The panel then also shows what the session entry
+adds, such as the number of vocal takes. They are only joined when the names are
+equal and it is clear which belong together; other sessions keep their own row. A
+recording session does not always come with a session edit you can download.
+
 - `l` listens to the selected song, and again pauses it.
 - `a` downloads it straight away. You can keep browsing or add more songs, which
   download one after another. 999 only asks first above 500 MB.
 - `y` opens the lyrics in their own window.
 - `Space` ticks a song and moves to the next one. `a` then downloads every ticked
   song.
-- `Enter` opens a menu with the rest: the lyrics, Song info, the session edit, the session
+- `Enter` opens a menu with the rest: the lyrics, Song info, **Queue for later** (the song waits
+  in Downloads until you press `a` on it or start the queue there), the session edit, the session
   files, cover art, and ticking the whole list.
 
 The panel on the right shows what the site knows about the selected song: other
@@ -68,7 +75,7 @@ drawn in the terminal, otherwise `o` opens it in your image viewer.
 The player stays at the bottom of every section while a song plays, and shows the
 current line of the site's timed lyrics, so you can check them first. You can
 also click its time line and keys. `m` has the next and previous song of the
-list, downloading the playing song, and closing the player. A song without main
+list, downloading the playing song, and closing the player. `Esc` closes it too when no window or field is open. A song without main
 audio plays its session edit. The song is streamed, so nothing is saved. This
 needs `mpv` from your system's packages.
 

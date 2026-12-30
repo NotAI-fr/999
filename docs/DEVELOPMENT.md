@@ -106,6 +106,9 @@ Rules for the screens:
   reaches the end, and for the lyrics and session files of a song when the selection rests on it.
   Side panels show song data, never lyrics (owner's decision, 2026-12-30); `y`
   or the Enter menu opens the lyrics.
+- `services/recording_sessions.py` joins a song with its `recording_session` entry
+  by equal name and era. Different eras only join when the list is complete and
+  the name occurs once. When unsure, both rows stay.
 - Ticks are kept while the list grows and cleared when the search or a filter
   changes.
 - Colours come from `tui/palette.py`, by name (`$block`, `$faint`). At startup
