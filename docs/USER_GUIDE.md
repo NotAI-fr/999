@@ -30,6 +30,9 @@ returns to the results.
 Home shows library lyric coverage, the download queue, and catalogue counts from
 the API's `/stats/` endpoint, cached like other catalogue data.
 
+999 takes its colours from your terminal when it starts, so it follows your theme,
+also a light or see-through one. After changing the theme, open 999 again.
+
 ### Browse
 
 Browse searches titles by default, and the catalogue also matches alternate

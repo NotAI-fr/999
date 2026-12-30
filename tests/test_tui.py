@@ -10,9 +10,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from juice_lyrics.config.settings import Settings
 from juice_lyrics.services import CatalogueFilterMetadata, LibraryStatus, QueueSnapshot
 from juice_lyrics.tui import JuiceLyricsApp
-from juice_lyrics.tui.palette import DARK, LIGHT
+from juice_lyrics.tui.palette import DARK, LIGHT, contrast, from_terminal
+from juice_lyrics.tui.terminal_colors import parse_answers
 from juice_lyrics.tui.screens.base import NavigationItem
 import pytest
+from textual.color import Color
 from textual.widgets import Button, Static
 
 
@@ -45,12 +47,13 @@ def _queue_snapshot(**changes) -> QueueSnapshot:
     return QueueSnapshot(**values)
 
 
-def _app(tmp_path: Path, *, library=None, queue=None) -> JuiceLyricsApp:
+def _app(tmp_path: Path, *, library=None, queue=None, **options) -> JuiceLyricsApp:
     return JuiceLyricsApp(
         Settings(music_dir=tmp_path / "music"),
         library_status_provider=library or (lambda settings: _library_status(tmp_path)),
         queue_snapshot_provider=queue or _queue_snapshot,
         catalogue_filters_provider=lambda *args, **kwargs: CatalogueFilterMetadata((), ()),
+        **options,
     )
 
 
@@ -467,21 +470,60 @@ def test_narrow_terminal_uses_single_column_dashboard(tmp_path):
     asyncio.run(scenario())
 
 
-def _contrast(first: str, second: str) -> float:
-    def light(color: str) -> float:
-        parts = [int(color[index:index + 2], 16) / 255 for index in (1, 3, 5)]
-        red, green, blue = (part / 12.92 if part <= 0.03928 else ((part + 0.055) / 1.055) ** 2.4 for part in parts)
-        return 0.2126 * red + 0.7152 * green + 0.0722 * blue
-
-    high, low = sorted((light(first), light(second)), reverse=True)
-    return (high + 0.05) / (low + 0.05)
-
-
 @pytest.mark.parametrize("colors", [DARK, LIGHT])
 def test_text_is_easy_to_read_on_every_layer(colors):
+    _assert_readable(colors, colors["ground"])
+
+
+def _assert_readable(colors, ground):
     for text in ("ink", "faint", "tint", "good", "bad"):
-        for layer in ("ground", "block", "raised", "picked"):
-            assert _contrast(colors[text], colors[layer]) >= 4.5, (text, layer)
+        for layer in (ground, colors["block"], colors["raised"], colors["picked"]):
+            assert contrast(Color.parse(colors[text]), Color.parse(layer)) >= 4.5, (text, layer)
+
+
+@pytest.mark.parametrize("background, foreground, blue, green, red", [
+    ("#1e1e2e", "#cdd6f4", "#89b4fa", "#a6e3a1", "#f38ba8"),  # Catppuccin
+    ("#002b36", "#839496", "#268bd2", "#859900", "#dc322f"),  # Solarized, low contrast
+    ("#fbf1c7", "#3c3836", "#458588", "#98971a", "#cc241d"),  # Gruvbox light
+    ("#000000", "#ffffff", "#0000ee", "#00cd00", "#cd0000"),  # xterm
+])
+def test_the_terminals_colours_are_used_and_stay_readable(background, foreground, blue, green, red):
+    colors = from_terminal(dict(background=background, foreground=foreground, blue=blue, green=green, red=red))
+
+    assert colors["ground"] == "ansi_default"
+    _assert_readable(colors, background)
+    assert len({background, colors["block"], colors["raised"], colors["picked"]}) == 4
+
+
+def test_colours_that_read_well_are_taken_as_they_are():
+    colors = from_terminal({"background": "#1e1e2e", "foreground": "#cdd6f4", "blue": "#89b4fa"})
+    assert (colors["ink"], colors["tint"]) == ("#CDD6F4", "#89B4FA")
+    assert from_terminal({"background": "#1e1e2e"}) is None
+
+
+def test_terminal_answers_of_any_length_are_understood():
+    answers = (
+        b"\x1b]10;rgb:cdcd/d6d6/f4f4\x1b\\\x1b]11;rgb:1e/1e/2e\x07"
+        b"\x1b]4;4;rgb:8989/b4b4/fafa\x07\x1b]4;7;rgb:ff/ff/ff\x07\x1b[?62;4c"
+    )
+    assert parse_answers(answers) == {"foreground": "#cdd6f4", "background": "#1e1e2e", "blue": "#89b4fa"}
+    assert parse_answers(b"\x1b[?6c") == {}
+
+
+def test_app_keeps_the_terminals_own_background(tmp_path):
+    async def scenario():
+        app = _app(tmp_path)
+        assert app.theme == "999-dark"
+        app = _app(tmp_path, terminal_colors={"background": "#fbf1c7", "foreground": "#3c3836", "blue": "#458588"})
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            assert app.ansi_color and not app.current_theme.dark
+            assert app.screen.styles.background.ansi == -1
+            await pilot.press("m")
+            await pilot.pause()
+            assert app.screen.styles.background.is_transparent
+
+    asyncio.run(scenario())
 
 
 def test_all_colours_come_from_the_palette(tmp_path):

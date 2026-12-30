@@ -6,7 +6,7 @@ Screen {
 }
 
 ModalScreen {
-    background: $ground 60%;
+    background: transparent;
 }
 
 #top-line {
@@ -160,7 +160,7 @@ Input > .input--placeholder {
 
 Input > .input--cursor {
     background: $tint;
-    color: $ground;
+    color: $on_tint;
     text-style: none;
 }
 

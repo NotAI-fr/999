@@ -106,9 +106,11 @@ Rules for the screens:
   reaches the end, and for the lyrics of a song when the selection rests on it.
 - Ticks are kept while the list grows and cleared when the search or a filter
   changes.
-- Colours come from `tui/palette.py`, by name (`$block`, `$faint`). Text must keep
-  a contrast of 4.5 on every layer, which a test checks. There is a light set,
-  which nothing selects yet.
+- Colours come from `tui/palette.py`, by name (`$block`, `$faint`). At startup
+  `tui/terminal_colors.py` asks the terminal for its colours and the layers are
+  mixed from them, on the terminal's own background. A terminal that does not
+  answer gets the fixed dark set. Text must keep a contrast of 4.5 on every
+  layer, which tests check.
 - `app.notify` writes in the top line, or in the key line when the message is long.
   There are no pop-up notices.
 - Lists use `RowList`, which draws only visible rows. Keep a key press under

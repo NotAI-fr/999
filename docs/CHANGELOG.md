@@ -18,8 +18,9 @@ published.
 
 ### Changed
 
-- New look: softly tinted blocks with their own dark colours instead of boxes and
-  lines, and one line of keys at the bottom.
+- New look: softly tinted blocks instead of boxes and lines, and one line of keys at
+  the bottom. The colours are made from your terminal's own background, text, blue,
+  green and red, in dark and light themes.
 - `a` in Browse downloads at once and you can keep browsing. Songs that were
   already waiting in Downloads keep waiting. 999 asks first above 500 MB.
 - Browse is one long list that loads more songs by itself, with the search and

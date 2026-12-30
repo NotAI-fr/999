@@ -1,12 +1,13 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
 from textual import work
 from textual.app import App
 from textual.binding import Binding
+from textual.color import Color
 from textual.message import Message
 from textual.notifications import SeverityLevel
 from textual.screen import ModalScreen
@@ -66,7 +67,8 @@ from ..services.library_sync import (
 )
 from ..services.settings_snapshot import SettingsSnapshot, get_settings_snapshot
 from .dialogs import MenuDialog
-from .palette import THEMES
+from .palette import THEMES, from_terminal, theme
+from .terminal_colors import ask_terminal
 from .player_bar import PlayerBar
 from .screens.base import HubScreen, NavigationItem
 from .screens.browse import BrowseScreen
@@ -211,11 +213,16 @@ class JuiceLyricsApp(App[None]):
         catalogue_stats_provider: CatalogueStatsProvider | None = _default_catalogue_stats,
         cover_art_provider: CoverArtProvider | None = _default_cover_art,
         preview_player_factory: Callable[[], AudioPlayer] = _default_preview_player,
+        terminal_colors: Mapping[str, str] | None = None,
     ) -> None:
         super().__init__()
-        for theme in THEMES:
-            self.register_theme(theme)
+        for fixed in THEMES:
+            self.register_theme(fixed)
         self.theme = THEMES[0].name
+        if (colors := from_terminal(terminal_colors or {})) is not None:
+            dark = Color.parse(colors["on_tint"]).brightness < 0.5
+            self.register_theme(theme("999-terminal", colors, dark=dark))
+            self.theme = "999-terminal"
         self.settings = settings
         self.library_status_provider = library_status_provider
         self.queue_snapshot_provider = queue_snapshot_provider
@@ -274,6 +281,8 @@ class JuiceLyricsApp(App[None]):
         self._preview_track: PreviewTrack | None = None
 
     def on_mount(self) -> None:
+        # Without this Textual would paint over the terminal's own background.
+        self.ansi_color = self.theme == "999-terminal"
         self.download_runner = DownloadRunner(
             self.settings,
             plan_one=self.download_plan_provider,
@@ -594,5 +603,5 @@ def run_tui(settings: Any) -> int:
     """Run the interactive application and return a CLI-compatible exit code."""
 
     recover_interrupted_downloads()
-    JuiceLyricsApp(settings).run()
+    JuiceLyricsApp(settings, terminal_colors=ask_terminal()).run()
     return 0
