@@ -103,7 +103,9 @@ Rules for the screens:
 - One letter means one thing everywhere. A new action goes in the Enter menu of
   its item or in `m` (More), not on a new key.
 - Browse shows one list. It asks the API for the next page of 50 before the user
-  reaches the end, and for the lyrics of a song when the selection rests on it.
+  reaches the end, and for the lyrics and session files of a song when the selection rests on it.
+  Side panels show song data, never lyrics (owner's decision, 2026-12-30); `y`
+  or the Enter menu opens the lyrics.
 - Ticks are kept while the list grows and cleared when the search or a filter
   changes.
 - Colours come from `tui/palette.py`, by name (`$block`, `$faint`). At startup

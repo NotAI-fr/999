@@ -303,3 +303,31 @@ def test_details_empty_invalid_index_and_fetch_fallback(tmp_path):
     assert details is not None
     assert details.title == "Fallback"
     assert details.lyrics is LyricAvailability.PLAIN
+
+
+def test_facts_drop_the_headings_and_line_breaks_of_the_site(tmp_path):
+    record = {
+        "id": 7,
+        "name": "Facts",
+        "record_dates": "Recorded\r\nMarch 2, 2018.\nFile Exported\nMarch 4, 2018.",
+        "recording_locations": "Guest's Vocals\nExample Studio, Chicago, IL.",
+        "date_leaked": "January 25, 2026",
+        "release_date": "Released\nMay 5, 2020.",
+        "leak_type": "Demo Track\n(Complete)",
+        "bpm": "136",
+        "key": "A minor",
+        "key_source": "analysis",
+        "instrumentals": "N/A",
+        "additional_information": "Two sentences. Both stay.",
+        "engineers": None,
+    }
+    result = get_song_details_by_id(Settings(music_dir=tmp_path), 7, details_fetcher=lambda *args: record)
+    assert result.facts == (
+        ("Recorded", "March 2, 2018\nFile Exported: March 4, 2018"),
+        ("Studio", "Guest's Vocals: Example Studio, Chicago, IL"),
+        ("Surfaced", "January 25, 2026"),
+        ("Released", "May 5, 2020"),
+        ("Version", "Demo Track (Complete)"),
+        ("Tempo", "136 BPM, A minor (estimated)"),
+        ("Notes", "Two sentences. Both stay."),
+    )

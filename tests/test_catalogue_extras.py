@@ -8,6 +8,7 @@ from urllib.parse import parse_qs, urlparse
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import pytest
+from rich.console import Group
 from textual.widgets import Input, Select
 
 import juice_lyrics.api.client as client
@@ -243,7 +244,10 @@ def _app(tmp_path, *, search, stats=None, cover=None):
 
 
 def _text(app, selector):
-    return str(app.query_one(selector).render())
+    widget = app.query_one(selector)
+    if isinstance(getattr(widget, "renderable", None), Group):
+        return "\n".join(str(part) for part in widget.renderable.renderables)
+    return str(widget.render())
 
 
 async def _search(app, pilot, query):

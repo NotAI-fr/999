@@ -24,7 +24,9 @@ published.
 - `a` in Browse downloads at once and you can keep browsing. Songs that were
   already waiting in Downloads keep waiting. 999 asks first above 500 MB.
 - Browse is one long list that loads more songs by itself, with the search and
-  the filters on one line. Lyrics show up when you rest on a song.
+  the filters on one line.
+- The panel in Browse shows song info: recording dates, studio, release or leak date,
+  tempo, engineers and notes from the site. `y` opens the lyrics in their own window.
 - Fewer keys. In Browse, `n`, `p`, `M`, `u`, `c`, `s` and `S` moved into the Enter
   menu or are no longer needed. The player uses `p` to pause and `←` `→` to skip;
   `P`, `[`, `]`, `<`, `>`, `+` and `X` are gone and their actions are in `m`. In

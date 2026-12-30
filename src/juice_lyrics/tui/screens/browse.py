@@ -7,6 +7,8 @@ from pathlib import Path
 from typing import Any
 
 from rich.cells import cell_len
+from rich.console import Group
+from rich.table import Table
 from rich.text import Text
 from textual import work
 from textual.binding import Binding
@@ -42,7 +44,7 @@ from ...services.preview import PreviewTrack, preview_track, session_edit_track
 from ...services.queue_additions import plan_media_or_session_edit, was_added
 from ...services.session_media import SessionAssetKind, SongSessionMedia, format_size
 from ..icons import icon_set
-from ..dialogs import ConfirmDialog, MenuDialog, SongInfoDialog
+from ..dialogs import ConfirmDialog, LyricsDialog, MenuDialog, SongInfoDialog
 from ..player_bar import fit
 from ..row_list import RowList
 from .base import HubScreen, Keys
@@ -69,6 +71,13 @@ _READ_AHEAD = 20
 # Wait until the selection rests before asking the site for a song's lyrics.
 _DETAILS_DELAY = 0.25
 _ASK_ABOVE = 500 * 1024**2
+_LYRICS_KIND = {
+    LyricAvailability.SYNCED: "Synced",
+    LyricAvailability.PLAIN: "Plain, without timing",
+    LyricAvailability.NONE: "None",
+}
+# Only in Song info: long, and rarely what someone is looking for.
+_LONG_FACTS = {"Instrumental", "Originals", "File names"}
 _LINE_TIMING = re.compile(r"^(?:\[\d+:\d+(?:[.:]\d+)?\])+\s*")
 _SEARCH_MODES = (("Titles", "title"), ("Lyrics", "lyrics"))
 _QUERY_PLACEHOLDERS = {
@@ -218,6 +227,9 @@ class BrowseScreen(HubScreen):
         self._more_worker: Worker[SearchOutcome] | None = None
         self._details_worker: Worker[DetailsOutcome] | None = None
         self._details_timer: Timer | None = None
+        self._details_loading: CatalogueSearchResult | None = None
+        self._lyrics_dialog: LyricsDialog | None = None
+        self._lyrics_song: CatalogueSearchResult | None = None
         self._details: dict[str, DetailsOutcome] = {}
         self._owned_worker: Worker[OwnedOutcome] | None = None
         self._owned_songs: OwnedSongs | None = None
@@ -260,7 +272,7 @@ class BrowseScreen(HubScreen):
                 ("Enter", "More for these songs"), ("/", "Search"), ("m", "More"),
             )
         return (
-            ("l", "Listen"), ("a", "Download"), ("Enter", "More for this song"),
+            ("l", "Listen"), ("a", "Download"), ("y", "Lyrics"), ("Enter", "More for this song"),
             ("Space", "Tick"), ("/", "Search"), ("m", "More"),
         )
 
@@ -574,16 +586,23 @@ class BrowseScreen(HubScreen):
         self._details_timer = self.set_timer(_DETAILS_DELAY, self._load_details)
 
     def _load_details(self) -> None:
+        if self._details_timer is not None:
+            self._details_timer.stop()
         selected = self.selected
-        if selected is not None and self._song_key(selected) not in self._details:
+        if selected is not None and self._song_key(selected) not in self._details and selected != self._details_loading:
+            self._details_loading = selected
             self._details_worker = self._run_details(selected)
 
     def _apply_details(self, outcome: DetailsOutcome) -> None:
+        if self._details_loading == outcome.result:
+            self._details_loading = None
         key = self._song_key(outcome.result)
         if key is not None:
             self._details[key] = outcome
         if self.selected == outcome.result:
             self._render_details()
+        if self._lyrics_dialog is not None and self._lyrics_song == outcome.result:
+            self._lyrics_dialog.show(_lyrics_or_error(outcome))
 
     def _find_owned(self) -> None:
         if self.results:
@@ -625,6 +644,8 @@ class BrowseScreen(HubScreen):
             self._add_selected_to_queue()
         elif event.key == "l":
             self._listen()
+        elif event.key == "y":
+            self._show_lyrics()
         elif event.key == "space":
             self._toggle_mark()
         elif event.key == "pagedown":
@@ -647,7 +668,10 @@ class BrowseScreen(HubScreen):
         many = bool(self.marked)
         options = [("a", "Download")]
         if not many:
-            options = [("l", "Listen"), *options, ("i", "Song info")]
+            options = [("l", "Listen"), *options]
+            if song.lyrics is not LyricAvailability.NONE:
+                options.append(("y", "Lyrics"))
+            options.append(("i", "Song info"))
         if self._session_plan_provider is not None:
             options += [("s", "Download the session edit"), ("f", "Download the session files")]
         if not many and song.media_path and self._cover_art_provider is not None:
@@ -662,6 +686,7 @@ class BrowseScreen(HubScreen):
         actions: dict[str, Callable[[], None]] = {
             "a": self._add_selected_to_queue,
             "l": self._listen,
+            "y": self._show_lyrics,
             "i": self._show_info,
             "s": lambda: self._add_selected_to_queue(SessionAssetKind.EDIT),
             "f": lambda: self._add_selected_to_queue(SessionAssetKind.FILES),
@@ -677,10 +702,7 @@ class BrowseScreen(HubScreen):
         if song is None:
             return
         key = self._song_key(song)
-        outcome = self._details.get(key) if key is not None else None
-        details = outcome.details if outcome is not None else None
         owned = self.owned.get(key) if key is not None else None
-        session = outcome.session if outcome is not None else None
         self.app.push_screen(SongInfoDialog(
             song.title or "Unknown title",
             (
@@ -688,18 +710,56 @@ class BrowseScreen(HubScreen):
                 ("Era", song.era),
                 ("Category", song.category),
                 ("Length", song.length),
-                ("Album", details.album if details is not None else None),
-                ("Artists", ", ".join(song.artists)),
-                ("Producers", ", ".join(song.producers)),
-                ("Lyrics", _lyrics_label(song.lyrics)),
-                ("Session edit", _assets(session.edits) if session is not None else None),
-                ("Session files", _assets(session.files) if session is not None else None),
+                *self._song_data(song),
+                *((label, value) for label, value in song.facts if label in _LONG_FACTS),
                 ("Your file", str(owned) if owned is not None else "Not in your library"),
                 ("On the site", song.media_path or "No main audio"),
                 ("Site ID", key),
             ),
-            text=_lyrics_text(details) if details is not None else "",
         ))
+
+    def _song_data(self, song: CatalogueSearchResult) -> list[tuple[str, str | None]]:
+        """What the panel and Song info both show, in the same order."""
+
+        outcome = self._details.get(self._song_key(song) or "")
+        session = outcome.session if outcome is not None else None
+        failed = outcome is not None and (outcome.error or outcome.session_error)
+        return [
+            ("Artists", ", ".join(song.artists)),
+            ("Producers", ", ".join(song.producers)),
+            ("Album", song.album),
+            ("Lyrics", _LYRICS_KIND[song.lyrics]),
+            *((label, value) for label, value in song.facts if label not in _LONG_FACTS),
+            # These come last, because they arrive a moment later.
+            ("Session edit", _assets(session.edits) if session is not None else None),
+            ("Session files", _assets(session.files) if session is not None
+             else "Could not be checked" if failed else None),
+        ]
+
+    def _show_lyrics(self) -> None:
+        song = self.selected
+        if song is None:
+            return
+        if song.lyrics is LyricAvailability.NONE:
+            self._set_status("The site has no lyrics for this song.")
+            return
+        key = self._song_key(song)
+        outcome = self._details.get(key or "")
+        if outcome is not None and outcome.error and key is not None:
+            # Opening the window again is the way to try again.
+            del self._details[key]
+            outcome = None
+        self._lyrics_dialog = LyricsDialog(
+            song.title or "Unknown title",
+            "Loading…" if outcome is None else _lyrics_or_error(outcome),
+        )
+        self._lyrics_song = song
+        self.app.push_screen(self._lyrics_dialog, self._lyrics_closed)
+        if outcome is None:
+            self._load_details()
+
+    def _lyrics_closed(self, _result: None) -> None:
+        self._lyrics_dialog = None
 
     def _add_selected_to_queue(self, session_kind: SessionAssetKind | None = None) -> None:
         if (self._queue_plan_worker is not None and not self._queue_plan_worker.is_finished) or self._queue_add_worker is not None:
@@ -948,33 +1008,22 @@ class BrowseScreen(HubScreen):
             return
         colors = self.app.theme_variables
         faint = colors["faint"]
-        outcome = self._details.get(self._song_key(song) or "")
-        details = outcome.details if outcome is not None else None
-        session = outcome.session if outcome is not None else None
-        text = Text(song.title or "Unknown title", style="bold")
-        text = Text().append_text(text)
-        text.append("\n" + " · ".join(filter(None, (song.era, song.category, song.length))), faint)
-        have = [_lyrics_label(song.lyrics)]
-        if session is not None and session.edits:
-            have.append("session edit")
-        if session is not None and session.files:
-            have.append("session files")
-        text.append("\n" + " · ".join(have), faint)
-        if meaning := self._icon_meaning(song):
-            text.append(f"\n{self._icon(song)}  {meaning}", faint)
+        head = Text().append(song.title or "Unknown title", "bold")
+        head.append("\n" + " · ".join(filter(None, (song.era, song.category, song.length))), faint)
         if song.alternate_titles:
-            text.append("\nAlso called " + ", ".join(song.alternate_titles), faint)
+            head.append("\nAlso called " + ", ".join(song.alternate_titles), faint)
+        if meaning := self._icon_meaning(song):
+            head.append(f"\n{self._icon(song)}  {meaning}", faint)
         if song.lyric_match:
-            text.append(f"\n\n“{song.lyric_match}”", colors["tint"])
-        if outcome is None:
-            text.append("\n\nLoading…", faint)
-        elif outcome.error:
-            text.append(f"\n\nThe lyrics could not be loaded: {outcome.error}", colors["bad"])
-        elif details is not None and (lyrics := _lyrics_text(details)):
-            text.append(f"\n\n{lyrics}")
-        if song.producers:
-            text.append("\n\nProduced by " + ", ".join(song.producers), faint)
-        self.query_one("#browse-details", Static).update(text)
+            head.append(f"\n\n“{song.lyric_match}”", colors["tint"])
+        head.append("\n")
+        data = Table.grid(padding=(0, 2, 0, 0))
+        data.add_column(width=13, style=faint)
+        data.add_column(ratio=1, overflow="fold")
+        for label, value in self._song_data(song):
+            if value:
+                data.add_row(label, Text(value))
+        self.query_one("#browse-details", Static).update(Group(head, data))
         self.query_one("#browse-details-scroll", VerticalScroll).scroll_home(animate=False, immediate=True)
 
     def _set_status(self, message: str, *, error: bool = False) -> None:
@@ -1016,12 +1065,10 @@ def _assets(assets: Sequence[Any]) -> str:
     return "\n".join(f"{asset.name} · {asset.size_label}" for asset in assets)
 
 
-def _lyrics_label(value: LyricAvailability) -> str:
-    return {
-        LyricAvailability.SYNCED: "Synced lyrics",
-        LyricAvailability.PLAIN: "Plain lyrics",
-        LyricAvailability.NONE: "No lyrics",
-    }[value]
+def _lyrics_or_error(outcome: DetailsOutcome) -> str:
+    if outcome.error or outcome.details is None:
+        return f"The lyrics could not be loaded: {outcome.error or 'the site did not answer'}"
+    return _lyrics_text(outcome.details) or "The site has no lyrics for this song."
 
 
 def _lyrics_text(details: SongDetails) -> str:

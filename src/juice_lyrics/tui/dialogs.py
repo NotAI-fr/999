@@ -170,11 +170,10 @@ class MenuDialog(ModalScreen[str | None]):
 class SongInfoDialog(ModalScreen[None]):
     """Everything known about one song."""
 
-    def __init__(self, title: str, fields: Sequence[tuple[str, str | None]], *, text: str = "") -> None:
+    def __init__(self, title: str, fields: Sequence[tuple[str, str | None]]) -> None:
         super().__init__()
         self._heading = title
         self._fields = tuple((label, value) for label, value in fields if value)
-        self._text = text
 
     def compose(self) -> ComposeResult:
         with Container(id="song-info"):
@@ -184,8 +183,6 @@ class SongInfoDialog(ModalScreen[None]):
                     for label, value in self._fields:
                         yield Static(label, classes="song-info-label", markup=False)
                         yield Static(value or "", markup=False)
-                if self._text:
-                    yield Static(self._text, id="song-info-text", markup=False)
             yield Static("↑↓ Scroll   Esc Close", id="menu-help", markup=False)
 
     def on_mount(self) -> None:
@@ -193,6 +190,40 @@ class SongInfoDialog(ModalScreen[None]):
 
     def on_key(self, event: Key) -> None:
         if event.key in {"escape", "enter", "q", "i"}:
+            self.dismiss(None)
+        elif event.key not in _SECTION_KEYS:
+            return
+        event.prevent_default()
+        event.stop()
+
+
+class LyricsDialog(ModalScreen[None]):
+    """The lyrics of one song. They may arrive while the window is open."""
+
+    def __init__(self, title: str, text: str) -> None:
+        super().__init__()
+        self._heading = title
+        self._text = text
+
+    def compose(self) -> ComposeResult:
+        with Container(id="lyrics-window"):
+            yield Static(self._heading, id="dialog-title", markup=False)
+            with VerticalScroll(id="lyrics-window-scroll"):
+                yield Static(self._text, id="lyrics-window-text", markup=False)
+            yield Static("↑↓ Scroll   Esc Close", id="menu-help", markup=False)
+
+    def on_mount(self) -> None:
+        self.query_one("#lyrics-window-scroll", VerticalScroll).focus()
+        # The lyrics can arrive between composing and mounting.
+        self.show(self._text)
+
+    def show(self, text: str) -> None:
+        self._text = text
+        for shown in self.query("#lyrics-window-text").results(Static):
+            shown.update(text)
+
+    def on_key(self, event: Key) -> None:
+        if event.key in {"escape", "enter", "q", "y"}:
             self.dismiss(None)
         elif event.key not in _SECTION_KEYS:
             return

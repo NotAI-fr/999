@@ -1,4 +1,5 @@
 import asyncio
+import re
 from dataclasses import replace
 from pathlib import Path
 import sys
@@ -6,6 +7,7 @@ from threading import Event
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from rich.console import Console, Group
 from textual.containers import VerticalScroll
 from textual.widgets import Input, Select, Static
 
@@ -132,11 +134,21 @@ def _app(
     )
 
 
+def _lyrics_window(app: JuiceLyricsApp) -> str:
+    found = app.screen.query("#lyrics-window-text")
+    return str(found.first(Static).renderable) if found else ""
+
+
 def _text(app: JuiceLyricsApp, selector: str) -> str:
     widget = app.query_one(selector)
     content = getattr(widget, "content", None)
     if content is None:
         content = getattr(widget, "renderable", None)
+    if isinstance(content, Group):
+        console = Console(width=200, color_system=None)
+        with console.capture() as shown:
+            console.print(content)
+        return "\n".join(line.rstrip() for line in shown.get().splitlines())
     # Static.render() returns a RichVisual whose repr is truncated, so read the
     # widget's content directly to get the full plain text.
     return str(content) if content is not None else str(widget.render())
@@ -565,7 +577,7 @@ def test_new_search_supersedes_stale_worker_result(tmp_path):
         release_first.set()
 
 
-def test_moving_shows_the_song_at_once_and_loads_lyrics_when_it_rests(tmp_path):
+def test_moving_shows_the_song_at_once_and_lyrics_open_in_a_window(tmp_path):
     results = (_result(1, "One"), _result(2, "Two"), _result(3, "Three"))
     detail_calls = []
 
@@ -583,14 +595,19 @@ def test_moving_shows_the_song_at_once_and_loads_lyrics_when_it_rests(tmp_path):
             await pilot.press("down", "j", "k")
             assert _chosen(app) == "Two"
             assert "Producer 2" in _text(app, "#browse-details")
-            await _until(pilot, lambda: "lyric 2" in _text(app, "#browse-details"))
+            await _until(pilot, lambda: len(detail_calls) == 1 or (2, {"selection_index": 2}) in detail_calls)
+            await pilot.press("y")
+            await _until(pilot, lambda: "lyric 2\nagain" in _lyrics_window(app))
+            assert "00:01" not in _lyrics_window(app)
+            await pilot.press("escape")
             # The songs that were only passed are not asked for.
             assert (3, {"selection_index": 3}) not in detail_calls
-            assert "lyric 2\nagain" in _text(app, "#browse-details")
-            assert "00:01" not in _text(app, "#browse-details")
+            assert "lyric 2" not in _text(app, "#browse-details")
             calls = len(detail_calls)
-            await pilot.press("down", "up")
-            assert "lyric 2" in _text(app, "#browse-details")
+            await pilot.press("down", "up", "enter", "y")
+            assert "lyric 2" in _lyrics_window(app)
+            await pilot.press("y")
+            assert app.screen.id == "screen-browse"
             await pilot.pause(0.4)
             assert len(detail_calls) == calls
 
@@ -615,16 +632,61 @@ def test_details_say_what_lyrics_a_song_has(tmp_path):
         async with app.run_test(size=(120, 32)) as pilot:
             await _open_browse(app, pilot)
             await _submit(app, pilot, "lyrics")
-            await _until(pilot, lambda: "timed line" in _text(app, "#browse-details"))
-            assert "Synced lyrics" in _text(app, "#browse-details")
+            assert re.search(r"Lyrics +Synced", _text(app, "#browse-details"))
             await pilot.press("down")
-            await _until(pilot, lambda: "ordinary plain lyrics" in _text(app, "#browse-details"))
-            assert "Plain lyrics" in _text(app, "#browse-details")
-            await pilot.press("down")
-            assert "No lyrics" in _text(app, "#browse-details")
+            assert re.search(r"Lyrics +Plain", _text(app, "#browse-details"))
+            # Not loaded yet: the window opens at once and fills in.
+            await pilot.press("y")
+            await _until(pilot, lambda: "ordinary plain lyrics" in _lyrics_window(app))
+            await pilot.press("escape", "down")
+            assert re.search(r"Lyrics +None", _text(app, "#browse-details"))
+            await pilot.press("y")
+            assert app.screen.id == "screen-browse"
+            assert "no lyrics" in _text(app, "#browse-status")
             assert NERD.no_audio in _text(app, "#browse-results").splitlines()[2]
             assert "No audio on the site" in _text(app, "#browse-details")
-            await _until(pilot, lambda: "the site is away" in _text(app, "#browse-details"))
+            await _until(pilot, lambda: "Could not be checked" in _text(app, "#browse-details"))
+
+    asyncio.run(scenario())
+
+
+def test_lyrics_that_failed_to_load_are_tried_again(tmp_path):
+    song = _result(1, "Away")
+    calls = []
+
+    def details(settings, query, **kwargs):
+        calls.append(query)
+        if len(calls) == 1:
+            raise RuntimeError("the site is away")
+        return _details(song, synced="[00:01.00] back again")
+
+    async def scenario():
+        app = _app(tmp_path, search=lambda *args, **kwargs: (song,), details=details)
+        async with app.run_test(size=(120, 32)) as pilot:
+            await _open_browse(app, pilot)
+            await _submit(app, pilot, "away")
+            await pilot.press("y")
+            await _until(pilot, lambda: "the site is away" in _lyrics_window(app))
+            await pilot.press("escape", "y")
+            await _until(pilot, lambda: "back again" in _lyrics_window(app))
+
+    asyncio.run(scenario())
+
+
+def test_the_panel_shows_the_site_data_and_song_info_the_rest(tmp_path):
+    song = replace(_result(1, "Facts"), facts=(("Recorded", "March 28, 2018"), ("File names", "facts-v2")))
+
+    async def scenario():
+        app = _app(tmp_path, search=lambda *args, **kwargs: (song,))
+        async with app.run_test(size=(120, 32)) as pilot:
+            await _open_browse(app, pilot)
+            await _submit(app, pilot, "facts")
+            assert re.search(r"Recorded +March 28, 2018", _text(app, "#browse-details"))
+            assert "facts-v2" not in _text(app, "#browse-details")
+            await pilot.press("enter", "i")
+            await pilot.pause()
+            shown = [str(widget.renderable) for widget in app.screen.query("#song-info-fields Static").results(Static)]
+            assert "March 28, 2018" in shown and "facts-v2" in shown
 
     asyncio.run(scenario())
 
@@ -671,7 +733,7 @@ def test_narrow_browse_hides_the_details_and_keeps_song_info(tmp_path):
             await pilot.pause()
             assert app.screen.__class__.__name__ == "SongInfoDialog"
             shown = "\n".join(str(widget.renderable) for widget in app.screen.query("#song-info-fields Static").results(Static))
-            for value in ("DRFL", "unreleased", "Producer 1", "Synced lyrics", "Not in your library"):
+            for value in ("DRFL", "unreleased", "Producer 1", "Synced", "Not in your library"):
                 assert value in shown
             await pilot.press("escape")
             assert app.screen.id == "screen-browse"
@@ -1325,7 +1387,7 @@ def test_details_and_song_info_list_session_media(tmp_path):
         async with app.run_test(size=(120, 40)) as pilot:
             await _open_browse(app, pilot)
             await _submit(app, pilot, "rental")
-            await _until(pilot, lambda: "session edit · session files" in _text(app, "#browse-details"))
+            await _until(pilot, lambda: "Rental (ProTools).zip" in _text(app, "#browse-details"))
             await pilot.press("enter", "i")
             await pilot.pause()
             shown = "\n".join(str(widget.renderable) for widget in app.screen.query("#song-info-fields Static").results(Static))

@@ -48,13 +48,16 @@ instead, set `icons = "plain"` in `config.toml`.
 - `l` listens to the selected song, and again pauses it.
 - `a` downloads it straight away. You can keep browsing or add more songs, which
   download one after another. 999 only asks first above 500 MB.
+- `y` opens the lyrics in their own window.
 - `Space` ticks a song and moves to the next one. `a` then downloads every ticked
   song.
-- `Enter` opens a menu with the rest: Song info, the session edit, the session
+- `Enter` opens a menu with the rest: the lyrics, Song info, the session edit, the session
   files, cover art, and ticking the whole list.
 
-**Song info** shows other names, era, category, length, artists, producers,
-lyrics, session files, and where your own file is.
+The panel on the right shows what the site knows about the selected song: other
+names, era, artists, producers, album, dates, studio, tempo, engineers, notes and
+session files. **Song info** shows the same with the instrumental, the original
+files and where your own file is.
 
 Covers are fetched only when you ask and are cached. With the optional `Pillow`
 package installed (`pipx inject 999 Pillow`, or the `covers` extra) the cover is

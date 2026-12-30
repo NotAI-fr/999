@@ -323,7 +323,7 @@ Screen.-short #browse-controls {
 
 /* Windows */
 
-#song-info {
+#song-info, #lyrics-window {
     width: 80;
     max-width: 94%;
     height: auto;
@@ -332,7 +332,7 @@ Screen.-short #browse-controls {
     background: $raised;
 }
 
-#song-info-scroll {
+#song-info-scroll, #lyrics-window-scroll {
     height: auto;
     max-height: 100%;
     scrollbar-size-vertical: 1;
@@ -355,9 +355,8 @@ Screen.-short #browse-controls {
     color: $faint;
 }
 
-#song-info-text {
+#lyrics-window-text {
     height: auto;
-    margin-top: 1;
 }
 
 #dialog-actions {
@@ -504,6 +503,7 @@ Screen.-dashboard-compact #dashboard-hero {
 }
 
 SongInfoDialog,
+LyricsDialog,
 CoverArtDialog {
     align: center middle;
     background: transparent;
