@@ -4,11 +4,13 @@ from collections.abc import Iterable
 
 from textual.app import ComposeResult
 from textual.containers import Container, Horizontal
-from textual.events import Click, Resize
+from textual.events import Click, Resize, ScreenResume
 from textual.message import Message
 from textual.screen import Screen
 from textual.widget import Widget
 from textual.widgets import Static
+
+from ..player_bar import PlayerBar
 
 _SECTIONS = (
     ("dashboard", "1 Dashboard"),
@@ -60,7 +62,19 @@ class HubScreen(Screen[None]):
         with Container(id="screen-content"):
             yield Static(self.title, id="screen-title")
             yield from self.compose_content()
+        yield PlayerBar()
         yield Static("1–5 Switch section   r Refresh   ? Help   q Quit", id="status-footer")
+
+    def show_player(self) -> None:
+        """Draw the app's preview player as it is right now."""
+
+        preview = getattr(self.app, "preview", None)
+        if preview is not None and self.is_mounted:
+            for bar in self.query(PlayerBar):
+                bar.show(preview.snapshot)
+
+    def on_screen_resume(self, event: ScreenResume) -> None:
+        self.show_player()
 
     def on_resize(self, event: Resize) -> None:
         self.set_class(event.size.width < 70, "-narrow")

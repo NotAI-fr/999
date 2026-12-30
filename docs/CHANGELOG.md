@@ -6,6 +6,13 @@ published.
 
 ## [Unreleased]
 
+### Added
+
+- Listen to a song before acquiring it: `l` in Browse streams it in a small
+  player that stays at the bottom of every section. `P` pauses, `[` and `]`
+  skip 5 seconds, `X` closes it, and the time line can be clicked. Nothing is
+  saved. This needs `mpv`; without it the rest of 999 works as before.
+
 ### Fixed
 
 - The Category and Era filters in Browse no longer keep saying "Loading…" after

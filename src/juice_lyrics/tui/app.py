@@ -5,10 +5,12 @@ from typing import Any
 
 from textual.app import App
 from textual.binding import Binding
+from textual.message import Message
 from textual.screen import ModalScreen
 
 from ..api.client import get_cover_art
 from ..backup.manager import BackupRecord, list_backups, restore_backup
+from ..playback import AudioPlayer, MpvPlayer
 from ..rmpc.integration import patch_rmpc_config
 from ..services.acquisition_queue import QueueSnapshot, get_queue_snapshot
 from ..services.catalogue import (
@@ -45,6 +47,7 @@ from ..services.library_identity import IdentityBackfillResult, backfill_catalog
 from ..services.library_index_sync import LibraryIndexSyncResult, sync_library_index
 from ..services.lyrics_search import LyricsSearchIndex, build_lyrics_search_index
 from ..services.session_media import plan_session_queue_additions, session_media_for_result
+from ..services.preview import PreviewPlayer, PreviewSnapshot, PreviewTrack
 from ..services.missing_library import MissingLibraryReport, get_missing_library
 from ..services.manual_identity import (
     ManualIdentityResult,
@@ -57,7 +60,8 @@ from ..services.library_sync import (
     get_library_sync_preview,
 )
 from ..services.settings_snapshot import SettingsSnapshot, get_settings_snapshot
-from .screens.base import NavigationItem
+from .player_bar import PlayerBar
+from .screens.base import HubScreen, NavigationItem
 from .screens.browse import BrowseScreen
 from .screens.dashboard import DashboardScreen
 from .screens.downloads import DownloadsScreen
@@ -100,6 +104,17 @@ def _default_cover_art(settings: Any, media_path: str) -> Any:
     return get_cover_art(settings, media_path)
 
 
+def _default_preview_player() -> AudioPlayer:
+    return MpvPlayer()
+
+
+class PreviewChanged(Message):
+    """The preview player has news. Sent from its background thread."""
+
+
+_SEEK_SECONDS = 5
+
+
 class JuiceLyricsApp(App[None]):
     """The 999 terminal application."""
 
@@ -115,6 +130,10 @@ class JuiceLyricsApp(App[None]):
         Binding("r", "refresh_active", "Refresh", show=False),
         Binding("question_mark", "show_help", "Help", show=False, priority=True),
         Binding("q", "quit", "Quit", show=False),
+        Binding("P", "player('toggle')", "Pause or resume", show=False),
+        Binding("left_square_bracket", "player('back')", "Back", show=False),
+        Binding("right_square_bracket", "player('forward')", "Forward", show=False),
+        Binding("X", "player('stop')", "Close the player", show=False),
     ]
 
     def _get_dom_base(self):
@@ -936,6 +955,13 @@ class JuiceLyricsApp(App[None]):
         max-width: 72;
     }
 
+    #player-bar {
+        height: 3;
+        padding: 0 2;
+        border-top: solid ansi_cyan;
+        background: transparent;
+    }
+
     #status-footer {
         height: 2;
         padding: 0 2;
@@ -1101,6 +1127,7 @@ class JuiceLyricsApp(App[None]):
         settings_snapshot_provider: SettingsSnapshotProvider = get_settings_snapshot,
         catalogue_stats_provider: CatalogueStatsProvider | None = _default_catalogue_stats,
         cover_art_provider: CoverArtProvider | None = _default_cover_art,
+        preview_player_factory: Callable[[], AudioPlayer] = _default_preview_player,
     ) -> None:
         super().__init__(ansi_color=True)
         self.settings = settings
@@ -1146,6 +1173,9 @@ class JuiceLyricsApp(App[None]):
         self.catalogue_stats_provider = catalogue_stats_provider
         self.cover_art_provider = cover_art_provider
         self._quit_after_download = False
+        self.preview = PreviewPlayer(self._preview_news, player_factory=preview_player_factory)
+        self._preview_news_waiting = False
+        self._preview_track: PreviewTrack | None = None
 
     def on_mount(self) -> None:
         self.install_screen(
@@ -1275,6 +1305,44 @@ class JuiceLyricsApp(App[None]):
             self.screen, MissingLibraryDialog
         ):
             self.push_screen(HelpScreen())
+
+    def action_player(self, command: str) -> None:
+        if command == "toggle":
+            self.preview.toggle()
+        elif command == "stop":
+            self.preview.stop()
+        elif command == "back":
+            self.preview.seek_by(-_SEEK_SECONDS)
+        elif command == "forward":
+            self.preview.seek_by(_SEEK_SECONDS)
+
+    def on_player_bar_pressed(self, event: PlayerBar.Pressed) -> None:
+        self.action_player(event.action)
+
+    def on_player_bar_jumped(self, event: PlayerBar.Jumped) -> None:
+        self.preview.seek_to(event.seconds)
+
+    def _preview_news(self, snapshot: PreviewSnapshot) -> None:
+        # Runs on the player's thread, many times a second. One waiting message
+        # is enough, because the handler reads the newest state.
+        if not self._preview_news_waiting:
+            self._preview_news_waiting = True
+            self.post_message(PreviewChanged())
+
+    def on_preview_changed(self, event: PreviewChanged) -> None:
+        self._preview_news_waiting = False
+        track = self.preview.snapshot.track
+        changed, self._preview_track = track != self._preview_track, track
+        for screen in self.screen_stack:
+            if isinstance(screen, HubScreen):
+                screen.show_player()
+        if changed:
+            browse = self.get_screen("browse")
+            if isinstance(browse, BrowseScreen):
+                browse.playing_changed()
+
+    def on_unmount(self) -> None:
+        self.preview.close()
 
     def on_navigation_item_activated(self, event: NavigationItem.Activated) -> None:
         self.action_show_section(event.item.section)

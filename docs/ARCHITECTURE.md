@@ -249,7 +249,8 @@ Status arrives on a background thread, so a front end hands it over to its own
 thread. Previews only stream. They never touch the library, the download queue
 or the disk.
 
-No screen uses the preview player yet.
+The app owns one `PreviewPlayer`. Every section has a `tui/player_bar.py` bar
+that only draws its current state.
 
 ## CLI layer
 
