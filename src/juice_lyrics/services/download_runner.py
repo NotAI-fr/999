@@ -130,6 +130,15 @@ class DownloadRunner:
 
         return self._line_up([(reference.rpartition(":")[0], song_id) for reference, song_id in songs])
 
+    def is_lined_up(self, reference: str, song_id: str | None) -> bool:
+        """Whether this song downloads by itself, now or after the others."""
+
+        job = reference.rpartition(":")[0]
+        with self._lock:
+            return self._activity.running and not self._stop.is_set() and bool(
+                {(job, song_id), (job, None)} & self._lined_up
+            )
+
     def _line_up(self, added: list[_Added]) -> bool:
         with self._lock:
             if self._activity.running:

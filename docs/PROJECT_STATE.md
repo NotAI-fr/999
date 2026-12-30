@@ -289,7 +289,7 @@ The owner chose a redesign of the terminal screens on 2026-12-30 (softly tinted
 blocks, about ten keys, `a` starting a download at once). It lands in five pull
 requests, and the app keeps working after each: (1) the download runner and
 shared screen parts, (2) Browse and the player, (3) Downloads, (4) Library and
-new lyrics, (5) Home and Settings. (1) and (2) are
-done. Song info belongs in the Enter menu of every list, and colours
+new lyrics, (5) Home and Settings. (1), (2) and (3)
+are done. Song info belongs in the Enter menu of every list, and colours
 follow the terminal (owner's request, 2026-12-30). Moving in a
 list should stay under 16 ms per key press at any library size.

@@ -124,6 +124,7 @@ class DownloadQueueItem:
     retryable: bool
     queued_at: str | None
     internal_reference: str | None = None
+    finished_at: str | None = None
 
     @property
     def progress_percent(self) -> int | None:
@@ -140,6 +141,8 @@ class DownloadQueueSnapshot:
     processing_count: int
     failed_count: int
     completed_count: int
+    # Newest first.
+    completed: tuple[DownloadQueueItem, ...] = ()
 
     @property
     def active_count(self) -> int:
@@ -415,15 +418,13 @@ def project_download_queue(snapshot: QueueSnapshot) -> DownloadQueueSnapshot:
     """Flatten durable jobs into the track-oriented queue used by frontends."""
 
     projected: list[DownloadQueueItem] = []
-    completed_count = 0
+    completed: list[DownloadQueueItem] = []
     for job in snapshot.jobs:
         for item_index, item in enumerate(job.items):
             status = _status(item.status)
-            if status is DownloadQueueItemStatus.COMPLETED:
-                completed_count += 1
-                continue
+            done = status is DownloadQueueItemStatus.COMPLETED
             metadata = _metadata(item)
-            projected.append(DownloadQueueItem(
+            (completed if done else projected).append(DownloadQueueItem(
                 reference=f"{job.job_id}:{item_index}",
                 song_id=item.identifier,
                 title=item.title or "Unknown song",
@@ -439,15 +440,19 @@ def project_download_queue(snapshot: QueueSnapshot) -> DownloadQueueSnapshot:
                 retryable=item.retryable,
                 queued_at=job.created_at,
                 internal_reference=f"{job.job_id}:{item_index}",
+                finished_at=job.updated_at if done else None,
             ))
     items = tuple(projected)
+    # Songs that were added together share one time; the last of them finished last.
+    completed = sorted(reversed(completed), key=lambda item: item.finished_at or "", reverse=True)
     return DownloadQueueSnapshot(
         items=items,
         queued_count=sum(item.status is DownloadQueueItemStatus.QUEUED for item in items),
         downloading_count=sum(item.status is DownloadQueueItemStatus.DOWNLOADING for item in items),
         processing_count=sum(item.status is DownloadQueueItemStatus.PROCESSING for item in items),
         failed_count=sum(item.status in {DownloadQueueItemStatus.FAILED, DownloadQueueItemStatus.NEEDS_ATTENTION} for item in items),
-        completed_count=completed_count,
+        completed_count=len(completed),
+        completed=tuple(completed),
     )
 
 

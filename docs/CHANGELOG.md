@@ -11,6 +11,7 @@ published.
 - `Enter` on a song in Browse opens a menu with everything you can do with it,
   including **Song info**: other names, era, length, artists, producers, lyrics,
   session files and where your own file is.
+- **Song info** in the `Enter` menu of Downloads too.
 - Icons beside the title in Browse: a tick for songs already in your music
   folder, a clock for songs in Downloads, and a sign when the site has no audio.
   They need a Nerd Font; `icons = "plain"` in `config.toml` works with any font.
@@ -40,8 +41,12 @@ published.
 - `Esc` closes windows a little sooner.
 - Moving through a large Library is as quick as through a small one. Lists only
   draw the songs on screen.
-- While the queue downloads, Downloads shows the progress of each song and
-  removes it from the list when it is done.
+- Downloads is redrawn: the running song with its progress at the top, then songs
+  that need you, come next, wait, or are done. Finished songs stay visible with
+  the time, and problems are said in plain words.
+- Fewer keys in Downloads. `d` downloads everything that waits, or pauses. `a`
+  downloads or retries the selected song. `A`, `s`, `t`, `c` and `H` are gone;
+  clearing the lists is in `m`.
 
 ## [2.0.0b5] - 2026-12-30
 

@@ -8,7 +8,6 @@ from typing import Any
 
 from rich.cells import cell_len
 from rich.console import Group
-from rich.table import Table
 from rich.text import Text
 from textual import work
 from textual.binding import Binding
@@ -48,6 +47,7 @@ from ..icons import icon_set
 from ..dialogs import ConfirmDialog, LyricsDialog, MenuDialog, SongInfoDialog
 from ..player_bar import fit
 from ..row_list import RowList
+from ..song_info import basic_fields, fields_table, long_fields, main_fields
 from .base import HubScreen, Keys
 from .cover import CoverArtDialog, CoverArtProvider
 
@@ -74,13 +74,6 @@ _READ_AHEAD = 20
 # Wait until the selection rests before asking the site for a song's lyrics.
 _DETAILS_DELAY = 0.25
 _ASK_ABOVE = 500 * 1024**2
-_LYRICS_KIND = {
-    LyricAvailability.SYNCED: "Synced",
-    LyricAvailability.PLAIN: "Plain, without timing",
-    LyricAvailability.NONE: "None",
-}
-# Only in Song info: long, and rarely what someone is looking for.
-_LONG_FACTS = {"Instrumental", "Originals", "File names"}
 # The entry of a session repeats these about the leak, not the recording.
 _NOT_FROM_SESSION = {"Surfaced", "Version", "Released", "Previewed", "File names", "Originals", "Tempo"}
 _LINE_TIMING = re.compile(r"^(?:\[\d+:\d+(?:[.:]\d+)?\])+\s*")
@@ -782,12 +775,9 @@ class BrowseScreen(HubScreen):
         self.app.push_screen(SongInfoDialog(
             song.title or "Unknown title",
             (
-                ("Also called", ", ".join(song.alternate_titles)),
-                ("Era", song.era),
-                ("Category", song.category),
-                ("Length", song.length),
+                *basic_fields(song),
                 *self._song_data(song),
-                *((label, value) for label, value in song.facts if label in _LONG_FACTS),
+                *long_fields(song),
                 ("Recording", "\n".join(f"{label}: {value}" for label, value in _recording_facts(song))),
                 ("Your file", str(owned) if owned is not None else "Not in your library"),
                 ("On the site", song.media_path or "No main audio"),
@@ -802,11 +792,7 @@ class BrowseScreen(HubScreen):
         session = outcome.session if outcome is not None else None
         failed = outcome is not None and (outcome.error or outcome.session_error)
         return [
-            ("Artists", ", ".join(song.artists)),
-            ("Producers", ", ".join(song.producers)),
-            ("Album", song.album),
-            ("Lyrics", _LYRICS_KIND[song.lyrics]),
-            *((label, value) for label, value in song.facts if label not in _LONG_FACTS),
+            *main_fields(song),
             # These come last, because they arrive a moment later.
             ("Session edit", _assets(session.edits) if session is not None else None),
             ("Session files", _assets(session.files) if session is not None
@@ -1114,9 +1100,9 @@ class BrowseScreen(HubScreen):
         if song.lyric_match:
             head.append(f"\n\n“{song.lyric_match}”", colors["tint"])
         head.append("\n")
-        parts = [head, _table(self._song_data(song), faint)]
+        parts = [head, fields_table(self._song_data(song), faint)]
         if recording := _recording_facts(song):
-            parts += [Text("\nRecording session", "bold"), _table(recording, faint)]
+            parts += [Text("\nRecording session", "bold"), fields_table(recording, faint)]
         self.query_one("#browse-details", Static).update(Group(*parts))
         self.query_one("#browse-details-scroll", VerticalScroll).scroll_home(animate=False, immediate=True)
 
@@ -1153,16 +1139,6 @@ def _recording_facts(song: CatalogueSearchResult) -> list[tuple[str, str]]:
     if song.recording is None:
         return []
     return [fact for fact in song.recording.facts if fact not in song.facts and fact[0] not in _NOT_FROM_SESSION]
-
-
-def _table(rows: Iterable[tuple[str, str | None]], faint: str) -> Table:
-    table = Table.grid(padding=(0, 2, 0, 0))
-    table.add_column(width=13, style=faint)
-    table.add_column(ratio=1, overflow="fold")
-    for label, value in rows:
-        if value:
-            table.add_row(label, Text(value))
-    return table
 
 
 def _songs(count: int) -> str:

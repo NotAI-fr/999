@@ -8,6 +8,7 @@ from threading import Event
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from rich.console import Console, Group
+from rich.table import Table
 from textual.containers import VerticalScroll
 from textual.widgets import Input, Select, Static
 
@@ -144,7 +145,7 @@ def _text(app: JuiceLyricsApp, selector: str) -> str:
     content = getattr(widget, "content", None)
     if content is None:
         content = getattr(widget, "renderable", None)
-    if isinstance(content, Group):
+    if isinstance(content, (Group, Table)):
         console = Console(width=200, color_system=None)
         with console.capture() as shown:
             console.print(content)
@@ -691,7 +692,7 @@ def test_the_panel_shows_the_site_data_and_song_info_the_rest(tmp_path):
             assert "facts-v2" not in _text(app, "#browse-details")
             await pilot.press("enter", "i")
             await pilot.pause()
-            shown = [str(widget.renderable) for widget in app.screen.query("#song-info-fields Static").results(Static)]
+            shown = _text(app, "#song-info-fields")
             assert "March 28, 2018" in shown and "facts-v2" in shown
 
     asyncio.run(scenario())
@@ -738,7 +739,7 @@ def test_narrow_browse_hides_the_details_and_keeps_song_info(tmp_path):
             await pilot.press("enter", "i")
             await pilot.pause()
             assert app.screen.__class__.__name__ == "SongInfoDialog"
-            shown = "\n".join(str(widget.renderable) for widget in app.screen.query("#song-info-fields Static").results(Static))
+            shown = _text(app, "#song-info-fields")
             for value in ("DRFL", "unreleased", "Producer 1", "Synced", "Not in your library"):
                 assert value in shown
             await pilot.press("escape")
@@ -886,7 +887,7 @@ def test_help_shows_the_keys_of_the_current_section(tmp_path):
             assert "Retry failed song" not in help_text
             await pilot.press("escape", "4", "question_mark")
             help_text = _text(app, "#help-content")
-            assert "Retry failed song" in help_text and "Listen before you download" not in help_text
+            assert "try it again when it failed" in help_text and "Listen before you download" not in help_text
 
     asyncio.run(scenario())
 
@@ -935,7 +936,7 @@ def test_help_covers_every_section_and_browse_stays_small():
     library = guide_text("library")
     for label in ("Search local lyrics offline", "Preview and maintain", "Find confirmed missing catalogue recordings"):
         assert label in library
-    assert "Download entire queue" in guide_text("downloads")
+    assert "Download everything that waits" in guide_text("downloads")
     assert "Inspect setting" in guide_text("settings")
     letters = {binding.key for binding in JuiceLyricsApp.BINDINGS if len(binding.key) == 1 and binding.key.isalpha()}
     # Browse adds l and a. Everything else is in a menu.
@@ -1152,7 +1153,7 @@ def test_a_downloads_the_song_straight_away_and_browse_stays_open(tmp_path):
                 await app.screen._refresh_worker.wait()
                 await pilot.pause()
             assert app.screen.id == "screen-downloads"
-            assert "Rental" in _text(app, "#download-queue")
+            assert "Rental" in _text(app, "#downloads-list")
             await pilot.press("2")
             await pilot.pause()
             assert app.query_one("#browse-query", Input).value == "rental"
@@ -1396,7 +1397,7 @@ def test_details_and_song_info_list_session_media(tmp_path):
             await _until(pilot, lambda: "Rental (ProTools).zip" in _text(app, "#browse-details"))
             await pilot.press("enter", "i")
             await pilot.pause()
-            shown = "\n".join(str(widget.renderable) for widget in app.screen.query("#song-info-fields Static").results(Static))
+            shown = _text(app, "#song-info-fields")
             assert "Rental [Session Edit].mp3 · 13.4 MB" in shown
             assert "Rental (ProTools).zip · 201.8 MB" in shown
 

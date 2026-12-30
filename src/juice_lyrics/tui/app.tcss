@@ -340,21 +340,7 @@ Screen.-short #browse-controls {
     scrollbar-background: $raised;
 }
 
-#song-info-fields {
-    height: auto;
-    grid-size: 2;
-    grid-columns: 16 1fr;
-    grid-rows: auto;
-}
-
-#song-info-fields Static {
-    height: auto;
-}
-
-.song-info-label {
-    color: $faint;
-}
-
+#song-info-fields,
 #lyrics-window-text {
     height: auto;
 }
@@ -711,53 +697,38 @@ MissingLibraryDialog {
     color: $faint;
 }
 
-#downloads-summary {
-    height: 2;
-    padding: 0 1;
-    text-style: bold;
+#downloads-now {
+    display: none;
+    height: 5;
+    margin-bottom: 1;
+    padding: 1 3;
+    background: $block;
 }
 
-#downloads-status,
-#downloads-position {
-    height: 2;
-    padding: 0 1;
-    overflow: hidden;
+#downloads-now.-picked {
+    background: $picked;
+}
+
+#downloads-status {
+    height: 1;
+    padding: 0 3;
+    color: $faint;
 }
 
 #downloads-status.-error {
     color: $bad;
 }
 
-#downloads-main {
+#downloads-scroll {
     height: 1fr;
-    layout: grid;
-    grid-size: 2 1;
-    grid-columns: 2fr 3fr;
-    grid-gutter: 0 1;
-}
-
-.downloads-panel {
-    height: 1fr;
-    background: $block;
-    padding: 1 2;
-}
-
-#download-queue-scroll,
-#download-details-scroll {
-    height: 1fr;
-    overflow-y: scroll;
-    overflow-x: hidden;
-    background: transparent;
+    margin-top: 1;
     scrollbar-size-vertical: 1;
-    scrollbar-color: $picked;
-    scrollbar-background: $block;
-    scrollbar-corner-color: transparent;
+    scrollbar-color: $raised;
+    scrollbar-background: $ground;
 }
 
-#download-queue,
-#download-details {
-    height: auto;
-    background: transparent;
+#downloads-list {
+    padding: 0 3;
 }
 
 #library-summary {
@@ -879,28 +850,6 @@ Screen.-narrow #catalogue-panel {
 
 Screen.-narrow #screen-content {
     margin: 0 1;
-}
-
-Screen.-downloads-narrow #downloads-main {
-    grid-size: 1 2;
-    grid-columns: 1fr;
-    grid-rows: 2fr 1fr;
-}
-
-Screen.-downloads-narrow.-details-mode #downloads-main {
-    grid-size: 1 1;
-    grid-rows: 1fr;
-}
-
-Screen.-downloads-narrow.-details-mode #download-queue-panel {
-    display: none;
-}
-
-Screen.-short #downloads-summary,
-Screen.-short #downloads-status,
-Screen.-short #downloads-position,
-Screen.-short .downloads-panel .panel-title {
-    height: 1;
 }
 
 Screen.-library-narrow #library-main {
