@@ -55,6 +55,7 @@ from juice_lyrics.lyrics.engine import DESCRIPTION, read_local_lyrics
 from juice_lyrics.services.lyrics_search import (
     LyricsIndexEntry, LyricsSearchIndex, build_lyrics_search_index,
 )
+from juice_lyrics.services.download_queue import QueueBatchAddResult, QueueBatchAddStatus
 from juice_lyrics.services.settings_snapshot import (
     IntegrationSnapshot,
     IntegrationStatus,
@@ -65,9 +66,9 @@ from juice_lyrics.tui.help import guide_text
 
 
 def test_help_documents_offline_lyrics_search_key():
-    text = guide_text()
-    assert "f                       Search local lyrics offline" in text
-    assert "x                       More / Advanced tools" in text
+    text = guide_text("library")
+    assert "Search local lyrics offline" in text
+    assert "More / Advanced tools" in text
     assert "Search Lyrics" in text
 
 
@@ -466,7 +467,7 @@ def test_missing_library_loads_in_worker_filters_and_adds_to_existing_queue(tmp_
         )
 
     planned = SimpleNamespace(plan=object(), message="Ready", ok=True)
-    added = SimpleNamespace(plan=None, message="Added 1 song to the download queue.", ok=True)
+    added = QueueBatchAddResult(QueueBatchAddStatus.ADDED, "Added 1 song to the download queue.", added_count=1)
     queue_calls = []
 
     def plan(settings, selections):
@@ -1128,11 +1129,12 @@ def test_more_advanced_supports_arrow_and_enter_navigation(tmp_path):
             await _open_library(app, pilot)
             await pilot.press("x")
             options = _text(app, "#menu-options")
-            assert "> Lyric updates" in options and "Missing Library" in options
+            assert app.screen.chosen == "Lyric updates"
+            assert "Lyric updates" in options and "Missing Library" in options
             for removed in ("Issues", "Duplicates", "Metadata Repair", "Rebuild catalogue", "Unlock"):
                 assert removed not in options
             await pilot.press("down", "down")
-            assert "> Verify Library" in _text(app, "#menu-options")
+            assert app.screen.chosen == "Verify Library"
             await pilot.press("down", "enter")
             assert app.screen.__class__.__name__ != "MenuDialog"
 
@@ -1279,12 +1281,12 @@ def test_rmpc_check_is_read_only_and_setup_requires_explicit_confirmation(tmp_pa
         )
         async with app.run_test() as pilot:
             screen = await _open_library(app, pilot)
-            await pilot.press("p"); await pilot.pause(0.1)
+            await pilot.press("x", "p"); await pilot.pause(0.1)
             assert "may update its configuration" in _text(app, "#dialog-body")
             await pilot.press("enter"); await pilot.pause(0.2)
             assert not setups
             assert screen._rmpc_worker is None
-            await pilot.press("p"); await pilot.pause(0.1)
+            await pilot.press("x", "p"); await pilot.pause(0.1)
             assert app.screen.__class__.__name__ == "RmpcDialog"
             await pilot.press("y")
             await pilot.pause(0.1)

@@ -972,6 +972,22 @@ def _current_reference(plan: DownloadExecutionPlan, jobs_path: Path) -> str:
     return f"{plan.job_id}:{index if index is not None else -1}"
 
 
+def batch_message(completed: int, failed: int, skipped: int, *, stopped: bool = False) -> str:
+    parts = []
+    if completed or not (failed or skipped):
+        parts.append(f"Downloaded {completed} song{'s' if completed != 1 else ''}")
+    if failed:
+        parts.append(f"{failed} failed")
+    if skipped:
+        parts.append(f"{skipped} skipped")
+    if not completed and len(parts) == 1 and (failed or skipped):
+        count, word = parts[0].split()
+        parts = [f"{count} song{'s' if count != '1' else ''} {word}"]
+    if stopped:
+        parts.insert(0, "Stopped, the rest stay queued")
+    return " · ".join(parts)
+
+
 def execute_download_all(
     settings: Settings,
     plan: DownloadAllPlan,
@@ -1011,8 +1027,7 @@ def execute_download_all(
         else:
             failed += 1; batch_status = DownloadBatchStatus.FAILED
         results.append(DownloadBatchItemResult(execution_plan.reference, execution_plan.title, batch_status, result.message))
-    outcome = "Stopped, the rest stay queued" if stopped else "Download all finished"
-    return DownloadAllResult(DownloadBatchStatus.COMPLETED if failed == 0 else DownloadBatchStatus.FAILED, f"{outcome} · {completed} completed · {failed} failed · {skipped} skipped", completed, failed, skipped, tuple(results))
+    return DownloadAllResult(DownloadBatchStatus.COMPLETED if failed == 0 else DownloadBatchStatus.FAILED, batch_message(completed, failed, skipped, stopped=stopped), completed, failed, skipped, tuple(results))
 
 
 def _verified_retry_file(entry: Any) -> bool:

@@ -6,11 +6,13 @@ from collections.abc import Sequence
 from typing import Generic, TypeVar
 
 from textual.app import ComposeResult
-from textual.containers import Container, Grid
+from textual.containers import Container, Grid, VerticalScroll
 from textual.events import Click, Key
 from textual.message import Message
 from textual.screen import ModalScreen
 from textual.widgets import Static
+
+from .row_list import RowList
 
 Answer = TypeVar("Answer")
 
@@ -75,8 +77,8 @@ class ConfirmDialog(ModalScreen[Answer | None], Generic[Answer]):
 
     def _choose(self, choice: str) -> None:
         self._choice = choice
-        for action, label in self._labels.items():
-            self.query_one(f"#dialog-{action}", DialogAction).update(f"[{label}]" if action == choice else label)
+        for action in self._labels:
+            self.query_one(f"#dialog-{action}", DialogAction).set_class(action == choice, "-chosen")
 
     def on_dialog_action_activated(self, event: DialogAction.Activated) -> None:
         self._finish(event.action)
@@ -105,7 +107,10 @@ class ConfirmDialog(ModalScreen[Answer | None], Generic[Answer]):
 
 
 class MenuDialog(ModalScreen[str | None]):
-    """Pick one thing from a short list. Returns its key, or None."""
+    """Pick one thing from a short list. Returns its key, or None.
+
+    Every option has a letter that chooses it directly.
+    """
 
     def __init__(self, title: str, options: Sequence[tuple[str, str]], *, note: str = "") -> None:
         super().__init__()
@@ -119,34 +124,108 @@ class MenuDialog(ModalScreen[str | None]):
             yield Static(self._heading, id="dialog-title", markup=False)
             if self._note:
                 yield Static(self._note, id="dialog-body", markup=False)
-            yield Static("", id="menu-options", markup=False)
-            yield Static("↑/↓ Choose · Enter Open · Esc Close", id="menu-help", markup=False)
+            yield RowList(id="menu-options")
+            yield Static("↑↓ Choose   Enter Open   Esc Close", id="menu-help", markup=False)
 
     def on_mount(self) -> None:
-        self._show_options()
+        rows = self.query_one("#menu-options", RowList)
+        width = max(len(label) for _, label in self._options) + 3
+        rows.show_lines([f"{label:{width}}{key}" for key, label in self._options])
+        rows.selected = self.index
 
-    def _show_options(self) -> None:
-        self.query_one("#menu-options", Static).update(
-            "\n".join(
-                f"{'>' if position == self.index else ' '} {label}  ({key})"
-                for position, (key, label) in enumerate(self._options)
-            )
-        )
+    @property
+    def chosen(self) -> str:
+        """The label of the highlighted option."""
+
+        return self._options[self.index][1]
+
+    def _choose(self, index: int) -> None:
+        self.index = index % len(self._options)
+        self.query_one("#menu-options", RowList).selected = self.index
+
+    def on_click(self, event: Click) -> None:
+        rows = self.query_one("#menu-options", RowList)
+        if event.widget is rows and event.y < len(self._options):
+            self.dismiss(self._options[event.y][0])
+        elif event.widget is self:
+            self.dismiss(None)
 
     def on_key(self, event: Key) -> None:
-        if event.key in {"escape", "q"}:
+        if event.key in {key for key, _ in self._options}:
+            self.dismiss(event.key)
+        elif event.key in {"escape", "q", "m"}:
             self.dismiss(None)
         elif event.key in {"down", "j"}:
-            self.index = min(len(self._options) - 1, self.index + 1)
-            self._show_options()
+            self._choose(self.index + 1)
         elif event.key in {"up", "k"}:
-            self.index = max(0, self.index - 1)
-            self._show_options()
+            self._choose(self.index - 1)
         elif event.key == "enter":
             self.dismiss(self._options[self.index][0])
-        elif event.key in {key for key, _ in self._options}:
-            self.dismiss(event.key)
-        else:
+        elif event.key not in _SECTION_KEYS:
+            return
+        event.prevent_default()
+        event.stop()
+
+
+class SongInfoDialog(ModalScreen[None]):
+    """Everything known about one song."""
+
+    def __init__(self, title: str, fields: Sequence[tuple[str, str | None]]) -> None:
+        super().__init__()
+        self._heading = title
+        self._fields = tuple((label, value) for label, value in fields if value)
+
+    def compose(self) -> ComposeResult:
+        with Container(id="song-info"):
+            yield Static(self._heading, id="dialog-title", markup=False)
+            with VerticalScroll(id="song-info-scroll"):
+                with Grid(id="song-info-fields"):
+                    for label, value in self._fields:
+                        yield Static(label, classes="song-info-label", markup=False)
+                        yield Static(value or "", markup=False)
+            yield Static("↑↓ Scroll   Esc Close", id="menu-help", markup=False)
+
+    def on_mount(self) -> None:
+        self.query_one("#song-info-scroll", VerticalScroll).focus()
+
+    def on_key(self, event: Key) -> None:
+        if event.key in {"escape", "enter", "q", "i"}:
+            self.dismiss(None)
+        elif event.key not in _SECTION_KEYS:
+            return
+        event.prevent_default()
+        event.stop()
+
+
+class LyricsDialog(ModalScreen[None]):
+    """The lyrics of one song. They may arrive while the window is open."""
+
+    def __init__(self, title: str, text: str) -> None:
+        super().__init__()
+        self._heading = title
+        self._text = text
+
+    def compose(self) -> ComposeResult:
+        with Container(id="lyrics-window"):
+            yield Static(self._heading, id="dialog-title", markup=False)
+            with VerticalScroll(id="lyrics-window-scroll"):
+                yield Static(self._text, id="lyrics-window-text", markup=False)
+            yield Static("↑↓ Scroll   Esc Close", id="menu-help", markup=False)
+
+    def on_mount(self) -> None:
+        self.query_one("#lyrics-window-scroll", VerticalScroll).focus()
+        # The lyrics can arrive between composing and mounting.
+        self.show(self._text)
+
+    def show(self, text: str) -> None:
+        self._text = text
+        for shown in self.query("#lyrics-window-text").results(Static):
+            shown.update(text)
+
+    def on_key(self, event: Key) -> None:
+        if event.key in {"escape", "enter", "q", "y"}:
+            self.dismiss(None)
+        elif event.key not in _SECTION_KEYS:
             return
         event.prevent_default()
         event.stop()

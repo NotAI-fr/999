@@ -6,8 +6,38 @@ published.
 
 ## [Unreleased]
 
+### Added
+
+- `Enter` on a song in Browse opens a menu with everything you can do with it,
+  including **Song info**: other names, era, length, artists, producers, lyrics,
+  session files and where your own file is.
+- Icons beside the title in Browse: a tick for songs already in your music
+  folder, a clock for songs in Downloads, and a sign when the site has no audio.
+  They need a Nerd Font; `icons = "plain"` in `config.toml` works with any font.
+- `m` opens a menu with the things that are needed now and then.
+- "Queue for later" in the Enter menu of Browse adds songs without starting them.
+- `Esc` closes the player when no window or field is open.
+
 ### Changed
 
+- New look: softly tinted blocks instead of boxes and lines, and one line of keys at
+  the bottom. The colours are made from your terminal's own background, text, blue,
+  green and red, in dark and light themes.
+- `a` in Browse downloads at once and you can keep browsing. Songs that were
+  already waiting in Downloads keep waiting. 999 asks first above 500 MB.
+- Browse is one long list that loads more songs by itself, with the search and
+  the filters on one line.
+- A song and its recording session are one row in Browse, with a microphone beside
+  the title, instead of two rows of which one had no audio.
+- The panel in Browse shows song info: recording dates, studio, release or leak date,
+  tempo, engineers and notes from the site. `y` opens the lyrics in their own window.
+- Fewer keys. In Browse, `n`, `p`, `M`, `u`, `c`, `s` and `S` moved into the Enter
+  menu or are no longer needed. The player uses `p` to pause and `←` `→` to skip;
+  `P`, `[`, `]`, `<`, `>`, `+` and `X` are gone and their actions are in `m`. In
+  Library, player integration moved from `p` to the More menu (`x`).
+- Short messages, such as "Downloaded 3 songs", appear in the top line instead of a
+  pop-up in the corner.
+- `Esc` closes windows a little sooner.
 - Moving through a large Library is as quick as through a small one. Lists only
   draw the songs on screen.
 - While the queue downloads, Downloads shows the progress of each song and

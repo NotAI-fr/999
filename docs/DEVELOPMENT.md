@@ -93,29 +93,33 @@ tested or installed with `pipx install --force /absolute/path/to/wheel.whl`.
 Build release artifacts with `python -m build`; both the wheel and source
 distribution must be clean-installed outside the repository before release.
 
-The terminal interface provides functional Dashboard, Browse, Library,
-Downloads, and Settings screens. Its primary journey is **Browse → Add →
-Downloads → Download queue**. Browse supports both direct single-song Add and
-optional batch selection; Downloads makes `A` Download queue primary and keeps
-individual download, Retry, and cleanup actions in Help. Press `/` to focus catalogue search and Enter to
-submit. Category and Era are keyboard-usable selectors populated from API
-metadata; choose All for no filter. Filter-only searches are supported. Results
-use the API's 50-song pages and show a permanently visible page, range, and
-total bar. Use `n` for the next API page and `p` for the previous one. Arrows or
-`j`/`k` move one result, PageDown/PageUp move through the loaded page, and
-Home/End select its first/last result. The list scrolls to keep that selection
-visible. Enter loads full details and a lyric preview, while `r` refreshes the
-current API page. Space marks or unmarks the highlighted result, `M` toggles all
-downloadable songs on the current page, and `u` clears the marks. Marks may span
-pages of the same search; changing the title, Category, or Era clears them.
-Press `a` to add the marked songs, or the highlighted song when none are
-marked. Addition is immediate, reports eligible/skipped songs, and does not
-start a download. Global keys remain `1`–`5` for
-sections, `?` for help, and `q` to quit. Browse does not run downloads, sync
-lyrics, edit settings, or modify the local library.
-It uses Textual's ANSI-color mode and ANSI palette names rather than a bundled
-theme. Exact terminal-background transparency can still vary with Textual's
-alternate-screen rendering and the terminal emulator.
+The terminal interface has Home, Browse, Library, Downloads and Settings
+screens. Its main journey is **Browse → `a` → done**: the song is added to the
+durable queue and `DownloadRunner.add` starts it, without touching songs that
+already waited there. The keys are listed in `tui/help.py`.
+
+Rules for the screens:
+
+- One letter means one thing everywhere. A new action goes in the Enter menu of
+  its item or in `m` (More), not on a new key.
+- Browse shows one list. It asks the API for the next page of 50 before the user
+  reaches the end, and for the lyrics and session files of a song when the selection rests on it.
+  Side panels show song data, never lyrics (owner's decision, 2026-12-30); `y`
+  or the Enter menu opens the lyrics.
+- `services/recording_sessions.py` joins a song with its `recording_session` entry
+  by equal name and era. Different eras only join when the list is complete and
+  the name occurs once. When unsure, both rows stay.
+- Ticks are kept while the list grows and cleared when the search or a filter
+  changes.
+- Colours come from `tui/palette.py`, by name (`$block`, `$faint`). At startup
+  `tui/terminal_colors.py` asks the terminal for its colours and the layers are
+  mixed from them, on the terminal's own background. A terminal that does not
+  answer gets the fixed dark set. Text must keep a contrast of 4.5 on every
+  layer, which tests check.
+- `app.notify` writes in the top line, or in the key line when the message is long.
+  There are no pop-up notices.
+- Lists use `RowList`, which draws only visible rows. Keep a key press under
+  16 ms.
 
 In Downloads, press `A` to download the eligible waiting queue sequentially.
 Use arrows or `j`/`k` to select an individual queued song,

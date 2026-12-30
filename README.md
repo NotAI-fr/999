@@ -48,22 +48,17 @@ the two commands above.
   the site has them.
 - **See what you are missing.** Compare your library with the catalogue.
 
-999 backs up songs before changing their lyrics, and never starts a download
-just because you added a song to the queue.
+999 backs up songs before changing their lyrics.
 
 ## Screenshots
 
 These are real captures of the app. The songs, lyrics and counts in them are
 made up.
 
-**Browse:** search by title, alternate title or lyric, listen to a song, then mark songs to
-add.
+**Browse:** search by title, alternate title or lyric, listen to a song, and
+download it while you keep browsing.
 
-![Browse with a title search, two marked songs, the details panel and a song playing in the player bar](docs/assets/screenshots/browse.png)
-
-**Downloads:** review the queue, then start it when you are ready.
-
-![Downloads with two songs waiting in the queue](docs/assets/screenshots/downloads.png)
+![Browse with a title search, ticks on songs that are in the library, a clock on one that is downloading, microphones on songs with a recording session, the details of the selected song and a song playing in the player bar](docs/assets/screenshots/browse.png)
 
 **Lyric Updates:** see exactly which lines the site corrected before applying.
 
@@ -75,13 +70,15 @@ add.
 
 ## Using it
 
-Press `1` to `5` to switch sections and `?` for every key.
+Press `1` to `4` to switch sections, `Enter` for what you can do with a song, `m`
+for more, and `?` for the keys.
 
 | I want to | Do this |
 | --- | --- |
 | Listen to a song before downloading it | Browse → select the song → `l` (needs `mpv`, see below) |
-| Download songs | `2` Browse → `/` search → `Space` to mark → `a` to add → `4` Downloads → `A` to start |
-| Get a session edit or session files | Browse → select the song → `s` or `S` |
+| Download songs | `2` Browse → `/` search → `a`, or tick several with `Space` first |
+| See everything about a song | Browse → select the song → `Enter` → Song info |
+| Get a session edit or session files | Browse → select the song → `Enter` |
 | Pick up songs I added or changed myself | `3` Library → `r` |
 | Check for corrected lyrics | Library → `n` |
 | Find a song from a line I remember | Library → `f` |
@@ -92,6 +89,10 @@ Press `1` to `5` to switch sections and `?` for every key.
 Listening is optional and uses [mpv](https://mpv.io), a small media player from
 your system's packages: `sudo pacman -S mpv`, `sudo apt install mpv` or
 `sudo dnf install mpv`. Everything else works without it.
+
+The icons beside songs need a [Nerd Font](https://www.nerdfonts.com) in your
+terminal. If you see boxes instead, set `icons = "plain"` in
+`~/.config/999/config.toml`.
 
 The same work can be done from the command line:
 

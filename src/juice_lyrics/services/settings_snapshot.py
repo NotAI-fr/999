@@ -90,6 +90,7 @@ _SETTING_SPECS = (
     ("delay", "Request delay", DEFAULT_DELAY),
     ("duration_tolerance", "Duration tolerance", DEFAULT_DURATION_TOLERANCE),
     ("cache_ttl_hours", "Cache TTL", DEFAULT_CACHE_TTL_HOURS),
+    ("icons", "Icons", "nerd"),
 )
 
 
@@ -98,6 +99,8 @@ def _normalized_config_value(key: str, value: object) -> SettingScalar:
         return Path(str(value)).expanduser()
     if key == "api_base":
         return str(value).rstrip("/")
+    if key == "icons":
+        return str(value).strip().casefold()
     if key == "timeout":
         return int(value)
     return float(value)

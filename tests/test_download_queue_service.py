@@ -235,7 +235,7 @@ def test_download_all_executes_exactly_one_eligible_song(tmp_path):
     assert result.completed_count == 1
     assert result.failed_count == 0
     assert result.skipped_count == 0
-    assert "1 completed" in result.message
+    assert result.message == "Downloaded 1 song"
 
 
 def test_plan_and_confirm_adds_exactly_one_song_without_running_it(tmp_path, monkeypatch):

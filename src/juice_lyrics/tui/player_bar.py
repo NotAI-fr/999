@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from rich.cells import cell_len, set_cell_size
@@ -12,8 +13,8 @@ from textual.widgets import Static
 
 from ..playback import PlaybackState
 from ..services.preview import LyricsState, PreviewSnapshot
+from .palette import DARK
 
-_NARROW = 90
 _ICONS = {
     PlaybackState.LOADING: "◌",
     PlaybackState.BUFFERING: "◌",
@@ -41,80 +42,80 @@ def format_time(seconds: float | None) -> str:
 
 
 def _message(snapshot: PreviewSnapshot) -> tuple[str, str]:
+    """What the second line says, and its colour."""
+
     playback = snapshot.playback
     if playback.state is PlaybackState.LOADING:
-        return "Loading…", "dim"
+        return "Loading…", "faint"
     if playback.state is PlaybackState.BUFFERING:
-        return "Waiting for the site…", "dim"
+        return "Waiting for the site…", "faint"
     if playback.state is PlaybackState.ENDED:
-        return "Finished. P plays it again, > plays the next result", "dim"
+        return "Finished", "faint"
     if playback.state is PlaybackState.FAILED:
-        return f"{playback.error or 'Could not play this song.'} P tries again", "red"
+        return playback.error or "Could not play this song.", "bad"
     if snapshot.lyrics is LyricsState.LOADING:
-        return "Loading lyrics…", "dim"
+        return "Loading lyrics…", "faint"
     if snapshot.lyrics is LyricsState.FAILED:
-        return "The lyrics could not be loaded", "dim"
+        return "The lyrics could not be loaded", "faint"
     if snapshot.lyrics is LyricsState.NONE:
-        return "No timed lyrics for this song", "dim"
-    return f"♪ {snapshot.line or '…'}", ""
+        return "No timed lyrics for this song", "faint"
+    return snapshot.line or "♪", "ink"
 
 
-def draw_bar(snapshot: PreviewSnapshot, width: int, *, queued: bool = False) -> BarLayout:
+def fit(text: str, width: int) -> str:
+    """``text`` in exactly ``width`` cells, with … when it does not fit."""
+
+    if width <= 0:
+        return ""
+    return set_cell_size(text, width) if cell_len(text) <= width else set_cell_size(text, width - 1) + "…"
+
+
+def draw_bar(snapshot: PreviewSnapshot, width: int, colors: Mapping[str, str] = DARK) -> BarLayout:
     track, playback = snapshot.track, snapshot.playback
     text = Text(no_wrap=True, overflow="crop")
     if track is None or width < 20:
         return BarLayout(text, (0, 0), ())
-    narrow = width < _NARROW
 
-    # First line: state, title, position, time line, length.
-    title_width = min(24, width // 3) if narrow else 36
-    title = track.title if narrow or not track.era else f"{track.title} · {track.era}"
-    if cell_len(title) > title_width:
-        title = set_cell_size(title, title_width - 1) + "…"
+    # First line: title, state, position, time line, length.
+    title_width = min(34, width // 3)
+    title = fit(track.title, min(cell_len(track.title), title_width - 2))
+    text.append(title, style="bold")
+    text.append(f" {_ICONS.get(playback.state, ' ')}", style=colors["tint"])
+    text.append(" " * (title_width - 2 - cell_len(title)))
     position, duration = playback.position, playback.duration
-    before = f" {format_time(position):>5} "
-    after = f" {format_time(duration)}"
-    text.append(_ICONS.get(playback.state, " ") + " ", style="bold blue")
-    text.append(set_cell_size(title, title_width), style="bold")
-    text.append(before)
-    start = 2 + title_width + len(before)
+    before = f" {format_time(position):>5}  "
+    after = f"  {format_time(duration)}"
+    text.append(before, style=colors["faint"])
+    start = title_width + len(before)
     length = max(1, width - start - len(after))
-    played = loaded = 0
-    if duration:
-        played = min(length - 1, int(length * position / duration))
-        loaded = min(length, int(length * (playback.buffered_until or 0) / duration))
-    text.append("━" * played + "●", style="blue")
-    ahead = max(0, loaded - played - 1)
-    text.append("━" * ahead + "─" * (length - played - 1 - ahead), style="dim")
-    text.append(after + "\n")
+    played = min(length, int(length * position / duration)) if duration else 0
+    text.append("━" * played, style=colors["tint"])
+    text.append("━" * (length - played), style=colors["picked"])
+    text.append(after + "\n", style=colors["faint"])
 
-    # Second line: a message on the left, the buttons on the right.
-    pausable = playback.state in {PlaybackState.PLAYING, PlaybackState.BUFFERING, PlaybackState.LOADING}
-    labels = (
-        ("P" if narrow else "P Pause" if pausable else "P Play", "toggle"),
-        ("<" if narrow else "< Prev", "previous"),
-        (">" if narrow else "> Next", "next"),
-        (("✓" if queued else "+") if narrow else "+ Queued" if queued else "+ Queue", "queue"),
-        ("X" if narrow else "X Close", "stop"),
+    # Second line: the lyric or a message on the left, the keys on the right.
+    state = playback.state
+    pausable = state in {PlaybackState.PLAYING, PlaybackState.BUFFERING, PlaybackState.LOADING}
+    toggle = "p Pause" if pausable else "p Play again" if state is PlaybackState.ENDED else (
+        "p Try again" if state is PlaybackState.FAILED else "p Play"
     )
-    buttons_width = sum(len(label) + 2 for label, _ in labels) + len(labels) - 1
-    message, style = _message(snapshot)
-    room = max(0, width - 2 - buttons_width - 1)
-    if cell_len(message) > room:
-        message = set_cell_size(message, max(0, room - 1)) + "…"
+    labels = [(toggle, "toggle"), ("← ", "back"), ("→ Skip   ", "forward"), ("Esc Close", "stop")]
+    if width < 50:
+        labels = [("p", "toggle"), ("← ", "back"), ("→", "forward")]
+    keys_width = sum(len(label) for label, _ in labels) + 3
+    message, color = _message(snapshot)
+    room = max(0, width - keys_width - 2)
+    text.append(fit(message, room), style=colors[color])
     text.append("  ")
-    text.append(set_cell_size(message, room), style=style)
-    text.append(" ")
-    column = 2 + room + 1
+    column = width - keys_width
     buttons = []
-    for number, (label, action) in enumerate(labels):
-        if number:
-            text.append(" ")
-            column += 1
-        shown = f"[{label}]"
-        text.append(shown, style="blue")
-        buttons.append((column, column + len(shown), action))
-        column += len(shown)
+    for label, action in labels:
+        text.append(label, style=colors["faint"])
+        buttons.append((column, column + len(label), action))
+        column += len(label)
+        if action == "toggle":
+            text.append("   ")
+            column += 3
     return BarLayout(text, (start, start + length), tuple(buttons))
 
 
@@ -137,12 +138,10 @@ class PlayerBar(Static):
         super().__init__("", id="player-bar", markup=False)
         self.display = False
         self._snapshot = PreviewSnapshot()
-        self._queued = False
         self._layout_parts: BarLayout | None = None
 
-    def show(self, snapshot: PreviewSnapshot, *, queued: bool = False) -> None:
+    def show(self, snapshot: PreviewSnapshot) -> None:
         self._snapshot = snapshot
-        self._queued = queued
         self.display = snapshot.track is not None
         self._draw()
 
@@ -153,7 +152,7 @@ class PlayerBar(Static):
         width = self.content_size.width
         if self._snapshot.track is None or not width:
             return
-        layout = draw_bar(self._snapshot, width, queued=self._queued)
+        layout = draw_bar(self._snapshot, width, self.app.theme_variables)
         # The position changes many times a second, the picture far less often.
         if self._layout_parts is None or layout.text != self._layout_parts.text:
             self.update(layout.text)

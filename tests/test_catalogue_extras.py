@@ -8,6 +8,7 @@ from urllib.parse import parse_qs, urlparse
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import pytest
+from rich.console import Group
 from textual.widgets import Input, Select
 
 import juice_lyrics.api.client as client
@@ -243,7 +244,10 @@ def _app(tmp_path, *, search, stats=None, cover=None):
 
 
 def _text(app, selector):
-    return str(app.query_one(selector).render())
+    widget = app.query_one(selector)
+    if isinstance(getattr(widget, "renderable", None), Group):
+        return "\n".join(str(part) for part in widget.renderable.renderables)
+    return str(widget.render())
 
 
 async def _search(app, pilot, query):
@@ -264,7 +268,7 @@ def test_browse_shows_the_alternate_title_that_matched(tmp_path):
         async with app.run_test(size=(200, 40)) as pilot:
             await _search(app, pilot, "other")
             assert "Real Title (aka Other Name)" in _text(app, "#browse-results")
-            assert "Also known as  Other Name" in _text(app, "#browse-details")
+            assert "Also called Other Name" in _text(app, "#browse-details")
 
             await _search(app, pilot, "real")
             assert "(aka" not in _text(app, "#browse-results")
@@ -293,7 +297,7 @@ def test_browse_lyric_mode_forwards_flag_and_shows_match(tmp_path):
                 "category": None, "era": None, "page": 1, "page_size": 50, "refresh": False, "lyrics": True,
             })
             details = _text(app, "#browse-details")
-            assert "Lyric match" in details and "I remember this lyric" in details
+            assert "I remember this lyric" in details
             assert "(aka" not in _text(app, "#browse-results")
 
             await pilot.press("r")
@@ -317,7 +321,7 @@ def test_cover_art_is_fetched_only_on_request(tmp_path):
         async with app.run_test(size=(120, 40)) as pilot:
             await _search(app, pilot, "real")
             assert fetched == []
-            await pilot.press("c")
+            await pilot.press("enter", "c")
             await pilot.pause()
             dialog = app.screen
             assert isinstance(dialog, CoverArtDialog)
@@ -340,7 +344,7 @@ def test_cover_art_failure_is_reported_in_the_dialog(tmp_path):
         app = _app(tmp_path, search=lambda *args, **kwargs: (_result(),), cover=missing)
         async with app.run_test(size=(120, 40)) as pilot:
             await _search(app, pilot, "real")
-            await pilot.press("c")
+            await pilot.press("enter", "c")
             await pilot.pause()
             await app.screen._worker.wait()
             await pilot.pause()

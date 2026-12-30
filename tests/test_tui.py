@@ -10,7 +10,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from juice_lyrics.config.settings import Settings
 from juice_lyrics.services import CatalogueFilterMetadata, LibraryStatus, QueueSnapshot
 from juice_lyrics.tui import JuiceLyricsApp
+from juice_lyrics.tui.palette import DARK, LIGHT, contrast, from_terminal
+from juice_lyrics.tui.terminal_colors import parse_answers
 from juice_lyrics.tui.screens.base import NavigationItem
+import pytest
+from textual.color import Color
 from textual.widgets import Button, Static
 
 
@@ -43,12 +47,13 @@ def _queue_snapshot(**changes) -> QueueSnapshot:
     return QueueSnapshot(**values)
 
 
-def _app(tmp_path: Path, *, library=None, queue=None) -> JuiceLyricsApp:
+def _app(tmp_path: Path, *, library=None, queue=None, **options) -> JuiceLyricsApp:
     return JuiceLyricsApp(
         Settings(music_dir=tmp_path / "music"),
         library_status_provider=library or (lambda settings: _library_status(tmp_path)),
         queue_snapshot_provider=queue or _queue_snapshot,
         catalogue_filters_provider=lambda *args, **kwargs: CatalogueFilterMetadata((), ()),
+        **options,
     )
 
 
@@ -266,16 +271,13 @@ def test_click_navigation_switches_and_active_indicator_follows_screen(tmp_path)
         async with app.run_test() as pilot:
             await pilot.pause()
             assert app.query_one("#nav-dashboard").has_class("-current")
-            assert "[1 Dashboard]" in _rendered(app, "#nav-dashboard")
+            assert "1 Home" in _rendered(app, "#nav-dashboard")
             assert "2 Browse" in _rendered(app, "#nav-browse")
-            assert "[2 Browse]" not in _rendered(app, "#nav-browse")
             await pilot.click("#nav-browse")
             await pilot.pause()
             assert app.screen.id == "screen-browse"
             assert app.query_one("#nav-browse").has_class("-current")
             assert not app.query_one("#nav-dashboard").has_class("-current")
-            assert "[2 Browse]" in _rendered(app, "#nav-browse")
-            assert "[1 Dashboard]" not in _rendered(app, "#nav-dashboard")
             assert app.focused is None
             await pilot.press("slash")
             assert app.focused is app.query_one("#browse-query")
@@ -468,39 +470,71 @@ def test_narrow_terminal_uses_single_column_dashboard(tmp_path):
     asyncio.run(scenario())
 
 
-def test_ansi_mode_and_tui_styles_avoid_forced_theme_colors(tmp_path):
-    app = _app(tmp_path)
-    css = app.CSS.lower()
-
-    assert app.ansi_color is True
-    assert not re.search(r"#[0-9a-f]{3}(?:[0-9a-f]{3})?\\b", css)
-    assert "rgb(" not in css
-    assert "$primary" not in css
-    assert "$secondary" not in css
-    assert "$accent" not in css
+@pytest.mark.parametrize("colors", [DARK, LIGHT])
+def test_text_is_easy_to_read_on_every_layer(colors):
+    _assert_readable(colors, colors["ground"])
 
 
-def test_active_navigation_uses_plain_static_widget_and_ansi_text_only(tmp_path):
-    app = _app(tmp_path)
-    css = app.CSS.lower()
-    item_rule = css.split(
-        "#primary-navigation navigationitem {", 1
-    )[1].split("}", 1)[0]
-    active_rule = css.split(
-        "#primary-navigation navigationitem.-current:hover", 1
-    )[1].split("}", 1)[0]
+def _assert_readable(colors, ground):
+    for text in ("ink", "faint", "tint", "good", "bad"):
+        for layer in (ground, colors["block"], colors["raised"], colors["picked"]):
+            assert contrast(Color.parse(colors[text]), Color.parse(layer)) >= 4.5, (text, layer)
 
+
+@pytest.mark.parametrize("background, foreground, blue, green, red", [
+    ("#1e1e2e", "#cdd6f4", "#89b4fa", "#a6e3a1", "#f38ba8"),  # Catppuccin
+    ("#002b36", "#839496", "#268bd2", "#859900", "#dc322f"),  # Solarized, low contrast
+    ("#fbf1c7", "#3c3836", "#458588", "#98971a", "#cc241d"),  # Gruvbox light
+    ("#000000", "#ffffff", "#0000ee", "#00cd00", "#cd0000"),  # xterm
+])
+def test_the_terminals_colours_are_used_and_stay_readable(background, foreground, blue, green, red):
+    colors = from_terminal(dict(background=background, foreground=foreground, blue=blue, green=green, red=red))
+
+    assert colors["ground"] == "ansi_default"
+    _assert_readable(colors, background)
+    assert len({background, colors["block"], colors["raised"], colors["picked"]}) == 4
+
+
+def test_colours_that_read_well_are_taken_as_they_are():
+    colors = from_terminal({"background": "#1e1e2e", "foreground": "#cdd6f4", "blue": "#89b4fa"})
+    assert (colors["ink"], colors["tint"]) == ("#CDD6F4", "#89B4FA")
+    assert from_terminal({"background": "#1e1e2e"}) is None
+
+
+def test_terminal_answers_of_any_length_are_understood():
+    answers = (
+        b"\x1b]10;rgb:cdcd/d6d6/f4f4\x1b\\\x1b]11;rgb:1e/1e/2e\x07"
+        b"\x1b]4;4;rgb:8989/b4b4/fafa\x07\x1b]4;7;rgb:ff/ff/ff\x07\x1b[?62;4c"
+    )
+    assert parse_answers(answers) == {"foreground": "#cdd6f4", "background": "#1e1e2e", "blue": "#89b4fa"}
+    assert parse_answers(b"\x1b[?6c") == {}
+
+
+def test_app_keeps_the_terminals_own_background(tmp_path):
+    async def scenario():
+        app = _app(tmp_path)
+        assert app.theme == "999-dark"
+        app = _app(tmp_path, terminal_colors={"background": "#fbf1c7", "foreground": "#3c3836", "blue": "#458588"})
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            assert app.ansi_color and not app.current_theme.dark
+            assert app.screen.styles.background.ansi == -1
+            await pilot.press("m")
+            await pilot.pause()
+            assert app.screen.styles.background.is_transparent
+
+    asyncio.run(scenario())
+
+
+def test_all_colours_come_from_the_palette(tmp_path):
+    css = _app(tmp_path).CSS.lower()
+
+    assert not re.search(r"#[0-9a-f]{3}(?:[0-9a-f]{3})?\s*[;%]", css)
+    assert "rgb(" not in css and "ansi_" not in css
+    assert not {"$primary", "$secondary", "$accent"} & set(re.findall(r"\$[a-z-]+", css))
+
+
+def test_navigation_is_plain_text_that_never_takes_the_focus():
     assert issubclass(NavigationItem, Static)
     assert not issubclass(NavigationItem, Button)
     assert NavigationItem.can_focus is False
-    assert "background: transparent" in item_rule
-    assert "border: none" in item_rule
-    assert "background" not in active_rule
-    assert "color: ansi_blue" in active_rule
-    assert "text-style: bold" in active_rule
-    assert "underline" not in css
-    assert "reverse" not in active_rule
-    assert "navigationitem:focus" not in css
-    assert "navigationitem:focus-within" not in css
-    assert "navigationitem.-selected" not in css
-    assert "navigationitem.-active" not in css

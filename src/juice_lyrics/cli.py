@@ -204,6 +204,10 @@ def load_settings(path_override: str | None = None, api_override: str | None = N
             settings.delay = float(data.get("delay", settings.delay))
             settings.duration_tolerance = float(data.get("duration_tolerance", settings.duration_tolerance))
             settings.cache_ttl_hours = float(data.get("cache_ttl_hours", settings.cache_ttl_hours))
+            if "icons" in data:
+                settings.icons = str(data["icons"]).strip().casefold()
+                if settings.icons not in ("nerd", "plain"):
+                    raise ValueError("icons must be \"nerd\" or \"plain\"")
             if "word_lyrics" in data:
                 from .lyrics.word_timing import WORD_MODES, normalize_word_mode
 

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 import re
@@ -50,6 +50,9 @@ class CatalogueSearchResult:
     track_number: str | None = None
     alternate_titles: tuple[str, ...] = ()
     lyric_match: str | None = None
+    facts: tuple[tuple[str, str], ...] = ()
+    # The site's own entry for the recording session; see recording_sessions.py.
+    recording: CatalogueSearchResult | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,6 +104,7 @@ class SongDetails:
     album: str | None = None
     track_number: str | None = None
     alternate_titles: tuple[str, ...] = ()
+    facts: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -265,6 +269,70 @@ def find_lyric_match(record: Mapping[str, Any], query: str) -> str | None:
     return None
 
 
+# What the site knows about how a song was made and came out: our label, its
+# field, and the heading the site repeats inside the text.
+_FACTS = (
+    ("Recorded", "record_dates", "recorded"),
+    ("Studio", "recording_locations", ""),
+    ("Previewed", "preview_date", "first previewed"),
+    ("Surfaced", "date_leaked", "surfaced"),
+    ("Released", "release_date", "released"),
+    ("Version", "leak_type", ""),
+    ("Tempo", "", ""),
+    ("Engineers", "engineers", ""),
+    ("Session name", "session_titles", ""),
+    ("Vocal takes", "session_tracking", "total vocal takes"),
+    ("Notes", "additional_information", ""),
+    ("Instrumental", "instrumentals", ""),
+    ("Originals", "bitrate", ""),
+    ("File names", "file_names", "file name:"),
+)
+
+
+def _facts(record: Mapping[str, Any]) -> tuple[tuple[str, str], ...]:
+    facts = []
+    for label, key, heading in _FACTS:
+        value = _fact_text(label, record.get(key), heading) if key else _tempo(record)
+        if value:
+            facts.append((label, value))
+    return tuple(facts)
+
+
+def _fact_text(label: str, value: Any, heading: str) -> str:
+    """One line per entry, without the headings and full stops the site adds."""
+
+    if not isinstance(value, str):
+        return ""
+    entries: list[str] = []
+    lead = ""
+    for line in value.splitlines():
+        line = line.strip()
+        if heading and line.casefold().startswith(heading):
+            line = line[len(heading):].lstrip(": ")
+        if not line or line.casefold() == "n/a":
+            continue
+        if label != "Notes":
+            line = line.removesuffix(".")
+        # "First Verse" on a line of its own says what the date or place below is for.
+        if label in ("Recorded", "Studio") and "," not in line and not any(char.isdigit() for char in line):
+            lead = f"{lead} {line.rstrip(':')}".strip()
+            continue
+        entries.append(f"{lead}: {line}" if lead else line)
+        lead = ""
+    if lead:
+        entries.append(lead)
+    return (" " if label == "Version" else "\n").join(entries)
+
+
+def _tempo(record: Mapping[str, Any]) -> str:
+    bpm = str(record.get("bpm") or "").strip()
+    parts = [f"{bpm} BPM" if bpm else "", _text(record.get("key")) or ""]
+    text = ", ".join(filter(None, parts))
+    if text and "analysis" in (record.get("bpm_source"), record.get("key_source")):
+        text += " (estimated)"
+    return text
+
+
 def _common_fields(settings: Settings, record: Mapping[str, Any]) -> dict[str, Any]:
     lyric_status, synced, plain = _lyrics(record)
     title = _text(record.get("title")) or _text(record.get("name"))
@@ -284,6 +352,7 @@ def _common_fields(settings: Settings, record: Mapping[str, Any]) -> dict[str, A
         "downloadable": _is_downloadable(settings, record),
         "album": _catalogue_album(record),
         "track_number": _track_number(record),
+        "facts": _facts(record),
     }
 
 

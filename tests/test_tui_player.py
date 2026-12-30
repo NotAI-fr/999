@@ -125,15 +125,15 @@ def test_l_plays_the_selected_song_and_pauses_it_again(tmp_path):
         fake.set(state=PlaybackState.PLAYING, position=61.0, duration=200.0)
         await pilot.pause()
         assert bar.display
-        assert "Neon Rain · JW3" in _plain(bar) and "1:01" in _plain(bar) and "3:20" in _plain(bar)
+        assert "Neon Rain" in _plain(bar) and "1:01" in _plain(bar) and "3:20" in _plain(bar)
         await pilot.press("l")
         await pilot.pause()
-        assert "[P Play]" in _plain(bar)
+        assert "p Play" in _plain(bar)
         await pilot.press("down", "l")
         assert fake.calls == [("play", "Neon Rain"), ("pause",), ("play", "Broken Neon")]
         await pilot.pause()
         await pilot.press("up")
-        assert "♪ Broken Neon" in _plain(app.screen.query_one("#browse-results"))
+        assert "▶" in str(app.screen.query_one("#browse-results").render()).splitlines()[1]
 
     fake = _run(tmp_path, scenario)
     assert fake.calls[-1] == ("close",)
@@ -149,7 +149,7 @@ def test_player_keys_work_in_other_sections(tmp_path):
             assert app.screen.query_one(PlayerBar).display
             assert "Neon Rain" in _plain(app.screen.query_one(PlayerBar))
         fake.calls.clear()
-        await pilot.press("P", "P", "left_square_bracket", "right_square_bracket", "X")
+        await pilot.press("p", "p", "left", "right", "m", "x")
         await pilot.pause()
         assert fake.calls == [("pause",), ("resume",), ("seek", 55), ("seek", 65), ("stop",)]
         assert not app.screen.query_one(PlayerBar).display
@@ -164,8 +164,8 @@ def test_player_keys_are_ordinary_text_in_the_search_field(tmp_path):
     async def scenario(app, pilot, fake):
         await pilot.press("l")
         fake.calls.clear()
-        await pilot.press("slash", "P", "l", "X")
-        assert app.screen.query_one("#browse-query").value.endswith("PlX")
+        await pilot.press("slash", "p", "l", "left", "X")
+        assert app.screen.query_one("#browse-query").value.endswith("pXl")
         assert fake.calls == []
 
     _run(tmp_path, scenario)
@@ -180,12 +180,12 @@ def test_bar_can_be_clicked(tmp_path):
         layout = draw_bar(app.preview.snapshot, bar.content_size.width)
         fake.calls.clear()
         start, end = layout.timeline
-        left, first_line = 2, 1  # padding and the border above
+        left, first_line = bar.content_region.x - bar.region.x, bar.content_region.y - bar.region.y
         await pilot.click(PlayerBar, offset=(left + (start + end) // 2, first_line))
         for button_start, _, _ in layout.buttons:
             await pilot.click(PlayerBar, offset=(left + button_start + 1, first_line + 1))
         await pilot.pause()
-        assert [call[0] for call in fake.calls] == ["seek", "pause", "play", "stop"]
+        assert [call[0] for call in fake.calls] == ["seek", "pause", "seek", "seek", "stop"]
         assert fake.calls[0][1] == pytest.approx(100, abs=3)
 
     _run(tmp_path, scenario)
@@ -213,7 +213,7 @@ def test_small_terminal_keeps_results_and_bar_visible(tmp_path):
         assert app.screen.query_one("#browse-results-scroll").size.height >= 3
         bar = app.screen.query_one(PlayerBar)
         assert bar.region.bottom <= 24 and bar.size.height == 2
-        assert "[P] [<] [>] [+] [X]" in _plain(bar)
+        assert "p Pause" in _plain(bar)
 
     _run(tmp_path, scenario, size=(80, 24))
 
@@ -237,10 +237,10 @@ def test_bar_shows_the_current_lyric_line(tmp_path):
         await pilot.press("l")
         fake.set(state=PlaybackState.PLAYING, position=6.0, duration=200.0)
         bar = app.screen.query_one(PlayerBar)
-        await _until(pilot, lambda: "♪ First line" in _plain(bar))
+        await _until(pilot, lambda: "First line" in _plain(bar))
         fake.set(position=11.0)
-        await _until(pilot, lambda: "♪ Second line" in _plain(bar))
-        await pilot.press("greater_than_sign")
+        await _until(pilot, lambda: "Second line" in _plain(bar))
+        await pilot.press("m", "n")
         assert "Second line" not in _plain(bar)
 
     _run(tmp_path, scenario, catalogue_details_provider=details)
@@ -248,7 +248,7 @@ def test_bar_shows_the_current_lyric_line(tmp_path):
 
 def test_next_and_previous_follow_the_results(tmp_path):
     async def scenario(app, pilot, fake):
-        await pilot.press("l", "greater_than_sign", "greater_than_sign", "less_than_sign", "less_than_sign")
+        await pilot.press("l", "m", "n", "m", "n", "m", "b", "m", "b")
         await pilot.pause()
         # The third song has no audio, so there is nothing after the second.
         assert [call[1] for call in fake.calls] == ["Neon Rain", "Broken Neon", "Neon Rain"]
@@ -258,7 +258,7 @@ def test_next_and_previous_follow_the_results(tmp_path):
 
 
 @pytest.mark.parametrize("already", [False, True])
-def test_plus_queues_the_playing_song_and_not_the_selected_one(tmp_path, already):
+def test_the_more_menu_downloads_the_playing_song_and_not_the_selected_one(tmp_path, already):
     added = []
 
     def plan(settings, selections):
@@ -272,15 +272,10 @@ def test_plus_queues_the_playing_song_and_not_the_selected_one(tmp_path, already
         return QueueBatchAddResult(QueueBatchAddStatus.ADDED, "Added", plan=plan, added_count=1)
 
     async def scenario(app, pilot, fake):
-        await pilot.press("l", "down", "3", "plus")
-        bar = app.screen.query_one(PlayerBar)
+        await pilot.press("l", "down", "3", "m", "a")
         await _until(pilot, lambda: app._queueing_track is None)
         await pilot.pause()
-        assert ("[+ Queued]" in _plain(bar)) is not already
         assert added == ([] if already else ["Neon Rain"])
-        await pilot.press("greater_than_sign")
-        await pilot.pause()
-        assert "[+ Queue]" in _plain(bar)
 
     _run(tmp_path, scenario, queue_plan_provider=plan, queue_add_provider=add)
 
@@ -295,7 +290,7 @@ def test_song_without_main_audio_plays_its_session_edit(tmp_path):
         fake.set(state=PlaybackState.PLAYING)
         await pilot.press("l")
         assert fake.calls[-1] == ("pause",)
-        await pilot.press("less_than_sign")
+        await pilot.press("m", "b")
         assert fake.calls[-1] == ("play", "Broken Neon")
 
     _run(tmp_path, scenario, session_media_provider=lambda settings, result: SongSessionMedia(edits=(edit,)))
@@ -316,3 +311,20 @@ def test_choosing_another_song_cancels_a_session_edit_lookup(tmp_path):
         assert fake.calls == [("play", "Neon Rain")]
 
     _run(tmp_path, scenario, session_media_provider=slow)
+
+
+def test_esc_closes_the_player_after_windows_and_fields(tmp_path):
+    async def scenario(app, pilot, fake):
+        await pilot.press("l")
+        fake.set(state=PlaybackState.PLAYING, position=1.0, duration=200.0)
+        await pilot.pause()
+        bar = app.screen.query_one(PlayerBar)
+        for keys in (("enter", "escape"), ("m", "escape"), ("slash", "escape"), ("enter", "i", "escape")):
+            await pilot.press(*keys)
+            await pilot.pause()
+            assert bar.display and app.screen.id == "screen-browse"
+        await pilot.press("escape")
+        await pilot.pause()
+        assert not bar.display and ("stop",) in fake.calls
+
+    _run(tmp_path, scenario)

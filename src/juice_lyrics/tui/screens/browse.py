@@ -1,20 +1,24 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
-from dataclasses import dataclass, replace
-from math import ceil
+import re
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Any
 
+from rich.cells import cell_len
+from rich.console import Group
+from rich.table import Table
 from rich.text import Text
 from textual import work
 from textual.binding import Binding
-from textual.containers import Container, Grid, Vertical, VerticalScroll
+from textual.containers import Container, Horizontal, VerticalScroll
 from textual.events import Click, Key, Resize, ScreenResume
 from textual.geometry import Region
-from textual.message import Message
+from textual.timer import Timer
 from textual.widget import Widget
 from textual.widgets import Input, Select, Static
-from textual.worker import Worker, WorkerState
+from textual.worker import Worker, WorkerState, get_current_worker
 
 from ...services.catalogue import (
     CatalogueFilterMetadata,
@@ -25,6 +29,8 @@ from ...services.catalogue import (
     matched_alternate_title,
 )
 from ...services.download_queue import (
+    DownloadQueueItemStatus,
+    DownloadQueueSnapshot,
     QueueAddPlan,
     QueueAddResult,
     QueueAddStatus,
@@ -33,11 +39,16 @@ from ...services.download_queue import (
     QueueBatchAddStatus,
 )
 from ...playback import PlayerUnavailable
+from ...services.owned_songs import OwnedSongs
 from ...services.preview import PreviewTrack, preview_track, session_edit_track
-from ...services.queue_additions import plan_media_or_session_edit
-from ...services.session_media import SessionAssetKind, SongSessionMedia
+from ...services.queue_additions import plan_media_or_session_edit, was_added
+from ...services.recording_sessions import RECORDING_SESSION, is_session, join_sessions
+from ...services.session_media import SessionAssetKind, SongSessionMedia, format_size
+from ..icons import icon_set
+from ..dialogs import ConfirmDialog, LyricsDialog, MenuDialog, SongInfoDialog
+from ..player_bar import fit
 from ..row_list import RowList
-from .base import HubScreen
+from .base import HubScreen, Keys
 from .cover import CoverArtDialog, CoverArtProvider
 
 SearchProvider = Callable[..., CataloguePage | tuple[CatalogueSearchResult, ...]]
@@ -49,11 +60,33 @@ QueuePlanProvider = Callable[..., QueuePlanResult]
 QueueAddProvider = Callable[[QueuePlan], QueuePlanResult]
 SessionMediaProvider = Callable[[Any, CatalogueSearchResult], SongSessionMedia]
 SessionPlanProvider = Callable[..., QueueBatchAddResult]
-_PREVIEW_LINES = 6
+OwnedProvider = Callable[[Any], OwnedSongs]
+_UNFINISHED = {
+    DownloadQueueItemStatus.QUEUED,
+    DownloadQueueItemStatus.DOWNLOADING,
+    DownloadQueueItemStatus.PROCESSING,
+}
 _PAGE_SIZE = 50
+_SESSION_PAGE_SIZE = 100
+_MOST_SESSION_PAGES = 20
+# Load the next songs when fewer than this many are left below the screen.
+_READ_AHEAD = 20
+# Wait until the selection rests before asking the site for a song's lyrics.
+_DETAILS_DELAY = 0.25
+_ASK_ABOVE = 500 * 1024**2
+_LYRICS_KIND = {
+    LyricAvailability.SYNCED: "Synced",
+    LyricAvailability.PLAIN: "Plain, without timing",
+    LyricAvailability.NONE: "None",
+}
+# Only in Song info: long, and rarely what someone is looking for.
+_LONG_FACTS = {"Instrumental", "Originals", "File names"}
+# The entry of a session repeats these about the leak, not the recording.
+_NOT_FROM_SESSION = {"Surfaced", "Version", "Released", "Previewed", "File names", "Originals", "Tempo"}
+_LINE_TIMING = re.compile(r"^(?:\[\d+:\d+(?:[.:]\d+)?\])+\s*")
 _SEARCH_MODES = (("Titles", "title"), ("Lyrics", "lyrics"))
 _QUERY_PLACEHOLDERS = {
-    "title": "Song title or alternate title",
+    "title": "Search songs",
     "lyrics": "A lyric line you remember",
 }
 
@@ -100,33 +133,6 @@ class BrowseSelect(Select[str]):
             event.stop()
 
 
-class PaginationControl(Static):
-    """Non-focusable terminal-native previous/next page control."""
-
-    can_focus = False
-
-    class Activated(Message):
-        def __init__(self, item: PaginationControl) -> None:
-            self.item = item
-            super().__init__()
-
-    def __init__(self, label: str, direction: int, *, id: str) -> None:
-        super().__init__(label, id=id, markup=False)
-        self.label = label
-        self.direction = direction
-        self.available = False
-
-    def set_available(self, available: bool) -> None:
-        self.available = available
-        self.set_class(available, "-available")
-        self.set_class(not available, "-unavailable")
-        self.update(Text(f"[{self.label}]"))
-
-    def on_click(self, event: Click) -> None:
-        if self.available:
-            self.post_message(self.Activated(self))
-
-
 @dataclass(frozen=True, slots=True)
 class SearchRequest:
     query: str
@@ -154,6 +160,15 @@ class DetailsOutcome:
 
 
 @dataclass(frozen=True, slots=True)
+class OwnedOutcome:
+    songs: OwnedSongs | None
+    files: dict[str, Path]
+    waiting: frozenset[str] = frozenset()
+    # Songs in Downloads that have not started, with their place in the queue.
+    queued: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
 class FiltersOutcome:
     metadata: CatalogueFilterMetadata | None = None
     error: str | None = None
@@ -177,7 +192,7 @@ class SessionPreviewOutcome:
 
 
 class BrowseScreen(HubScreen):
-    """Interactive, read-only catalogue search and song-details screen."""
+    """Search the catalogue, listen, and download."""
 
     BINDINGS = [Binding("/", "focus_search", "Search", show=False)]
 
@@ -193,6 +208,8 @@ class BrowseScreen(HubScreen):
         session_media_provider: SessionMediaProvider | None = None,
         session_plan_provider: SessionPlanProvider | None = None,
         cover_art_provider: CoverArtProvider | None = None,
+        owned_provider: OwnedProvider = OwnedSongs,
+        downloads_provider: Callable[[], DownloadQueueSnapshot] | None = None,
     ) -> None:
         super().__init__("browse", "Browse")
         self._cover_art_provider = cover_art_provider
@@ -204,54 +221,78 @@ class BrowseScreen(HubScreen):
         self._queue_add_provider = queue_add_provider
         self._session_media_provider = session_media_provider
         self._session_plan_provider = session_plan_provider
+        self._owned_provider = owned_provider
+        self._downloads_provider = downloads_provider
+        self._icons = icon_set(settings.icons)
+        # Every song loaded so far; current_page is the last page of them.
         self.results: tuple[CatalogueSearchResult, ...] = ()
+        # The same as the site sent them, before sessions join their song.
+        self._entries: tuple[CatalogueSearchResult, ...] = ()
+        self._sessions: tuple[CatalogueSearchResult, ...] = ()
+        self._sessions_worker: Worker | None = None
         self.current_page: CataloguePage | None = None
         self.selected_index = 0
         self.last_request: SearchRequest | None = None
+        self.marked: dict[str, CatalogueSearchResult] = {}
         self._search_worker: Worker[SearchOutcome] | None = None
+        self._more_worker: Worker[SearchOutcome] | None = None
         self._details_worker: Worker[DetailsOutcome] | None = None
+        self._details_timer: Timer | None = None
+        self._details_loading: CatalogueSearchResult | None = None
+        self._lyrics_dialog: LyricsDialog | None = None
+        self._lyrics_song: CatalogueSearchResult | None = None
+        self._details: dict[str, DetailsOutcome] = {}
+        self._owned_worker: Worker[OwnedOutcome] | None = None
+        self._owned_songs: OwnedSongs | None = None
+        self.owned: dict[str, Path] = {}
+        # Songs in Downloads that are waiting or being downloaded.
+        self.waiting: frozenset[str] = frozenset()
+        self.queued: dict[str, str] = {}
+        # The songs that are being added should wait in Downloads.
+        self._for_later = False
         self._filters_worker: Worker[FiltersOutcome] | None = None
         self._queue_plan_worker: Worker[QueuePlanOutcome] | None = None
         self._queue_add_worker: Worker[QueuePlanResult] | None = None
         self._session_preview_worker: Worker[SessionPreviewOutcome] | None = None
         self._applying_filters = False
-        self.marked: dict[str, CatalogueSearchResult] = {}
-        self._marked_pages: dict[str, int] = {}
         self._pending_add_ids: tuple[str, ...] = ()
-        self._selection_notice: str | None = None
+        self._playing_row: int | None = None
 
     def compose_content(self) -> Iterable[Widget]:
-        with Grid(id="browse-controls"):
-            with Vertical(classes="browse-filter"):
-                yield Static("Search", classes="filter-label")
-                yield BrowseInput(placeholder=_QUERY_PLACEHOLDERS["title"], id="browse-query")
-            with Vertical(classes="browse-filter"):
-                yield Static("Search in", classes="filter-label")
-                yield BrowseSelect(list(_SEARCH_MODES), allow_blank=False, value="title", id="browse-mode")
-            with Vertical(classes="browse-filter"):
-                yield Static("Category", classes="filter-label")
-                yield BrowseSelect([("All", "")], allow_blank=False, id="browse-category", disabled=True)
-            with Vertical(classes="browse-filter"):
-                yield Static("Era", classes="filter-label")
-                yield BrowseSelect([("All", "")], allow_blank=False, id="browse-era", disabled=True)
-        yield Static("Enter a title or choose at least one filter.", id="browse-status", markup=False)
-        with Grid(id="browse-main"):
-            with Container(classes="browse-panel", id="browse-results-panel"):
-                yield Static("Results · 0 loaded", classes="panel-title", id="browse-results-title")
-                with VerticalScroll(id="browse-results-scroll"):
-                    yield RowList("No search yet.", id="browse-results")
-            with Container(classes="browse-panel", id="browse-details-panel"):
-                yield Static("Details", classes="panel-title")
-                with VerticalScroll(id="browse-details-scroll"):
-                    yield Static("Select a result to inspect it.", id="browse-details", markup=False)
-        with Grid(id="browse-pagination"):
-            yield PaginationControl("p Previous", -1, id="browse-previous")
-            yield Static("No catalogue page loaded", id="browse-page-position", markup=False)
-            yield PaginationControl("n Next", 1, id="browse-next")
-        yield Static("↑↓ Move · Enter Details · l Listen · Space Mark · a Add · ? Help", id="browse-shortcuts", markup=False)
+        with Horizontal(id="browse-controls"):
+            yield BrowseInput(placeholder=_QUERY_PLACEHOLDERS["title"], id="browse-query")
+            yield BrowseSelect(list(_SEARCH_MODES), allow_blank=False, value="title", id="browse-mode")
+            yield BrowseSelect([("All categories", "")], allow_blank=False, id="browse-category", disabled=True)
+            yield BrowseSelect([("All eras", "")], allow_blank=False, id="browse-era", disabled=True)
+        with Horizontal(id="browse-main"):
+            with Container(id="browse-list"):
+                yield Static("Search for a song, or choose a category or era.", id="browse-status", markup=False)
+                with VerticalScroll(id="browse-results-scroll", can_focus=False):
+                    yield RowList(id="browse-results")
+            with VerticalScroll(id="browse-details-scroll", can_focus=False):
+                yield Static("", id="browse-details", markup=False)
+
+    def on_mount(self) -> None:
+        super().on_mount()
+        scroll = self.query_one("#browse-results-scroll", VerticalScroll)
+        self.watch(scroll, "scroll_y", self._load_more_if_needed, init=False)
+
+    def keys(self) -> Keys:
+        if not self.results:
+            return (("/", "Search"), ("m", "More"))
+        if self.marked:
+            return (
+                ("a", f"Download {len(self.marked)}"), ("Space", "Tick"),
+                ("Enter", "More for these songs"), ("/", "Search"), ("m", "More"),
+            )
+        return (
+            ("l", "Listen"), ("a", "Download"), ("y", "Lyrics"), ("Enter", "More for this song"),
+            ("Space", "Tick"), ("/", "Search"), ("m", "More"),
+        )
 
     def action_focus_search(self) -> None:
-        self.query_one("#browse-query", Input).focus()
+        # At once, so the first letters typed after / are not lost.
+        self.set_focus(self.query_one("#browse-query", Input))
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         self.submit_search(refresh=False)
@@ -272,8 +313,7 @@ class BrowseScreen(HubScreen):
     def on_screen_resume(self, event: ScreenResume) -> None:
         if self._filters_worker is None:
             self._filters_worker = self._load_filters()
-        self.call_after_refresh(self.set_focus, None)
-        self._update_shortcuts()
+        self._find_owned()
 
     def submit_search(self, *, refresh: bool) -> None:
         query = self.query_one("#browse-query", Input).value.strip()
@@ -284,33 +324,30 @@ class BrowseScreen(HubScreen):
             self._set_status("Type a lyric line to search lyrics.", error=True)
             return
         if not query and not category and not era:
-            self._set_status("Enter a title or choose at least one filter.", error=True)
+            self._set_status("Search for a song, or choose a category or era.", error=True)
             return
 
         request = SearchRequest(query, category, era, 1, refresh, lyrics)
         self._start_search(request)
 
     def _start_search(self, request: SearchRequest) -> None:
-        changed = self.last_request is not None and self._logical_search(self.last_request) != self._logical_search(request)
-        cleared = len(self.marked) if changed else 0
-        if changed:
+        if self.last_request is not None and self._logical_search(self.last_request) != self._logical_search(request):
             self.marked.clear()
-            self._marked_pages.clear()
-            if cleared:
-                self._selection_notice = "Selection cleared because the search changed"
+        if request.refresh:
+            self._details.clear()
+            self._owned_songs = None
         self.last_request = request
+        self._more_worker = None
         self.set_focus(None)
-        self.results = ()
+        self.results = self._entries = self._sessions = ()
+        self._sessions_worker = None
         self.current_page = None
         self.selected_index = 0
-        self.query_one("#browse-results", RowList).show_message("Searching…")
-        self.query_one("#browse-results-title", Static).update("Results · loading")
-        self.query_one("#browse-details", Static).update("Waiting for results…")
+        self.query_one("#browse-results", RowList).show_message("")
+        self.query_one("#browse-details", Static).update("")
         self.query_one("#browse-results-scroll", VerticalScroll).scroll_home(animate=False, immediate=True)
-        self._update_pagination(None, loading_page=request.page)
-        prefix = f"{self._selection_notice} · " if self._selection_notice else ""
-        self._set_status(prefix + self._loading_status(request))
-        self._update_shortcuts()
+        self._set_status("Searching…")
+        self.show_keys()
         self._search_worker = self._run_search(request)
 
     @staticmethod
@@ -336,11 +373,18 @@ class BrowseScreen(HubScreen):
 
     @work(thread=True, exclusive=True, group="catalogue-search", exit_on_error=False)
     def _run_search(self, request: SearchRequest) -> SearchOutcome:
+        return self._search(request)
+
+    @work(thread=True, exclusive=True, group="catalogue-more", exit_on_error=False)
+    def _run_more(self, request: SearchRequest) -> SearchOutcome:
+        return self._search(request)
+
+    def _search(self, request: SearchRequest, page_size: int = _PAGE_SIZE) -> SearchOutcome:
         options: dict[str, Any] = {
             "category": request.category,
             "era": request.era,
             "page": request.page,
-            "page_size": _PAGE_SIZE,
+            "page_size": page_size,
             "refresh": request.refresh,
         }
         if request.lyrics:
@@ -358,9 +402,6 @@ class BrowseScreen(HubScreen):
 
     @work(thread=True, exclusive=True, group="catalogue-details", exit_on_error=False)
     def _run_details(self, result: CatalogueSearchResult) -> DetailsOutcome:
-        request = self.last_request
-        if request is None:
-            return DetailsOutcome(result, error="Search context is unavailable")
         if result.song_id is None:
             return DetailsOutcome(result, error="This result has no stable song ID")
         try:
@@ -415,11 +456,23 @@ class BrowseScreen(HubScreen):
                     self.last_request or SearchRequest("", None, None, 1, False),
                     error="Search stopped unexpectedly",
                 ))
+        elif event.worker is self._more_worker:
+            if event.state is WorkerState.SUCCESS:
+                self._more_worker = None
+                self._apply_more(event.worker.result)
+        elif event.worker is self._sessions_worker:
+            if event.state is WorkerState.SUCCESS and event.worker.result:
+                self._apply_sessions(event.worker.result)
+        elif event.worker is self._owned_worker:
+            if event.state is WorkerState.SUCCESS:
+                found = event.worker.result
+                self._owned_songs, self.owned = found.songs, found.files
+                self.waiting, self.queued = found.waiting, found.queued
+                self._render_results()
+                self._render_details()
         elif event.worker is self._details_worker:
             if event.state is WorkerState.SUCCESS:
                 self._apply_details(event.worker.result)
-            elif event.state is WorkerState.ERROR:
-                self.query_one("#browse-details", Static).update("Unable to load song details.")
         elif event.worker is self._session_preview_worker:
             if event.state is WorkerState.SUCCESS:
                 self._session_preview_worker = None
@@ -438,14 +491,6 @@ class BrowseScreen(HubScreen):
                 self._set_status("Unable to add songs to Downloads.", error=True)
 
     def _apply_queue_plan(self, outcome: QueuePlanOutcome) -> None:
-        if self.app.screen is not self:
-            return
-        if not outcome.marked and (
-            not self.results or not outcome.selections or self.results[self.selected_index] != outcome.selections[0]
-        ):
-            key = {SessionAssetKind.EDIT: "s", SessionAssetKind.FILES: "S"}.get(outcome.session_kind, "a")  # type: ignore[arg-type]
-            self._set_status(f"Selection changed; press {key} again to add the current song.", error=True)
-            return
         if outcome.error or outcome.result is None:
             self._set_status(f"Unable to check the queue: {outcome.error or 'Unknown error'}", error=True)
             return
@@ -462,104 +507,202 @@ class BrowseScreen(HubScreen):
         self._pending_add_ids = tuple(
             str(selection.song_id) for selection in outcome.selections if selection.song_id is not None
         )
-        self._set_status("Adding to Downloads…")
+        size = _planned_size(outcome.result.plan)
+        if size > _ASK_ABOVE and not self._for_later:
+            self.app.push_screen(
+                ConfirmDialog(
+                    "Large download", f"This is {format_size(size)}. Download it?",
+                    confirm="Download", answer=outcome.result.plan,
+                ),
+                self._large_download_answered,
+            )
+            return
         self._queue_add_worker = self._create_queue_item(outcome.result.plan)
+
+    def _large_download_answered(self, plan: QueuePlan | None) -> None:
+        if plan is None:
+            self._show_count()
+        elif self._queue_add_worker is None:
+            self._queue_add_worker = self._create_queue_item(plan)
 
     @work(thread=True, exclusive=True, group="queue-add", exit_on_error=False)
     def _create_queue_item(self, plan: QueuePlan) -> QueuePlanResult:
         return self._queue_add_provider(plan)
 
     def _queue_add_completed(self, result: QueuePlanResult) -> None:
-        if result.status in {QueueAddStatus.ADDED, QueueBatchAddStatus.ADDED}:
+        if was_added(result):
             for song_id in self._pending_add_ids:
                 self.marked.pop(song_id, None)
-                self._marked_pages.pop(song_id, None)
-            self._set_status(f"{result.message} It has not started. Press 4 to view Downloads.")
-            invalidate = getattr(self.app, "invalidate_download_queue", None)
-            if callable(invalidate):
-                invalidate()
+            if self._for_later:
+                self._set_status(f"{result.message}, waiting in Downloads")
+                self.app.queue_changed()
+            else:
+                self._set_status(result.message)
+                self.app.start_downloads(result)
             self._render_results()
-            self._update_shortcuts()
+            self._find_owned()
+            self.show_keys()
         else:
             self._set_status(result.message, error=True)
         self._pending_add_ids = ()
 
     def _apply_search(self, outcome: SearchOutcome) -> None:
         if outcome.error:
-            self.results = ()
-            self.current_page = None
-            self.query_one("#browse-results", RowList).show_message("Search unavailable.")
-            self.query_one("#browse-results-title", Static).update("Results · unavailable")
-            self.query_one("#browse-details", Static).update("No song selected.")
-            self._update_pagination(None)
             self._set_status(f"Search failed: {outcome.error}", error=True)
             return
-
-        page = outcome.page or CataloguePage((), outcome.request.page, _PAGE_SIZE, 0, None, None)
+        page = outcome.page or CataloguePage((), 1, _PAGE_SIZE, 0, None, None)
         self.current_page = page
-        self.results = page.results
-        self.selected_index = 0
-        visible = {
-            key: result
-            for result in self.results
-            if (key := self._song_key(result)) is not None
-        }
-        for key, marked_page in tuple(self._marked_pages.items()):
-            if marked_page != page.page:
-                continue
-            if key in visible:
-                self.marked[key] = visible[key]
-            elif key in self.marked:
-                self.marked[key] = replace(self.marked[key], media_path=None, downloadable=False)
-        self._update_results_title()
-        self._update_pagination(page)
+        self._entries = page.results
+        self._join_sessions()
+        for result in self.results:
+            if (key := self._song_key(result)) in self.marked:
+                self.marked[key] = result
+        self._show_count()
+        self.show_keys()
         if not self.results:
-            self.query_one("#browse-results", RowList).show_message("No catalogue results found.")
-            if outcome.request.page > 1:
-                self.query_one("#browse-details", Static).update("Return to the previous or first page.")
-                self._set_status(f"Page {outcome.request.page} is no longer available.", error=True)
-            else:
-                self.query_one("#browse-details", Static).update("Try another title or filter.")
-                self._set_status(self._with_selection_notice(_empty_result_status(outcome.request)))
             return
-
         self._render_results()
-        self._render_summary(self.results[0])
-        self._set_status(self._with_selection_notice(self._result_status(outcome.request, page)))
-        self._update_shortcuts()
-        self.call_after_refresh(self._scroll_selection_into_view)
+        self._render_details()
+        self._load_details_soon()
+        self._find_owned()
+        if outcome.request.category not in (None, "", RECORDING_SESSION):
+            # The filter hides the sessions, so ask for them separately.
+            self._sessions_worker = self._run_sessions(outcome.request)
+        self.call_after_refresh(self._load_more_if_needed)
+
+    @work(thread=True, exclusive=True, group="catalogue-sessions", exit_on_error=False)
+    def _run_sessions(self, request: SearchRequest) -> tuple[CatalogueSearchResult, ...]:
+        found: list[CatalogueSearchResult] = []
+        for number in range(1, _MOST_SESSION_PAGES + 1):
+            asked = replace(request, category=RECORDING_SESSION, page=number)
+            page = self._search(asked, _SESSION_PAGE_SIZE).page
+            if page is None or get_current_worker().is_cancelled:
+                break
+            found += filter(is_session, page.results)
+            if page.next_page is None:
+                break
+        return tuple(found)
+
+    def _join_sessions(self) -> bool:
+        """Show a song and its recording session as one row.
+
+        Returns whether the details of the selected row changed.
+        """
+
+        page, request = self.current_page, self.last_request
+        selected = self.selected
+        complete = page is not None and page.next_page is None and request is not None
+        self.results = join_sessions(
+            self._entries,
+            others=self._sessions,
+            complete=complete and not request.category and not request.era,
+        )
+        if selected is not None and self.results:
+            # Rows above can be gone, or the selected one joined its song.
+            self.selected_index = next(
+                (index for index, song in enumerate(self.results) if selected in (song, song.recording)),
+                min(self.selected_index, len(self.results) - 1),
+            )
+        now = self.selected
+        return now is None or selected is None or now != selected or now.recording != selected.recording
+
+    def _apply_sessions(self, sessions: tuple[CatalogueSearchResult, ...]) -> None:
+        self._sessions = sessions
+        changed = self._join_sessions()
+        self._render_results()
+        if changed:
+            self._render_details()
+
+    def _load_more_if_needed(self) -> None:
+        """Fetch the next songs before the user gets to the end of the list."""
+
+        page, request = self.current_page, self.last_request
+        if page is None or request is None or page.next_page is None or self._more_worker is not None:
+            return
+        scroll = self.query_one("#browse-results-scroll", VerticalScroll)
+        reached = max(self.selected_index, int(scroll.scroll_y) + scroll.size.height)
+        if reached >= len(self.results) - _READ_AHEAD:
+            self._more_worker = self._run_more(replace(request, page=page.next_page, refresh=False))
+
+    def _apply_more(self, outcome: SearchOutcome) -> None:
+        if outcome.error or outcome.page is None:
+            self._set_status(f"More songs could not be loaded: {outcome.error}", error=True)
+            return
+        self.current_page = outcome.page
+        self._entries = (*self._entries, *outcome.page.results)
+        changed = self._join_sessions()
+        self._render_results()
+        if changed:
+            self._render_details()
+        self._show_count()
+        self._find_owned()
+        self.call_after_refresh(self._load_more_if_needed)
 
     def _apply_filters(self, outcome: FiltersOutcome) -> None:
         category = self.query_one("#browse-category", Select)
         era = self.query_one("#browse-era", Select)
         if outcome.error or outcome.metadata is None:
-            category.set_options([("Unavailable", "")])
-            era.set_options([("Unavailable", "")])
+            category.set_options([("No categories", "")])
+            era.set_options([("No eras", "")])
             category.disabled = era.disabled = True
-            self._set_status(f"Filter metadata unavailable: {outcome.error or 'Unknown error'}. Title search remains available.", error=True)
+            self._set_status(f"Categories and eras could not be loaded: {outcome.error or 'Unknown error'}", error=True)
             return
         self._applying_filters = True
-        category.set_options([("All", ""), *((item.label, item.value) for item in outcome.metadata.categories)])
-        era.set_options([("All", ""), *((item.label, item.value) for item in outcome.metadata.eras)])
+        category.set_options([("All categories", ""), *((item.label, item.value) for item in outcome.metadata.categories)])
+        era.set_options([("All eras", ""), *((item.label, item.value) for item in outcome.metadata.eras)])
         category.value = era.value = ""
         self._applying_filters = False
         category.disabled = era.disabled = False
-        if self.last_request is None:
-            self._set_status("Enter an optional title or choose filters, then press / and Enter.")
+
+    def _load_details_soon(self) -> None:
+        if self._details_timer is not None:
+            self._details_timer.stop()
+        self._details_timer = self.set_timer(_DETAILS_DELAY, self._load_details)
+
+    def _load_details(self) -> None:
+        if self._details_timer is not None:
+            self._details_timer.stop()
+        selected = self.selected
+        if selected is not None and self._song_key(selected) not in self._details and selected != self._details_loading:
+            self._details_loading = selected
+            self._details_worker = self._run_details(selected)
 
     def _apply_details(self, outcome: DetailsOutcome) -> None:
-        if not self.results or self.results[self.selected_index] != outcome.result:
-            return
-        if outcome.error:
-            self.query_one("#browse-details", Static).update(f"Unable to load details: {outcome.error}")
-        elif outcome.details is None:
-            self.query_one("#browse-details", Static).update("No additional details are available.")
-        else:
-            text = self._details_text(outcome.details)
-            session = _session_text(outcome.session, outcome.session_error)
-            if session:
-                text = f"{text}\n\n{session}"
-            self.query_one("#browse-details", Static).update(text)
+        if self._details_loading == outcome.result:
+            self._details_loading = None
+        key = self._song_key(outcome.result)
+        if key is not None:
+            self._details[key] = outcome
+        if self.selected == outcome.result:
+            self._render_details()
+        if self._lyrics_dialog is not None and self._lyrics_song == outcome.result:
+            self._lyrics_dialog.show(_lyrics_or_error(outcome))
+
+    def _find_owned(self) -> None:
+        if self.results:
+            self._owned_worker = self._run_owned(self.results, self._owned_songs)
+
+    @work(thread=True, exclusive=True, group="owned-songs", exit_on_error=False)
+    def _run_owned(self, results: tuple[CatalogueSearchResult, ...], songs: OwnedSongs | None) -> OwnedOutcome:
+        songs = songs or self._owned_provider(self.settings)
+        waiting: frozenset[str] = frozenset()
+        queued: dict[str, str] = {}
+        if self._downloads_provider is not None:
+            items = [item for item in self._downloads_provider().items if item.song_id]
+            waiting = frozenset(item.song_id for item in items if item.status in _UNFINISHED)
+            queued = {item.song_id: item.reference for item in items if item.status is DownloadQueueItemStatus.QUEUED}
+        return OwnedOutcome(songs, songs.find(results), waiting, queued)
+
+    def invalidate_owned(self) -> None:
+        """The music folder changed, so look again."""
+
+        self._owned_songs = None
+        if self.app.screen is self:
+            self._find_owned()
+
+    @property
+    def selected(self) -> CatalogueSearchResult | None:
+        return self.results[self.selected_index] if self.results else None
 
     def on_key(self, event: Key) -> None:
         if any(select.expanded for select in self.query(Select)):
@@ -567,31 +710,19 @@ class BrowseScreen(HubScreen):
         if isinstance(self.app.focused, (Input, Select)):
             return
         if event.key in ("down", "j"):
-            self._move_selection(1)
+            self._select_index(self.selected_index + 1)
         elif event.key in ("up", "k"):
-            self._move_selection(-1)
+            self._select_index(self.selected_index - 1)
         elif event.key == "enter":
-            self._load_selected_details()
+            self._open_song_menu()
         elif event.key == "a":
             self._add_selected_to_queue()
-        elif event.key == "s":
-            self._add_selected_to_queue(SessionAssetKind.EDIT)
-        elif event.key in {"S", "shift+s"}:
-            self._add_selected_to_queue(SessionAssetKind.FILES)
         elif event.key == "l":
             self._listen()
-        elif event.key == "c":
-            self._show_cover_art()
+        elif event.key == "y":
+            self._show_lyrics()
         elif event.key == "space":
             self._toggle_mark()
-        elif event.key in {"M", "shift+m"}:
-            self._toggle_page_marks()
-        elif event.key == "u":
-            self._clear_marks()
-        elif event.key == "n":
-            self._change_page(next_page=True)
-        elif event.key == "p":
-            self._change_page(next_page=False)
         elif event.key == "pagedown":
             self._move_viewport(1)
         elif event.key == "pageup":
@@ -605,9 +736,111 @@ class BrowseScreen(HubScreen):
         event.prevent_default()
         event.stop()
 
-    def _add_selected_to_queue(self, session_kind: SessionAssetKind | None = None) -> None:
+    def _open_song_menu(self) -> None:
+        song = self.selected
+        if song is None:
+            return
+        many = bool(self.marked)
+        options = [("a", "Download"), ("w", "Queue for later")]
+        if not many:
+            options = [("l", "Listen"), *options]
+            if song.lyrics is not LyricAvailability.NONE:
+                options.append(("y", "Lyrics"))
+            options.append(("i", "Song info"))
+        if self._session_plan_provider is not None:
+            options += [("s", "Download the session edit"), ("f", "Download the session files")]
+        if not many and song.media_path and self._cover_art_provider is not None:
+            options.append(("c", "Cover art"))
+        if many:
+            options.append(("u", "Untick all"))
+        options.append(("t", "Tick all in the list"))
+        title = _songs(len(self.marked)) + " ticked" if many else song.title or "Unknown title"
+        self.app.push_screen(MenuDialog(title, options), self._song_menu_chosen)
+
+    def _song_menu_chosen(self, key: str | None) -> None:
+        actions: dict[str, Callable[[], None]] = {
+            "a": self._add_selected_to_queue,
+            "l": self._listen,
+            "y": self._show_lyrics,
+            "i": self._show_info,
+            "w": lambda: self._add_selected_to_queue(later=True),
+            "s": lambda: self._add_selected_to_queue(SessionAssetKind.EDIT),
+            "f": lambda: self._add_selected_to_queue(SessionAssetKind.FILES),
+            "c": self._show_cover_art,
+            "u": self._clear_marks,
+            "t": self._mark_all,
+        }
+        if key is not None:
+            actions[key]()
+
+    def _show_info(self) -> None:
+        song = self.selected
+        if song is None:
+            return
+        key = self._song_key(song)
+        owned = self.owned.get(key) if key is not None else None
+        self.app.push_screen(SongInfoDialog(
+            song.title or "Unknown title",
+            (
+                ("Also called", ", ".join(song.alternate_titles)),
+                ("Era", song.era),
+                ("Category", song.category),
+                ("Length", song.length),
+                *self._song_data(song),
+                *((label, value) for label, value in song.facts if label in _LONG_FACTS),
+                ("Recording", "\n".join(f"{label}: {value}" for label, value in _recording_facts(song))),
+                ("Your file", str(owned) if owned is not None else "Not in your library"),
+                ("On the site", song.media_path or "No main audio"),
+                ("Site ID", key),
+            ),
+        ))
+
+    def _song_data(self, song: CatalogueSearchResult) -> list[tuple[str, str | None]]:
+        """What the panel and Song info both show, in the same order."""
+
+        outcome = self._details.get(self._song_key(song) or "")
+        session = outcome.session if outcome is not None else None
+        failed = outcome is not None and (outcome.error or outcome.session_error)
+        return [
+            ("Artists", ", ".join(song.artists)),
+            ("Producers", ", ".join(song.producers)),
+            ("Album", song.album),
+            ("Lyrics", _LYRICS_KIND[song.lyrics]),
+            *((label, value) for label, value in song.facts if label not in _LONG_FACTS),
+            # These come last, because they arrive a moment later.
+            ("Session edit", _assets(session.edits) if session is not None else None),
+            ("Session files", _assets(session.files) if session is not None
+             else "Could not be checked" if failed else None),
+        ]
+
+    def _show_lyrics(self) -> None:
+        song = self.selected
+        if song is None:
+            return
+        if song.lyrics is LyricAvailability.NONE:
+            self._set_status("The site has no lyrics for this song.")
+            return
+        key = self._song_key(song)
+        outcome = self._details.get(key or "")
+        if outcome is not None and outcome.error and key is not None:
+            # Opening the window again is the way to try again.
+            del self._details[key]
+            outcome = None
+        self._lyrics_dialog = LyricsDialog(
+            song.title or "Unknown title",
+            "Loading…" if outcome is None else _lyrics_or_error(outcome),
+        )
+        self._lyrics_song = song
+        self.app.push_screen(self._lyrics_dialog, self._lyrics_closed)
+        if outcome is None:
+            self._load_details()
+
+    def _lyrics_closed(self, _result: None) -> None:
+        self._lyrics_dialog = None
+
+    def _add_selected_to_queue(self, session_kind: SessionAssetKind | None = None, *, later: bool = False) -> None:
         if (self._queue_plan_worker is not None and not self._queue_plan_worker.is_finished) or self._queue_add_worker is not None:
-            self._set_status("Songs are already being added to Downloads.")
+            self._set_status("One moment, the last songs are still being added.")
             return
         if self.marked:
             selections = tuple(self.marked.values())
@@ -616,8 +849,13 @@ class BrowseScreen(HubScreen):
             selections = (self.results[self.selected_index],)
             marked = False
         else:
-            self._set_status("Select a downloadable song first.", error=True)
+            self._set_status("Search for a song first.", error=True)
             return
+        if session_kind is None and not later:
+            selections = self._start_queued(selections)
+            if not selections:
+                return
+        self._for_later = later
         if session_kind is not None:
             if self._session_plan_provider is None:
                 self._set_status("Session downloads are not available.", error=True)
@@ -632,18 +870,27 @@ class BrowseScreen(HubScreen):
             return
         if not marked and not selections[0].downloadable:
             if self._session_plan_provider is None:
-                self._set_status("Media unavailable; this song cannot be added to the queue.", error=True)
+                self._set_status("This song has no audio to download.", error=True)
                 return
             self._set_status("No main audio for this song; looking up its session edit on the site…")
             self._queue_plan_worker = self._plan_queue_add(selections, marked)
             return
-        count = len(selections)
-        self._set_status(
-            "Checking destination and download queue…"
-            if count == 1
-            else f"Checking {count} selected songs and Downloads…"
-        )
+        self._set_status("Adding to Downloads…")
         self._queue_plan_worker = self._plan_queue_add(selections, marked)
+
+    def _start_queued(self, selections: tuple[CatalogueSearchResult, ...]) -> tuple[CatalogueSearchResult, ...]:
+        """Start the songs that were queued for later. Returns the other ones."""
+
+        keys = [key for song in selections if (key := self._song_key(song)) in self.queued]
+        if not keys:
+            return selections
+        started = self.app.start_waiting([(self.queued[key], key) for key in keys])
+        self._set_status(f"Started {_songs(len(keys))}" if started else "Already in line in Downloads.")
+        for key in keys:
+            self.marked.pop(key, None)
+        self._render_results()
+        self.show_keys()
+        return tuple(song for song in selections if self._song_key(song) not in keys)
 
     def _listen(self) -> None:
         """Preview the selected song, or pause it when it is already playing."""
@@ -693,10 +940,15 @@ class BrowseScreen(HubScreen):
             self._play(outcome.results, outcome.index, outcome.track)
 
     def playing_changed(self) -> None:
-        """Move the note that marks the playing song."""
+        """Move the sign that marks the playing song."""
 
-        if self.results:
-            self._render_results()
+        track = self.app.preview.snapshot.track
+        previous = self._playing_row
+        self._playing_row = None if track is None else next(
+            (index for index, result in enumerate(self.results) if track.is_for(result)), None
+        )
+        rows = [row for row in (previous, self._playing_row) if row is not None]
+        self.query_one("#browse-results", RowList).redraw(*rows)
 
     def _show_cover_art(self) -> None:
         if not self.results:
@@ -725,162 +977,119 @@ class BrowseScreen(HubScreen):
             return
         result = self.results[self.selected_index]
         key = self._song_key(result)
-        if key is None or not result.downloadable:
-            self._set_status("Media unavailable; this result cannot be marked.", error=True)
+        if key is None:
+            self._set_status("This song cannot be ticked, because the site gives it no ID.", error=True)
             return
         if key in self.marked:
             self.marked.pop(key)
-            self._marked_pages.pop(key, None)
         else:
             self.marked[key] = result
-            self._marked_pages[key] = self.current_page.page if self.current_page is not None else 1
-        self._render_results()
-        self._update_results_title()
-        self._update_shortcuts()
-        if self.current_page is not None and self.last_request is not None:
-            self._set_status(self._result_status(self.last_request, self.current_page))
+        self._marks_changed()
+        self._select_index(self.selected_index + 1)
 
-    def _toggle_page_marks(self) -> None:
-        eligible = tuple(result for result in self.results if result.downloadable and self._song_key(result) is not None)
-        if not eligible:
-            self._set_status("No downloadable songs are visible on this page.", error=True)
-            return
-        all_marked = all(self._song_key(result) in self.marked for result in eligible)
-        for result in eligible:
-            key = self._song_key(result)
-            if key is None:
-                continue
-            if all_marked:
-                self.marked.pop(key, None)
-                self._marked_pages.pop(key, None)
-            else:
-                self.marked[key] = result
-                self._marked_pages[key] = self.current_page.page if self.current_page is not None else 1
-        self._render_results()
-        self._update_results_title()
-        self._update_shortcuts()
-        self._set_status(self._marked_label() if self.marked else "Selection cleared.")
+    def _mark_all(self) -> None:
+        self.marked.update(
+            (key, result)
+            for result in self.results
+            if result.downloadable and (key := self._song_key(result)) is not None
+        )
+        self._marks_changed()
 
     def _clear_marks(self) -> None:
-        if not self.marked:
-            self._set_status("No songs are marked.")
-            return
         self.marked.clear()
-        self._marked_pages.clear()
+        self._marks_changed()
+
+    def _marks_changed(self) -> None:
         self._render_results()
-        self._update_results_title()
-        self._update_shortcuts()
-        self._set_status("Selection cleared.")
-
-    def _change_page(self, *, next_page: bool) -> None:
-        if self.current_page is None or self.last_request is None:
-            return
-        page = self.current_page.next_page if next_page else self.current_page.previous_page
-        if page is None:
-            self.notify("No next page." if next_page else "Already on the first page.")
-            return
-        self._start_search(replace(self.last_request, page=page, refresh=False))
-
-    def on_pagination_control_activated(self, event: PaginationControl.Activated) -> None:
-        self._change_page(next_page=event.item.direction > 0)
-
-    def _move_selection(self, amount: int) -> None:
-        if not self.results:
-            return
-        self._select_index(self.selected_index + amount)
+        self._show_count()
+        self.show_keys()
 
     def _move_viewport(self, direction: int) -> None:
-        scroll = self.query_one("#browse-results-scroll", VerticalScroll)
-        row_height = 2 if "-narrow" in self.classes else 1
-        visible_rows = max(1, scroll.size.height // row_height)
-        self._select_index(self.selected_index + direction * max(1, visible_rows - 1))
+        height = self.query_one("#browse-results-scroll", VerticalScroll).size.height
+        self._select_index(self.selected_index + direction * max(1, height - 1))
 
     def _select_index(self, index: int) -> None:
         if not self.results:
             return
+        previous = self.selected_index
         self.selected_index = max(0, min(len(self.results) - 1, index))
-        self._render_results()
-        self._render_summary(self.results[self.selected_index])
-        self._update_shortcuts()
-        if self.last_request is not None and self.current_page is not None:
-            self._set_status(self._result_status(self.last_request, self.current_page))
-        self.call_after_refresh(self._scroll_selection_into_view)
+        if self.selected_index == previous:
+            return
+        self.query_one("#browse-results", RowList).selected = self.selected_index
+        self._scroll_selection_into_view()
+        self._render_details()
+        self._load_details_soon()
+        self._show_count()
+        self._load_more_if_needed()
 
     def _scroll_selection_into_view(self) -> None:
-        if not self.results:
-            return
         scroll = self.query_one("#browse-results-scroll", VerticalScroll)
-        row_height = 2 if "-narrow" in self.classes else 1
-        row_y = self.selected_index * row_height
         scroll.scroll_to_region(
-            Region(0, row_y, max(1, scroll.virtual_size.width), row_height),
+            Region(0, self.selected_index, max(1, scroll.virtual_size.width), 1),
             animate=False,
             immediate=True,
             x_axis=False,
         )
 
-    def _load_selected_details(self) -> None:
-        if not self.results:
-            return
-        result = self.results[self.selected_index]
-        self.query_one("#browse-details", Static).update("Loading full details…")
-        self._details_worker = self._run_details(result)
+    def on_click(self, event: Click) -> None:
+        rows = self.query_one("#browse-results", RowList)
+        if event.widget is rows and self.results:
+            again = event.y == self.selected_index
+            self._select_index(event.y)
+            if again:
+                self._open_song_menu()
 
     def _render_results(self) -> None:
-        narrow = "-narrow" in self.classes
-        # The title column grows on wide terminals so "Title (aka Alternate)" fits.
-        panel_width = self.query_one("#browse-results-scroll", VerticalScroll).size.width
-        title_width = max(26, min(64, panel_width - 62))
-        lines: list[str] = []
-        playing = self.app.preview.snapshot.track
-        for index, result in enumerate(self.results):
-            marker = ">" if index == self.selected_index else " "
-            if marker == " " and playing is not None and playing.is_for(result):
-                marker = "♪"
-            song_key = self._song_key(result)
-            marked = (
-                "[x]" if song_key is not None and song_key in self.marked else "[ ]"
-            ) if self.marked else ""
-            title = self._display_title(result)
-            era = result.era or "Unknown era"
-            category = result.category or "Unknown category"
-            lyrics = _lyrics_label(result.lyrics)
-            available = "Available" if result.downloadable else "Unavailable"
-            if narrow:
-                suffix = f" {marked}" if marked else ""
-                lines.extend((f"{marker} {title}{suffix}", f"    {era} · {category} · {lyrics} · {available}"))
-            else:
-                length = result.length or "?"
-                shown = title if len(title) <= title_width else title[: title_width - 1] + "…"
-                lines.append(
-                    f"{marker} {shown:{title_width}}{f' {marked}' if marked else '    '} {era[:10]:10} {category[:12]:12} "
-                    f"{length[:7]:7} {lyrics:6} {available}"
-                )
-        self.query_one("#browse-results", RowList).show_lines(lines)
-
-    def _update_pagination(self, page: CataloguePage | None, *, loading_page: int | None = None) -> None:
-        previous = self.query_one("#browse-previous", PaginationControl)
-        next_control = self.query_one("#browse-next", PaginationControl)
-        position = self.query_one("#browse-page-position", Static)
-        if page is None:
-            previous.set_available(False)
-            next_control.set_available(False)
-            position.update(
-                f"Page {loading_page} · Loading…"
-                if loading_page
-                else "No catalogue page loaded"
-            )
+        if not self.results:
             return
-        previous.set_available(page.previous_page is not None)
-        next_control.set_available(page.next_page is not None)
-        page_count = max(1, ceil(page.total_count / page.page_size))
-        if page.results:
-            position.update(
-                f"Page {page.page} of {page_count} · "
-                f"Results {page.range_start}–{page.range_end} of {page.total_count:,}"
+        rows = self.query_one("#browse-results", RowList)
+        rows.show(len(self.results), self._result_row)
+        rows.selected = self.selected_index
+
+    def _result_row(self, index: int) -> Text:
+        result = self.results[index]
+        width = self.query_one("#browse-results", RowList).size.width
+        colors = self.app.theme_variables
+        faint = colors["ink"] if index == self.selected_index else colors["faint"]
+        key = self._song_key(result)
+        era_width = 8 if width >= 42 else 0
+        title_width = max(8, width - era_width - 6 - (3 if self.marked else 0))
+        title, sign = self._display_title(result), ""
+        playing = self.app.preview.snapshot.track
+        if playing is not None and playing.is_for(result):
+            sign = " ▶"
+        icon = "  ".join(icon for icon, _ in self._signs(result))
+        icon = f" {icon}" if icon else ""
+        # One free cell more after the icon: some fonts draw icons wider.
+        shown = fit(title, min(cell_len(title), title_width - 2 - len(sign) - len(icon)))
+        text = Text(no_wrap=True)
+        if self.marked:
+            ticked = key in self.marked
+            text.append(
+                f"{self._icons.ticked if ticked else self._icons.unticked}  ", colors["tint"] if ticked else faint
             )
-        else:
-            position.update(f"Page {page.page} of {page_count} · No results")
+        text.append(shown).append(sign, colors["tint"]).append(icon, faint)
+        text.append(" " * (title_width - cell_len(shown) - len(sign) - len(icon)))
+        if era_width:
+            text.append(fit(result.era or "", era_width - 1) + " ", faint)
+        return text.append(f"{result.length or '':6}", faint)
+
+    def _signs(self, song: CatalogueSearchResult) -> list[tuple[str, str]]:
+        """The small icons beside a title, with what they mean."""
+
+        key = self._song_key(song)
+        signs = []
+        if key in self.owned:
+            signs.append((self._icons.have, "In your library"))
+        elif key in self.waiting:
+            signs.append((self._icons.waiting, "In Downloads"))
+        elif not song.downloadable and not is_session(song):
+            signs.append((self._icons.no_audio, "No audio on the site"))
+        if song.recording is not None:
+            signs.append((self._icons.session, "Has a recording session"))
+        elif is_session(song):
+            signs.append((self._icons.session, "Recording session" + ("" if song.downloadable else ", no audio on the site")))
+        return signs
 
     def _display_title(self, result: CatalogueSearchResult) -> str:
         title = result.title or "Unknown title"
@@ -890,210 +1099,102 @@ class BrowseScreen(HubScreen):
         alternate = matched_alternate_title(result, request.query)
         return f"{title} (aka {alternate})" if alternate else title
 
-    def _render_summary(self, result: CatalogueSearchResult) -> None:
-        artists = ", ".join(result.artists) or "Unknown"
-        producers = ", ".join(result.producers) or "Unknown"
-        path = result.media_path or "Unavailable"
-        lyrics = _lyrics_label(result.lyrics)
-        download = "Available" if result.downloadable else "Unavailable"
-        lines = (
-            result.title or "Unknown title",
-            *_alternate_lines(result.alternate_titles),
-            *_lyric_match_lines(result.lyric_match),
-            "",
-            f"ID             {result.song_id if result.song_id is not None else 'Unknown'}",
-            f"Era            {result.era or 'Unknown'}",
-            f"Category       {result.category or 'Unknown'}",
-            f"Length         {result.length or 'Unknown'}",
-            f"Artists        {artists}",
-            f"Producers      {producers}",
-            f"Lyrics         {lyrics}",
-            f"Download       {download}",
-            f"Path           {path}",
-            "",
-            "Press Enter for full details and lyric preview."
-            + (" Press c for cover art." if result.media_path and self._cover_art_provider else ""),
-            (
-                f"Press a to add {len(self.marked)} selected song{'s' if len(self.marked) != 1 else ''} to Downloads."
-                if self.marked
-                else "Press a to add this song to Downloads."
-            ) if result.downloadable else (
-                "No main audio. Press a to add its session edit."
-                if self._session_plan_provider is not None
-                else "Media unavailable."
-            ),
-            "Press s for the session edit or S for session files (Enter shows what the site has)."
-            if self._session_plan_provider is not None
-            else "",
-        )
-        self.query_one("#browse-details", Static).update("\n".join(lines))
-
-    def _details_text(self, details: SongDetails) -> str:
-        lyrics = _lyrics_label(details.lyrics)
-        preview = _lyric_preview(details)
-        return "\n".join((
-            details.title or "Unknown title",
-            *_alternate_lines(details.alternate_titles),
-            "",
-            f"ID             {details.song_id if details.song_id is not None else 'Unknown'}",
-            f"Era            {details.era or 'Unknown'}",
-            f"Category       {details.category or 'Unknown'}",
-            f"Length         {details.length or 'Unknown'}",
-            f"Artists        {', '.join(details.artists) or 'Unknown'}",
-            f"Producers      {', '.join(details.producers) or 'Unknown'}",
-            f"Lyrics         {lyrics}",
-            f"Download       {'Available' if details.downloadable else 'Unavailable'}",
-            f"Path           {details.media_path or 'Unavailable'}",
-            "",
-            "Lyrics preview",
-            preview,
-        ))
+    def _render_details(self) -> None:
+        song = self.selected
+        if song is None:
+            return
+        colors = self.app.theme_variables
+        faint = colors["faint"]
+        head = Text().append(song.title or "Unknown title", "bold")
+        head.append("\n" + " · ".join(filter(None, (song.era, song.category, song.length))), faint)
+        if song.alternate_titles:
+            head.append("\nAlso called " + ", ".join(song.alternate_titles), faint)
+        for icon, meaning in self._signs(song):
+            head.append(f"\n{icon}  {meaning}", faint)
+        if song.lyric_match:
+            head.append(f"\n\n“{song.lyric_match}”", colors["tint"])
+        head.append("\n")
+        parts = [head, _table(self._song_data(song), faint)]
+        if recording := _recording_facts(song):
+            parts += [Text("\nRecording session", "bold"), _table(recording, faint)]
+        self.query_one("#browse-details", Static).update(Group(*parts))
+        self.query_one("#browse-details-scroll", VerticalScroll).scroll_home(animate=False, immediate=True)
 
     def _set_status(self, message: str, *, error: bool = False) -> None:
         status = self.query_one("#browse-status", Static)
         status.update(message)
         status.set_class(error, "-error")
 
-    def _marked_label(self) -> str:
-        count = len(self.marked)
-        return f"{count} song{'s' if count != 1 else ''} marked"
+    def _show_count(self) -> None:
+        """Say how many songs there are; replaces an older message."""
 
-    def _with_selection_notice(self, message: str) -> str:
-        if self._selection_notice is None:
-            return message
-        notice = self._selection_notice
-        self._selection_notice = None
-        return f"{notice} · {message}"
-
-    def _update_results_title(self) -> None:
-        title = f"Results · {len(self.results)} loaded"
-        if self.marked:
-            title += f" · {self._marked_label()}"
-        self.query_one("#browse-results-title", Static).update(title)
-
-    def _update_shortcuts(self) -> None:
-        try:
-            shortcuts = self.query_one("#browse-shortcuts", Static)
-        except Exception:
+        page = self.current_page
+        if page is None:
             return
-        count = len(self.marked)
-        narrow = self.size.width < 100
-        current_key = self._song_key(self.results[self.selected_index]) if self.results else None
-        toggle = "Unmark" if current_key is not None and current_key in self.marked else "Mark"
-        if narrow:
-            text = (
-                f"Space {toggle.lower()} · a add selected · ? help"
-                if count
-                else "↑↓ move · l listen · Enter details · a add · ? help"
-            )
-        elif count:
-            text = f"↑↓ Move · Enter Details · l Listen · Space {toggle} · a Add selected · c Cover · ? Help"
-        else:
-            text = "↑↓ Move · Enter Details · l Listen · Space Mark · a Add · c Cover · ? Help"
-        shortcuts.update(Text(text, no_wrap=True, overflow="ellipsis"))
-
-    @staticmethod
-    def _loading_status(request: SearchRequest) -> str:
-        if request.lyrics:
-            return f'Searching lyrics for "{request.query}"…{_filter_text(request.category, request.era)}'
-        if request.query:
-            return f'Searching for "{request.query}"…{_filter_text(request.category, request.era)}'
-        return f"Searching: {_filter_values(request.category, request.era)}…"
-
-    def _result_status(self, request: SearchRequest, page: CataloguePage) -> str:
-        filters = _filter_text(request.category, request.era)
-        selected = min(len(page.results), self.selected_index + 1)
-        marked = f" · {self._marked_label()}" if self.marked else ""
-        return (
-            f"Result {selected} of {len(page.results)} loaded{marked}."
-            f"{filters}"
-        )
+        if not page.total_count and not self.results:
+            self._set_status("No songs found. Try another title or filter.")
+            return
+        joined = len(self._entries) - len(self.results)
+        message = _songs(max(page.total_count - joined, len(self.results)))
+        if self.marked:
+            message += f" · {len(self.marked)} ticked"
+        self._set_status(message)
 
     def on_resize(self, event: Resize) -> None:
         super().on_resize(event)
-        self._update_shortcuts()
+        self.set_class(event.size.width < 90, "-browse-narrow")
         if self.results:
-            self._render_results()
             self.call_after_refresh(self._scroll_selection_into_view)
 
 
-def _session_text(media: SongSessionMedia | None, error: str | None) -> str:
-    if error:
-        return f"Session media\nUnable to check the site: {error}"
-    if media is None:
-        return ""
-    if media.empty:
-        return "Session media\nNo session edit or session files on the site."
-    lines = ["Session media"]
-    for asset in media.edits:
-        lines.append(f"Edit   {asset.name} · {asset.size_label}")
-    for asset in media.files:
-        lines.append(f"Files  {asset.name} · {asset.size_label}")
-    keys = []
-    if media.edits:
-        keys.append("Press s to add the session edit")
-    if media.files:
-        keys.append("Press S to add the session files")
-    lines.append(" · ".join(keys) + ".")
-    return "\n".join(lines)
+def _recording_facts(song: CatalogueSearchResult) -> list[tuple[str, str]]:
+    """What the recording session's own entry adds to the song's."""
+
+    if song.recording is None:
+        return []
+    return [fact for fact in song.recording.facts if fact not in song.facts and fact[0] not in _NOT_FROM_SESSION]
 
 
-def _alternate_lines(titles: tuple[str, ...]) -> tuple[str, ...]:
-    if not titles:
-        return ()
-    return (f"Also known as  {', '.join(titles)}",)
+def _table(rows: Iterable[tuple[str, str | None]], faint: str) -> Table:
+    table = Table.grid(padding=(0, 2, 0, 0))
+    table.add_column(width=13, style=faint)
+    table.add_column(ratio=1, overflow="fold")
+    for label, value in rows:
+        if value:
+            table.add_row(label, Text(value))
+    return table
 
 
-def _lyric_match_lines(line: str | None) -> tuple[str, ...]:
-    if not line:
-        return ()
-    return ("", f"Lyric match    “{line}”")
+def _songs(count: int) -> str:
+    return f"{count:,} song{'s' if count != 1 else ''}"
 
 
-def _lyrics_label(value: LyricAvailability) -> str:
-    return {
-        LyricAvailability.SYNCED: "Synced",
-        LyricAvailability.PLAIN: "Plain",
-        LyricAvailability.NONE: "None",
-    }[value]
+def _planned_size(plan: QueuePlan) -> int:
+    songs = plan.eligible if isinstance(plan, QueueBatchAddPlan) else plan.items
+    return sum(song.item.expected_size or 0 for song in songs)
 
 
-def _filter_text(category: str | None, era: str | None) -> str:
-    values = _filter_values(category, era)
-    return f"  Filters: {values}." if values else "  Filters: All."
+def _assets(assets: Sequence[Any]) -> str:
+    return "\n".join(f"{asset.name} · {asset.size_label}" for asset in assets)
 
 
-def _filter_values(category: str | None, era: str | None) -> str:
-    values = []
-    if category:
-        values.append(f"category={category}")
-    if era:
-        values.append(f"era={era}")
-    return ", ".join(values)
+def _lyrics_or_error(outcome: DetailsOutcome) -> str:
+    if outcome.error or outcome.details is None:
+        return f"The lyrics could not be loaded: {outcome.error or 'the site did not answer'}"
+    return _lyrics_text(outcome.details) or "The site has no lyrics for this song."
 
 
-def _empty_result_status(request: SearchRequest) -> str:
-    if request.lyrics:
-        return f'No lyrics contain "{request.query}".{_filter_text(request.category, request.era)}'
-    if request.query:
-        return f'No results for "{request.query}".{_filter_text(request.category, request.era)}'
-    return f"No results for filters: {_filter_values(request.category, request.era)}."
+def _lyrics_text(details: SongDetails) -> str:
+    """The lyrics as people read them, without the timing."""
+
+    if details.lyrics is LyricAvailability.SYNCED:
+        lines = (details.synced_lyrics or "").splitlines()
+        return "\n".join(_LINE_TIMING.sub("", line) for line in lines).strip()
+    if details.lyrics is LyricAvailability.PLAIN:
+        return (details.plain_lyrics or "").strip()
+    return ""
 
 
 def _select_value(select: Select) -> str | None:
     value = select.value
     return value if isinstance(value, str) and value else None
-
-
-def _lyric_preview(details: SongDetails) -> str:
-    if details.lyrics is LyricAvailability.SYNCED:
-        text = details.synced_lyrics or ""
-    elif details.lyrics is LyricAvailability.PLAIN:
-        text = details.plain_lyrics or ""
-    else:
-        return "No lyrics available."
-    lines = text.splitlines()
-    preview = lines[:_PREVIEW_LINES]
-    if len(lines) > _PREVIEW_LINES:
-        preview.append("…")
-    return "\n".join(preview) if preview else "No lyrics available."

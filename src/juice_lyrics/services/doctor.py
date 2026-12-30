@@ -122,6 +122,8 @@ def _check_config(config_path: Path) -> DoctorCheck:
             raise ValueError("api_base is empty")
         if "word_lyrics" in value and str(value["word_lyrics"]).strip().casefold() not in ("line", "word"):
             raise ValueError('word_lyrics must be "line" or "word"')
+        if "icons" in value and str(value["icons"]).strip().casefold() not in ("nerd", "plain"):
+            raise ValueError('icons must be "nerd" or "plain"')
     except (OSError, UnicodeError, tomllib.TOMLDecodeError, TypeError, ValueError) as exc:
         return DoctorCheck(
             "config", "Configuration", DoctorStatus.FAIL,

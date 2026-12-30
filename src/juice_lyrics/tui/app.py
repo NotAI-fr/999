@@ -1,13 +1,15 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
 from textual import work
 from textual.app import App
 from textual.binding import Binding
+from textual.color import Color
 from textual.message import Message
+from textual.notifications import SeverityLevel
 from textual.screen import ModalScreen
 
 from ..api.client import get_cover_art
@@ -64,6 +66,9 @@ from ..services.library_sync import (
     get_library_sync_preview,
 )
 from ..services.settings_snapshot import SettingsSnapshot, get_settings_snapshot
+from .dialogs import MenuDialog
+from .palette import THEMES, from_terminal, theme
+from .terminal_colors import ask_terminal
 from .player_bar import PlayerBar
 from .screens.base import HubScreen, NavigationItem
 from .screens.browse import BrowseScreen
@@ -157,13 +162,11 @@ class JuiceLyricsApp(App[None]):
         Binding("r", "refresh_active", "Refresh", show=False),
         Binding("question_mark", "show_help", "Help", show=False, priority=True),
         Binding("q", "quit", "Quit", show=False),
-        Binding("P", "player('toggle')", "Pause or resume", show=False),
-        Binding("left_square_bracket", "player('back')", "Back", show=False),
-        Binding("right_square_bracket", "player('forward')", "Forward", show=False),
-        Binding("less_than_sign", "player('previous')", "Previous song", show=False),
-        Binding("greater_than_sign", "player('next')", "Next song", show=False),
-        Binding("plus", "player('queue')", "Add the playing song to Downloads", show=False),
-        Binding("X", "player('stop')", "Close the player", show=False),
+        Binding("m", "more", "More", show=False),
+        Binding("p", "player('toggle')", "Pause or resume", show=False),
+        Binding("left", "player('back')", "Back", show=False),
+        Binding("right", "player('forward')", "Forward", show=False),
+        Binding("escape", "player('stop')", "Close the player", show=False),
     ]
 
     def _get_dom_base(self):
@@ -211,8 +214,16 @@ class JuiceLyricsApp(App[None]):
         catalogue_stats_provider: CatalogueStatsProvider | None = _default_catalogue_stats,
         cover_art_provider: CoverArtProvider | None = _default_cover_art,
         preview_player_factory: Callable[[], AudioPlayer] = _default_preview_player,
+        terminal_colors: Mapping[str, str] | None = None,
     ) -> None:
-        super().__init__(ansi_color=True)
+        super().__init__()
+        for fixed in THEMES:
+            self.register_theme(fixed)
+        self.theme = THEMES[0].name
+        if (colors := from_terminal(terminal_colors or {})) is not None:
+            dark = Color.parse(colors["on_tint"]).brightness < 0.5
+            self.register_theme(theme("999-terminal", colors, dark=dark))
+            self.theme = "999-terminal"
         self.settings = settings
         self.library_status_provider = library_status_provider
         self.queue_snapshot_provider = queue_snapshot_provider
@@ -265,18 +276,21 @@ class JuiceLyricsApp(App[None]):
                 self.settings, track, details_provider=self.catalogue_details_provider
             ),
         )
-        self._queued_track: PreviewTrack | None = None
         self._queueing_track: PreviewTrack | None = None
+        self._download_position = 0
         self._preview_news_waiting = False
         self._preview_track: PreviewTrack | None = None
 
     def on_mount(self) -> None:
+        # Without this Textual would paint over the terminal's own background.
+        self.ansi_color = self.theme == "999-terminal"
         self.download_runner = DownloadRunner(
             self.settings,
             plan_one=self.download_plan_provider,
             execute_one=self.download_execution_provider,
             plan_retry=self.download_retry_plan_provider,
             execute_retry=self.download_retry_execution_provider,
+            plan_all=self.download_all_plan_provider,
             execute_all=self.download_all_execution_provider,
             on_progress=self._download_news,
             on_finished=lambda finished: self.post_message(DownloadsFinished(finished)),
@@ -294,6 +308,7 @@ class JuiceLyricsApp(App[None]):
             BrowseScreen(
                 self.settings,
                 search_provider=self.catalogue_search_provider,
+                downloads_provider=self.downloads_queue_provider,
                 details_provider=self.catalogue_details_provider,
                 filters_provider=self.catalogue_filters_provider,
                 queue_plan_provider=self.queue_plan_provider,
@@ -378,6 +393,12 @@ class JuiceLyricsApp(App[None]):
 
     def on_downloads_changed(self, event: DownloadsChanged) -> None:
         self._download_news_waiting = False
+        position = self.download_runner.activity.position
+        if position > self._download_position > 0:
+            # A song just finished, so its clock becomes a tick.
+            self._browse_screen.invalidate_owned()
+        self._download_position = position
+        self._show_downloading()
         self._downloads_screen.downloads_changed()
 
     def on_downloads_finished(self, event: DownloadsFinished) -> None:
@@ -386,7 +407,60 @@ class JuiceLyricsApp(App[None]):
         if self._quit_after_download:
             self.exit()
             return
+        self._show_downloading()
         self._downloads_screen.download_finished(event.finished)
+        if event.finished.message and self._hub_screen is not self._downloads_screen:
+            hint = " · 4 to see why" if event.finished.failed else ""
+            self.notify(event.finished.message + hint, severity="warning" if hint or not event.finished.ok else "information")
+
+    def notify(
+        self,
+        message: str,
+        *,
+        title: str = "",
+        severity: SeverityLevel = "information",
+        timeout: float | None = None,
+    ) -> None:
+        """Say it in the frame of the section instead of in a pop-up."""
+
+        screen = self._hub_screen
+        if screen is None:
+            super().notify(message, title=title, severity=severity, timeout=timeout)
+        else:
+            screen.say(message, bad=severity != "information", seconds=timeout or 4)
+
+    def _show_downloading(self) -> None:
+        if self._hub_screen is not None:
+            self._hub_screen.show_downloading()
+
+    @property
+    def _hub_screen(self) -> HubScreen | None:
+        """The section the user is in, also while a window is open over it."""
+
+        return next((screen for screen in self.screen_stack if isinstance(screen, HubScreen)), None)
+
+    def start_downloads(self, added: QueueResult) -> None:
+        """Download songs that were just added to the queue."""
+
+        self._downloads_screen.invalidate_snapshot()
+        self.download_runner.add(added.queue_references)
+        self._show_downloading()
+
+    def start_waiting(self, songs: list[tuple[str, str]]) -> bool:
+        """Download songs that were queued for later."""
+
+        started = self.download_runner.start_waiting(songs)
+        self._show_downloading()
+        return started
+
+    def queue_changed(self) -> None:
+        self._downloads_screen.invalidate_snapshot()
+
+    @property
+    def _browse_screen(self) -> BrowseScreen:
+        screen = self.get_screen("browse")
+        assert isinstance(screen, BrowseScreen)
+        return screen
 
     @property
     def _downloads_screen(self) -> DownloadsScreen:
@@ -394,15 +468,13 @@ class JuiceLyricsApp(App[None]):
         assert isinstance(screen, DownloadsScreen)
         return screen
 
-    def invalidate_download_queue(self) -> None:
-        self._downloads_screen.invalidate_snapshot()
-
     def invalidate_library_views(self) -> None:
         for name in ("dashboard", "library"):
             screen = self.get_screen(name)
             invalidate = getattr(screen, "invalidate_snapshot", None)
             if callable(invalidate):
                 invalidate()
+        self._browse_screen.invalidate_owned()
 
     def action_refresh_active(self) -> None:
         refresh_library = getattr(self.screen, "action_refresh_library", None)
@@ -419,7 +491,37 @@ class JuiceLyricsApp(App[None]):
         if not isinstance(self.screen, ModalScreen) or isinstance(
             self.screen, MissingLibraryDialog
         ):
-            self.push_screen(HelpScreen())
+            hub = self._hub_screen
+            self.push_screen(HelpScreen(hub.section if hub is not None else ""))
+
+    def action_more(self) -> None:
+        """Things that are needed now and then, so they have no key of their own."""
+
+        if isinstance(self.screen, ModalScreen):
+            return
+        options = []
+        track = self.preview.snapshot.track
+        if track is not None:
+            options = [("n", "Play the next song"), ("b", "Play the previous song")]
+            if track.result is not None:
+                options.append(("a", "Download the playing song"))
+            options.append(("x", "Close the player"))
+        options += [("r", "Refresh this page"), ("s", "Settings"), ("h", "Help"), ("q", "Quit")]
+        self.push_screen(MenuDialog("More", options), self._more_chosen)
+
+    def _more_chosen(self, key: str | None) -> None:
+        actions: dict[str, Callable[[], None]] = {
+            "n": lambda: self.action_player("next"),
+            "b": lambda: self.action_player("previous"),
+            "a": lambda: self.action_player("queue"),
+            "x": lambda: self.action_player("stop"),
+            "r": self.action_refresh_active,
+            "s": lambda: self.action_show_section("settings"),
+            "h": self.action_show_help,
+            "q": self.action_quit,
+        }
+        if key is not None:
+            actions[key]()
 
     def action_player(self, command: str) -> None:
         if command == "toggle":
@@ -432,10 +534,10 @@ class JuiceLyricsApp(App[None]):
             self.preview.seek_by(_SEEK_SECONDS)
         elif command == "next":
             if not self.preview.next() and self.preview.snapshot.track is not None:
-                self.notify("No next song on this page of results.")
+                self.notify("No next song in this list.")
         elif command == "previous":
             if not self.preview.previous() and self.preview.snapshot.track is not None:
-                self.notify("No previous song on this page of results.")
+                self.notify("No previous song in this list.")
         elif command == "queue":
             self._queue_playing_song()
 
@@ -466,16 +568,10 @@ class JuiceLyricsApp(App[None]):
             self.notify(f"Could not add {event.track.title}: {event.error}", severity="error")
             return
         if was_added(event.result):
-            self._queued_track = event.track
-            self.invalidate_download_queue()
-            self.notify(f"{event.track.title} added to Downloads. It has not started.")
+            self.start_downloads(event.result)
+            self.notify(f"Downloading {event.track.title}")
         else:
             self.notify(f"{event.track.title}: {event.result.message}", severity="warning")
-        self._show_player()
-
-    @property
-    def playing_song_queued(self) -> bool:
-        return self._queued_track is not None and self._queued_track == self.preview.snapshot.track
 
     def _show_player(self) -> None:
         for screen in self.screen_stack:
@@ -518,5 +614,5 @@ def run_tui(settings: Any) -> int:
     """Run the interactive application and return a CLI-compatible exit code."""
 
     recover_interrupted_downloads()
-    JuiceLyricsApp(settings).run()
+    JuiceLyricsApp(settings, terminal_colors=ask_terminal()).run()
     return 0

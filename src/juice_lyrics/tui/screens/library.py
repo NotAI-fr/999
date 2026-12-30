@@ -61,6 +61,7 @@ from ...backup.manager import BackupRecord
 from ...services.settings_snapshot import IntegrationStatus, SettingsSnapshot
 from ..dialogs import ConfirmDialog, MenuDialog
 from ..row_list import RowList
+from ...services.queue_additions import was_added
 from .base import HubScreen
 
 SnapshotProvider = Callable[[Any], LibrarySnapshot]
@@ -579,7 +580,7 @@ class MissingLibraryDialog(ModalScreen[None]):
                     yield Static("Loading…", id="missing-library-list", markup=False)
                 with VerticalScroll(id="missing-library-detail-scroll"):
                     yield Static("The catalogue is loading in the background.", id="missing-library-detail", markup=False)
-            yield Static("/ Filter · ↑/↓ Select · a Add to Downloads · Esc Close · ? Help", id="missing-library-help", markup=False)
+            yield Static("/ Filter · ↑/↓ Select · a Download · Esc Close · ? Help", id="missing-library-help", markup=False)
 
     def on_mount(self) -> None:
         self.call_after_refresh(self.set_focus, None)
@@ -611,10 +612,8 @@ class MissingLibraryDialog(ModalScreen[None]):
                 result = event.worker.result
                 self._adding = False
                 self.query_one("#missing-library-summary", Static).update(result.message)
-                if result.ok:
-                    invalidate = getattr(self.app, "invalidate_download_queue", None)
-                    if callable(invalidate):
-                        invalidate()
+                if was_added(result):
+                    self.app.start_downloads(result)
             elif event.state is WorkerState.ERROR:
                 self._adding = False
                 self.query_one("#missing-library-summary", Static).update("Unable to add this recording to Downloads.")
@@ -968,10 +967,9 @@ class LibraryScreen(HubScreen):
         yield Static("/ Search · f Search Lyrics · n Lyric Updates · r Refresh Library · ↑↓ Move · Enter Open Song · ? Help", id="library-position", markup=False)
 
     def action_focus_search(self) -> None:
-        self.query_one("#library-query", Input).focus()
+        self.set_focus(self.query_one("#library-query", Input))
 
     def on_screen_resume(self, event: ScreenResume) -> None:
-        self.call_after_refresh(self.set_focus, None)
         if self._pending_index_sync is not None:
             outcome, self._pending_index_sync = self._pending_index_sync, None
             self._apply_index_sync(outcome)
@@ -1498,8 +1496,6 @@ class LibraryScreen(HubScreen):
             self.refresh_snapshot()
         elif event.key == "b":
             self._open_backups()
-        elif event.key == "p":
-            self._check_rmpc()
         elif event.key == "c" and self.selected_track is not None:
             self._change_match()
         elif event.key == "l" and self.selected_track is not None:
