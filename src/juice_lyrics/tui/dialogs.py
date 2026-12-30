@@ -13,6 +13,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Static
 
 from .row_list import RowList
+from .song_info import Fields, fields_table
 
 Answer = TypeVar("Answer")
 
@@ -173,20 +174,25 @@ class SongInfoDialog(ModalScreen[None]):
     def __init__(self, title: str, fields: Sequence[tuple[str, str | None]]) -> None:
         super().__init__()
         self._heading = title
-        self._fields = tuple((label, value) for label, value in fields if value)
+        self._fields = fields
 
     def compose(self) -> ComposeResult:
         with Container(id="song-info"):
             yield Static(self._heading, id="dialog-title", markup=False)
             with VerticalScroll(id="song-info-scroll"):
-                with Grid(id="song-info-fields"):
-                    for label, value in self._fields:
-                        yield Static(label, classes="song-info-label", markup=False)
-                        yield Static(value or "", markup=False)
+                yield Static(id="song-info-fields", markup=False)
             yield Static("↑↓ Scroll   Esc Close", id="menu-help", markup=False)
 
     def on_mount(self) -> None:
         self.query_one("#song-info-scroll", VerticalScroll).focus()
+        self.show(self._fields)
+
+    def show(self, fields: Fields) -> None:
+        """Show other fields, for what arrives while the window is open."""
+
+        self._fields = fields
+        for shown in self.query("#song-info-fields").results(Static):
+            shown.update(fields_table(fields, self.app.theme_variables["faint"]))
 
     def on_key(self, event: Key) -> None:
         if event.key in {"escape", "enter", "q", "i"}:

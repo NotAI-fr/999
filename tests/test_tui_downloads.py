@@ -1,4 +1,5 @@
 import asyncio
+from dataclasses import replace
 from pathlib import Path
 import sys
 from threading import Event
@@ -6,9 +7,12 @@ from time import sleep
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from rich.console import Console
 from textual.containers import VerticalScroll
+from textual.widgets import Static
 
 from juice_lyrics.config.settings import Settings
+from juice_lyrics.services.catalogue import LyricAvailability, SongDetails
 from juice_lyrics.services import (
     CatalogueFilterMetadata,
     DownloadExecutionAction,
@@ -166,6 +170,21 @@ def _execution_plan(tmp_path: Path, reference: str, title: str = "Queued Song"):
     )
 
 
+def _info(app: JuiceLyricsApp) -> str:
+    console = Console(width=200, color_system=None)
+    with console.capture() as shown:
+        console.print(app.screen.query_one("#song-info-fields", Static).renderable)
+    return shown.get()
+
+
+async def _until(pilot, ready) -> None:
+    for _ in range(150):
+        if ready():
+            return
+        await pilot.pause(0.02)
+    raise AssertionError("nothing happened")
+
+
 async def _open_downloads(app: JuiceLyricsApp, pilot):
     await pilot.press("4")
     await pilot.pause()
@@ -182,10 +201,8 @@ def test_downloads_replaces_placeholder_and_renders_empty_and_error_states(tmp_p
         async with app.run_test() as pilot:
             screen = await _open_downloads(app, pilot)
             assert screen.__class__.__name__ == "DownloadsScreen"
-            assert "Nothing waiting to download" in _text(app, "#download-queue")
-            assert "Waiting 0 · Downloading 0 · Adding lyrics 0 · Failed 0 · Complete 0" in _text(
-                app, "#downloads-summary"
-            )
+            assert "Nothing here yet" in _text(app, "#downloads-status")
+            assert not app.query_one("#downloads-now").display
 
     async def error_scenario():
         app = _app(
@@ -194,7 +211,7 @@ def test_downloads_replaces_placeholder_and_renders_empty_and_error_states(tmp_p
         )
         async with app.run_test() as pilot:
             await _open_downloads(app, pilot)
-            assert "Queue unavailable: job store is malformed" in _text(app, "#downloads-status")
+            assert "The queue could not be read: job store is malformed" in _text(app, "#downloads-status")
             assert app.screen.id == "screen-downloads"
 
     async def empty_job_scenario():
@@ -202,8 +219,7 @@ def test_downloads_replaces_placeholder_and_renders_empty_and_error_states(tmp_p
         app = _app(tmp_path, lambda: _snapshot(empty_job))
         async with app.run_test() as pilot:
             await _open_downloads(app, pilot)
-            assert "No active queue item selected" in _text(app, "#download-details")
-            assert "Complete 0" in _text(app, "#downloads-summary")
+            assert "Nothing here yet" in _text(app, "#downloads-status")
 
     asyncio.run(empty_scenario())
     asyncio.run(error_scenario())
@@ -224,7 +240,7 @@ def test_slow_queue_loading_does_not_block_navigation_or_quit(tmp_path):
         async with app.run_test() as pilot:
             await pilot.press("4")
             await asyncio.to_thread(started.wait, 2)
-            assert "Loading queue" in _text(app, "#download-queue")
+            assert "Loading" in _text(app, "#downloads-status")
             downloads = app.screen
             worker = downloads._refresh_worker
             await pilot.press("2")
@@ -316,171 +332,95 @@ def test_queue_totals_order_navigation_details_failures_and_retry_information(tm
         app = _app(tmp_path, lambda: _snapshot(queued, active, completed, failed))
         async with app.run_test(size=(100, 30)) as pilot:
             await _open_downloads(app, pilot)
-            assert "Waiting 1 · Downloading 1 · Adding lyrics 0 · Failed 5 · Complete 2" in _text(
-                app, "#downloads-summary"
-            )
-            rendered = _text(app, "#download-queue")
-            assert rendered.index("Queued Song") < rendered.index("Active Song") < rendered.index("Lyrics Track")
-            assert "Done Song" not in rendered
-            assert "> Waiting" in rendered
-            assert "queued-id" not in rendered and "failed-id" not in rendered
+            assert _text(app, "#downloads-status") == "1 waiting · 5 failed · 2 done"
+            assert "Active Song" in _text(app, "#downloads-now")
+            rows = _text(app, "#downloads-list")
+            order = [rows.index(text) for text in ("Needs you", "Lyrics Track", "Waiting", "Queued Song", "Done", "Done Song")]
+            assert order == sorted(order)
+            assert "Active Song" not in rows and "failed-id" not in rows
+            assert "Library update failed: state file unavailable" in rows
 
-            await pilot.press("down", "j")
-            await pilot.pause()
             assert app.screen.selected_item.title == "Lyrics Track"
-            assert "Lyrics Track" in _text(app, "#download-details")
+            await pilot.press("j")
+            assert app.screen.selected_item.title == "Transport Track"
             await pilot.press("up", "k")
-            assert app.screen.selected_item.title == "Queued Song"
-
+            assert app.screen.selected_item.title == "Active Song"
             await pilot.press("end")
+            assert app.screen.selected_item.title in {"Done Song", "Finished Track"}
+            await pilot.press("home", "down", "enter", "i")
             await pilot.pause()
-            details = _text(app, "#download-details")
-            assert app.screen.selected_item.title == "State Track"
-            assert "Job ID" not in details
-            assert "Library update failed" in details
-            assert "Internal ref" in details
-
-            await pilot.press("home")
-            assert app.screen.selected_item.title == "Queued Song"
+            assert "Audio downloaded lyrics verification failed" in _info(app)
 
     asyncio.run(scenario())
 
 
-def test_many_jobs_and_tracks_scroll_with_details_mode_at_80x24(tmp_path):
-    jobs = tuple(
-        _job(index, f"job-{index}", (_item(tmp_path, f"Song {index}", QueueStatus.PENDING),))
-        for index in range(1, 21)
+def test_a_long_queue_scrolls_at_80x24(tmp_path):
+    tracks = tuple(_item(tmp_path, f"Track {index}", QueueStatus.PENDING) for index in range(1, 41))
+
+    async def scenario():
+        app = _app(tmp_path, lambda: _snapshot(_job(1, "job", tracks)))
+        async with app.run_test(size=(80, 24)) as pilot:
+            await _open_downloads(app, pilot)
+            scroll = app.query_one("#downloads-scroll", VerticalScroll)
+            assert scroll.size.height >= 5 and scroll.max_scroll_y > 0
+            await pilot.press("end")
+            await pilot.pause()
+            assert app.screen.selected_item.title == "Track 40"
+            assert scroll.scroll_y <= 40 < scroll.scroll_y + scroll.size.height
+            await pilot.press("pageup")
+            assert app.screen.selected_index < 39
+            await pilot.press("home")
+            await pilot.pause()
+            # The heading comes back into view with the first song.
+            assert scroll.scroll_y == 0
+
+    asyncio.run(scenario())
+
+
+def test_the_key_line_and_menu_only_offer_what_is_possible(tmp_path):
+    jobs = (
+        _job(1, "queued", (_item(tmp_path, "Queued", QueueStatus.PENDING),)),
+        _job(2, "failed", (_item(tmp_path, "Failed", QueueStatus.FAILED, failure_stage=QueueFailureStage.TRANSPORT),)),
+        _job(3, "done", (_item(tmp_path, "Finished", QueueStatus.COMPLETED),)),
     )
-    track_job = _job(
-        20,
-        "job-20",
-        tuple(_item(tmp_path, f"Track {index}", QueueStatus.PENDING) for index in range(1, 21)),
-    )
-    jobs = (*jobs[:-1], track_job)
 
     async def scenario():
         app = _app(tmp_path, lambda: _snapshot(*jobs))
-        async with app.run_test(size=(80, 24)) as pilot:
-            await _open_downloads(app, pilot)
-            job_scroll = app.query_one("#download-queue-scroll", VerticalScroll)
-            assert "-downloads-narrow" in app.screen.classes
-            assert job_scroll.size.height >= 5
-            assert job_scroll.max_scroll_y > 0
-            assert app.query_one("#downloads-position").region.height == 1
-
-            await pilot.press("end")
-            await pilot.pause()
-            assert app.screen.selected_item.title == "Track 20"
-            assert job_scroll.scroll_y > 0
-            assert job_scroll.scroll_y <= 38 < job_scroll.scroll_y + job_scroll.size.height
-
-            await pilot.press("enter")
-            await pilot.pause()
-            assert app.screen.has_class("-details-mode")
-            details_scroll = app.query_one("#download-details-scroll", VerticalScroll)
-            await pilot.press("pagedown")
-            await pilot.pause()
-            assert details_scroll.scroll_y >= 0
-            await pilot.press("escape")
-            assert not app.screen.has_class("-details-mode")
-
-            await pilot.press("pageup")
-            await pilot.pause()
-            assert app.screen.selected_index < 38
-
-    asyncio.run(scenario())
-
-
-def test_downloads_shortcuts_and_context_guidance_are_visible(tmp_path):
-    queued = _job(1, "queued", (_item(tmp_path, "Queued", QueueStatus.PENDING),))
-    failed = _job(2, "failed", (_item(tmp_path, "Failed", QueueStatus.FAILED, failure_stage=QueueFailureStage.TRANSPORT),))
-    async def scenario():
-        app = _app(tmp_path, lambda: _snapshot(queued, failed))
         async with app.run_test(size=(120, 40)) as pilot:
-            await _open_downloads(app, pilot)
-            bar = _text(app, "#downloads-position")
-            assert "A Queue" in bar and "d Download" in bar and "Enter Details" in bar
-            assert "x Remove" not in bar and "c Clear" not in bar and "H Clear" not in bar
-            assert "Ready to download" in _text(app, "#downloads-status")
-            await pilot.press("down"); await pilot.pause()
-            assert "t Retry" in _text(app, "#downloads-position")
-            assert "Download failed" in _text(app, "#downloads-status")
-            await pilot.press("question_mark")
-            help_text = _text(app, "#help-content")
-            assert "Download entire queue" in help_text and "Clear completed history" in help_text
-            await pilot.press("escape")
-            await pilot.press("home", "x"); await pilot.pause()
-            assert app.screen.id == "screen-downloads"
-    asyncio.run(scenario())
-
-
-def test_one_song_download_all_cancel_then_confirm_runs_once(tmp_path):
-    queued = _job(1, "one-song", (_item(tmp_path, "Only Song", QueueStatus.PENDING),))
-    execution_plan = _execution_plan(tmp_path, "one-song:0", "Only Song")
-    batch = DownloadAllPlan((execution_plan,), 0, 0, 0, 0)
-    calls = []
-    snapshots = [_snapshot(queued), _snapshot(_job(1, "done", (_item(tmp_path, "Only Song", QueueStatus.COMPLETED),)))]
-
-    def provider():
-        return snapshots[0] if len(snapshots) == 1 else snapshots.pop(0)
-
-    def execute_batch(settings, plan, **kwargs):
-        calls.append(len(plan.eligible))
-        return DownloadAllResult(DownloadBatchStatus.COMPLETED, "Download all finished · 1 completed · 0 failed · 0 skipped", 1)
-
-    async def scenario():
-        app = _app(tmp_path, provider, batch_plan=lambda settings: batch, batch_execute=execute_batch)
-        async with app.run_test() as pilot:
-            downloads = await _open_downloads(app, pilot)
-            await pilot.press("shift+a"); await pilot.pause()
-            if downloads._batch_plan_worker is not None:
-                await downloads._batch_plan_worker.wait(); await pilot.pause()
-            assert app.screen.__class__.__name__ == "DownloadAllDialog", (_text(app, "#downloads-status"), downloads._batch_plan_worker)
-            assert "Download 1 song?" in _text(app, "#dialog-body")
-            assert "Lyrics will be added automatically." in _text(app, "#dialog-body")
-            assert app.focused is not None and app.focused.id == "dialog-cancel"
-            await pilot.press("enter"); await pilot.pause()
-            assert calls == []
-            await pilot.press("shift+a"); await pilot.pause()
-            if downloads._batch_plan_worker is not None:
-                await downloads._batch_plan_worker.wait(); await pilot.pause()
-            await pilot.press("2"); await pilot.pause()
-            assert app.screen.__class__.__name__ == "DownloadAllDialog"
-            await pilot.press("tab"); await pilot.pause()
-            assert app.focused is not None and app.focused.id == "dialog-confirm"
-            await pilot.press("shift+tab"); await pilot.pause()
-            assert app.focused is not None and app.focused.id == "dialog-cancel"
-            await pilot.press("tab"); await pilot.pause()
-            await pilot.press("enter"); await pilot.pause(0.2)
-            assert calls == [1]
-            assert "1 completed" in _text(app, "#downloads-status")
+            screen = await _open_downloads(app, pilot)
+            offered = {}
+            for _ in range(3):
+                await pilot.press("enter")
+                offered[screen.selected_item.title] = [key for key, _ in app.screen._options]
+                await pilot.press("escape", "down")
+            assert offered == {"Failed": ["a", "i", "x"], "Queued": ["a", "i", "x"], "Finished": ["i"]}
+            assert dict(screen.keys())["d"] == "Download all" and "x" not in dict(screen.keys())
+            await pilot.press("home")
+            assert dict(screen.keys())["a"] == "Try again"
+            await pilot.press("m")
+            assert [key for key, _ in app.screen._options][:2] == ["c", "f"]
+            await pilot.press("escape", "question_mark")
+            assert "pause after the current song" in _text(app, "#help-content")
 
     asyncio.run(scenario())
 
 
-def test_download_all_y_confirms_once_without_enter(tmp_path):
+def test_d_downloads_everything_that_waits_and_nothing_twice(tmp_path):
     queued = _job(1, "one-song", (_item(tmp_path, "Only Song", QueueStatus.PENDING),))
     plan = DownloadAllPlan((_execution_plan(tmp_path, "one-song:0", "Only Song"),), 0, 0, 0, 0)
     calls = []
 
     def execute(settings, batch, **kwargs):
-        calls.append(batch)
+        calls.append(len(batch.eligible))
         return DownloadAllResult(DownloadBatchStatus.COMPLETED, "Downloaded 1 song", 1)
 
     async def scenario():
         app = _app(tmp_path, lambda: _snapshot(queued), batch_plan=lambda settings: plan, batch_execute=execute)
         async with app.run_test() as pilot:
-            downloads = await _open_downloads(app, pilot)
-            await pilot.press("shift+a")
-            if downloads._batch_plan_worker is not None:
-                await downloads._batch_plan_worker.wait()
-            await pilot.pause()
-            assert app.screen.__class__.__name__ == "DownloadAllDialog"
-            await pilot.press("2")
-            assert app.screen.__class__.__name__ == "DownloadAllDialog"
-            await pilot.press("y", "enter")
-            await pilot.pause(0.2)
-            assert len(calls) == 1
+            screen = await _open_downloads(app, pilot)
+            await pilot.press("d")
+            await _until(pilot, lambda: "Downloaded 1 song" in _text(app, "#downloads-status"))
+            assert calls == [1] and app.screen is screen
 
     asyncio.run(scenario())
 
@@ -504,8 +444,8 @@ def test_clear_history_is_immediate_and_preserves_downloaded_files(tmp_path):
     async def scenario():
         app = _app(tmp_path, provider, history=clear_history)
         async with app.run_test(size=(80, 24)) as pilot:
-            downloads = await _open_downloads(app, pilot)
-            await pilot.press("shift+h"); await pilot.pause()
+            await _open_downloads(app, pilot)
+            await pilot.press("m", "f"); await pilot.pause()
             await pilot.pause(0.2)
             assert app.screen.id == "screen-downloads"
             assert calls == ["clear"]
@@ -526,8 +466,7 @@ def test_clear_history_does_not_need_confirmation_keys(tmp_path):
         app = _app(tmp_path, lambda: _snapshot(completed), history=clear)
         async with app.run_test(size=(80, 24)) as pilot:
             await _open_downloads(app, pilot)
-            await pilot.press("shift+h"); await pilot.pause(0.2)
-            await pilot.press("y", "enter"); await pilot.pause()
+            await pilot.press("m", "f"); await pilot.pause(0.2)
             assert calls == ["clear"]
 
     asyncio.run(confirm_scenario())
@@ -557,7 +496,7 @@ def test_refresh_preserves_or_safely_replaces_selection(tmp_path):
             await pilot.press("r")
             await app.screen._refresh_worker.wait()
             await pilot.pause()
-            assert app.screen.selected_item is None
+            assert app.screen.selected_item.title == "Replacement"
 
     asyncio.run(scenario())
 
@@ -591,10 +530,10 @@ def test_newer_refresh_supersedes_stale_queue_result(tmp_path):
             current = app.screen._refresh_worker
             await current.wait()
             await pilot.pause()
-            assert app.screen.selected_item is None
+            assert app.screen.selected_item.title == "Fresh"
             release_stale.set()
             await pilot.pause()
-            assert "Stale" not in _text(app, "#download-queue")
+            assert "Stale" not in _text(app, "#downloads-list")
 
     try:
         asyncio.run(scenario())
@@ -649,8 +588,8 @@ def test_download_selected_starts_without_confirmation(tmp_path):
     async def scenario():
         app = _app(tmp_path, lambda: _snapshot(queued), plan=planner, execute=execute)
         async with app.run_test() as pilot:
-            downloads = await _open_downloads(app, pilot)
-            await pilot.press("d")
+            await _open_downloads(app, pilot)
+            await pilot.press("a")
             await pilot.pause(0.2)
             assert app.screen.id == "screen-downloads"
             assert len(execution_calls) == 1
@@ -674,7 +613,7 @@ def test_retry_failed_song_runs_once_without_confirmation(tmp_path):
         app.download_retry_execution_provider = executor
         async with app.run_test() as pilot:
             await _open_downloads(app, pilot)
-            await pilot.press("t"); await pilot.pause(0.2)
+            await pilot.press("a"); await pilot.pause(0.2)
             assert app.screen.id == "screen-downloads"
             assert calls == ["retry-job:0"]
     asyncio.run(scenario())
@@ -720,19 +659,19 @@ def test_confirm_download_once_shows_progress_then_removes_completed_track(tmp_p
         app = _app(tmp_path, provider, plan=planner, execute=execute)
         async with app.run_test() as pilot:
             downloads = await _open_downloads(app, pilot)
-            await pilot.press("d")
+            await pilot.press("a")
             await pilot.pause()
-            await pilot.press("y", "y")
+            await pilot.press("a", "a")
             await asyncio.to_thread(started.wait, 2)
             await pilot.pause()
             assert calls == ["queue-record:0"]
-            assert "Downloading" in _text(app, "#download-queue")
-            assert "25%" in _text(app, "#download-details")
+            now = _text(app, "#downloads-now")
+            assert "Queued Song" in now and "25 B of 100 B" in now
 
             continue_to_processing.set()
             await asyncio.to_thread(processing.wait, 2)
             await pilot.pause()
-            assert "Adding lyrics" in _text(app, "#download-queue")
+            assert "Adding lyrics" in _text(app, "#downloads-now")
 
             runner = app.download_runner
             assert runner.running
@@ -743,8 +682,8 @@ def test_confirm_download_once_shows_progress_then_removes_completed_track(tmp_p
             if refresh is not None:
                 await refresh.wait()
                 await pilot.pause()
-            assert "Nothing waiting to download" in _text(app, "#download-queue")
-            assert "Complete 1" in _text(app, "#downloads-summary")
+            assert _text(app, "#downloads-list").startswith("Done\nQueued Song")
+            assert not app.query_one("#downloads-now").display
             assert "finished downloading" in _text(app, "#downloads-status")
             assert app.get_screen("dashboard")._invalidated
             assert app.get_screen("library").snapshot is None
@@ -800,17 +739,16 @@ def test_download_failure_stays_visible_and_ineligible_states_do_not_start(tmp_p
         app = _app(tmp_path, provider, plan=planner, execute=execute)
         async with app.run_test() as pilot:
             downloads = await _open_downloads(app, pilot)
-            await pilot.press("d")
+            await pilot.press("a")
             await pilot.pause()
             await pilot.press("y")
             await pilot.pause()
             if downloads._refresh_worker is not None:
                 await downloads._refresh_worker.wait()
                 await pilot.pause()
-            assert "Queued Song" in _text(app, "#download-queue")
+            assert "Queued Song" in _text(app, "#downloads-list")
             assert "File validation failed: checksum mismatch" in _text(app, "#downloads-status")
-            await pilot.press("d")
-            assert "Press t to try again" in _text(app, "#downloads-status")
+            assert "Needs you" in _text(app, "#downloads-list")
             assert len(plan_calls) == 1
             assert execution_calls == ["queued:0"]
 
@@ -819,8 +757,8 @@ def test_download_failure_stays_visible_and_ineligible_states_do_not_start(tmp_p
         app = _app(tmp_path, lambda: _snapshot(active), plan=planner, execute=execute)
         async with app.run_test() as pilot:
             await _open_downloads(app, pilot)
-            await pilot.press("d")
-            assert "already downloading or processing" in _text(app, "#downloads-status")
+            await pilot.press("a", "x")
+            assert "Moving" in _text(app, "#downloads-now") and not app.download_runner.running
 
     asyncio.run(failure_scenario())
     asyncio.run(active_scenario())
@@ -858,7 +796,7 @@ def test_confirmed_download_survives_screen_switch_and_reloads_authoritative_que
         app = _app(tmp_path, provider, plan=planner, execute=execute)
         async with app.run_test() as pilot:
             downloads = await _open_downloads(app, pilot)
-            await pilot.press("d")
+            await pilot.press("a")
             await pilot.pause()
             await pilot.press("y")
             await asyncio.to_thread(started.wait, 2)
@@ -876,8 +814,7 @@ def test_confirmed_download_survives_screen_switch_and_reloads_authoritative_que
             if refresh is not None:
                 await refresh.wait()
                 await pilot.pause()
-            assert "Complete 1" in _text(app, "#downloads-summary")
-            assert "Nothing waiting to download" in _text(app, "#download-queue")
+            assert _text(app, "#downloads-list").startswith("Done\nQueued Song")
 
     try:
         asyncio.run(scenario())
@@ -910,27 +847,22 @@ def _slow_batch(tmp_path):
 
 async def _start_batch(app, pilot, started):
     screen = await _open_downloads(app, pilot)
-    await pilot.press("A")
-    while app.screen is screen:
-        await pilot.pause(0.01)
-    await pilot.press("y")
+    await pilot.press("d")
     await asyncio.to_thread(started.wait, 5)
     return screen
 
 
-def test_s_stops_the_queue_and_d_cannot_start_a_second_download(tmp_path):
+def test_d_pauses_the_queue_after_the_current_song(tmp_path):
     async def scenario():
         app, started, songs, seconds = _slow_batch(tmp_path)
         async with app.run_test() as pilot:
             screen = await _start_batch(app, pilot, started)
             runner = app.download_runner
-            await pilot.press("d")
             await pilot.pause()
-            assert seconds == []
-            assert "already in progress" in _text(app, "#downloads-status")
-            await pilot.press("s")
+            assert dict(screen.keys())["d"] == "Pause"
+            await pilot.press("d")
             await asyncio.to_thread(runner.wait)
-            assert len(songs) < 200
+            assert len(songs) < 200 and seconds == []
 
     asyncio.run(scenario())
 
@@ -939,7 +871,7 @@ def test_quit_during_downloads_finishes_the_current_song_then_exits(tmp_path):
     async def scenario():
         app, started, songs, _ = _slow_batch(tmp_path)
         async with app.run_test() as pilot:
-            screen = await _start_batch(app, pilot, started)
+            await _start_batch(app, pilot, started)
             runner = app.download_runner
             await pilot.press("2")
             await pilot.press("q")
@@ -976,23 +908,83 @@ def test_download_all_shows_the_progress_of_each_song_in_the_list(tmp_path):
         async with app.run_test(size=(120, 34)) as pilot:
             await _start_batch(app, pilot, halfway[0])
             await pilot.pause(0.1)
-            rows = _text(app, "#download-queue").splitlines()
-            assert "Downloading" in rows[0] and "60%" in rows[0] and "Waiting" in rows[1]
-            assert "Downloading 1 of 2 · First" in _text(app, "#downloads-status")
+            assert "First" in _text(app, "#downloads-now") and "60 B of 100 B" in _text(app, "#downloads-now")
+            assert "Second" not in _text(app, "#downloads-now")
+            assert "Second" in _text(app, "#downloads-list") and "First" not in _text(app, "#downloads-list")
             go_on[0].set()
             await asyncio.to_thread(halfway[1].wait, 5)
-            await pilot.pause(0.2)
-            rows = _text(app, "#download-queue").splitlines()
-            assert len(rows) == 1 and "Second" in rows[0] and "60%" in rows[0]
-            assert "Downloading 2 of 2 · Second" in _text(app, "#downloads-status")
+            await _until(pilot, lambda: "Done\nFirst" in _text(app, "#downloads-list"))
+            assert "Second" in _text(app, "#downloads-now")
             go_on[1].set()
-            await asyncio.to_thread(app.download_runner.wait, 5)
-            await pilot.pause(0.2)
-            assert "Nothing waiting" in _text(app, "#download-queue")
-            assert "Download all finished" in _text(app, "#downloads-status")
+            await _until(pilot, lambda: "Download all finished" in _text(app, "#downloads-status"))
+            assert not app.query_one("#downloads-now").display
 
     try:
         asyncio.run(scenario())
     finally:
         for event in go_on:
             event.set()
+
+
+def test_song_info_opens_at_once_and_fills_in_from_the_site(tmp_path):
+    release = Event()
+    done = replace(_item(tmp_path, "Finished", QueueStatus.COMPLETED), identifier="7")
+    song = SongDetails(
+        1, 7, "Finished", "unreleased", "DRFL", "3:21", ("Juice WRLD",), ("Producer",), "a.mp3",
+        LyricAvailability.SYNCED, None, None, True, facts=(("Recorded", "March 28, 2018"),),
+    )
+
+    def details(settings, song_id):
+        assert song_id == "7"
+        release.wait(5)
+        return song
+
+    async def scenario():
+        app = _app(tmp_path, lambda: _snapshot(_job(1, "done", (done,))))
+        async with app.run_test(size=(120, 34)) as pilot:
+            screen = await _open_downloads(app, pilot)
+            screen._details_provider = details
+            await pilot.press("enter", "i")
+            await pilot.pause()
+            assert "Your file" in _info(app) and "Recorded" not in _info(app)
+            release.set()
+            await _until(pilot, lambda: "March 28, 2018" in _info(app))
+            assert "Producer" in _info(app)
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        release.set()
+
+
+def test_songs_that_start_by_themselves_are_listed_apart_from_waiting_ones(tmp_path):
+    started, release = Event(), Event()
+    items = tuple(replace(_item(tmp_path, f"S{n}", QueueStatus.PENDING), identifier=str(n)) for n in range(3))
+    plans = tuple(replace(_execution_plan(tmp_path, f"job:{n}", f"S{n}"), song_id=str(n)) for n in range(3))
+
+    def execute(settings, plan, *, progress, should_stop):
+        song = plan.eligible[0]
+        progress(DownloadBatchProgress(1, 1, song.title, DownloadProgress(song.reference, DownloadExecutionStatus.DOWNLOADING)))
+        started.set()
+        release.wait(5)
+        return DownloadAllResult(DownloadBatchStatus.COMPLETED, "Done", 1)
+
+    async def scenario():
+        app = _app(tmp_path, lambda: _snapshot(_job(1, "job", items)),
+                   batch_plan=lambda settings: DownloadAllPlan(plans, 0, 0, 0, 0), batch_execute=execute)
+        async with app.run_test(size=(120, 34)) as pilot:
+            await _open_downloads(app, pilot)
+            app.start_waiting([("job:0", "0")])
+            await asyncio.to_thread(started.wait, 5)
+            await _until(pilot, lambda: "S0" in _text(app, "#downloads-now"))
+            await pilot.press("end", "a")
+            await pilot.pause()
+            rows = [row.strip() for row in _text(app, "#downloads-list").splitlines()]
+            assert rows[0] == "Next" and rows[1].startswith("S2") and rows[3] == "Waiting" and rows[4].startswith("S1")
+            release.set()
+            await asyncio.to_thread(app.download_runner.wait, 5)
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        release.set()

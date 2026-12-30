@@ -121,24 +121,16 @@ Rules for the screens:
 - Lists use `RowList`, which draws only visible rows. Keep a key press under
   16 ms.
 
-In Downloads, press `A` to download the eligible waiting queue sequentially.
-Use arrows or `j`/`k` to select an individual queued song,
-Home/End for the first or last song, and PageUp/PageDown for longer queues.
-Enter opens track details and Escape returns to the queue. Press `r` to refresh.
-Completed backend records are counted but hidden from the active queue; failed
-songs remain visible. Press `d` to start the explicitly selected queued song;
-the whole-queue `A` action remains cancel-first. The runner uses the existing
-download, validation, lyric, LRC, state, backup, and rmpc pipeline. Press `t`
-on a failed song to retry it immediately. A verified
-finalized file may reuse the existing media safely; otherwise the downloader
-resume/redownload path is used. Active-download cancellation remains unavailable.
-Use `x` to remove a waiting/failed song, `c` to clear waiting and failed songs,
-and `H` to clear completed history. These record-only actions never delete
-downloaded music or lyrics; active downloads cannot be cancelled yet.
-Failed and active entries are skipped and remain available for their explicit
-actions. The one-line footer advertises only the primary action and context;
-`?` keeps Remove, Clear, history cleanup, Refresh, and Retry discoverable
-without making the normal workflow look like queue administration.
+Downloads shows one block for the running song and one `RowList` with the groups
+Needs you, Next, Waiting and Done (newest 50). `d` starts every eligible waiting
+song or pauses after the running one, without a confirmation, because nothing is
+lost either way. `a` starts or retries the selected song, `x` removes a waiting or
+failed one. Clearing sits in `m`: a screen adds its own items there with
+`more_options()`. These actions only change queue records and never delete music or
+lyrics; a running download cannot be cancelled. The runner uses the existing
+download, validation, lyric, LRC, state, backup and rmpc pipeline. A verified
+finalized file may be reused, otherwise the resume or redownload path is used.
+Song info for Browse and Downloads is built in `tui/song_info.py`.
 
 In Library, arrows or `j`/`k` select local MP3, FLAC, and M4A tracks, Home/End select the first
 or last track, and PageUp/PageDown move through longer lists. Press `/` for a

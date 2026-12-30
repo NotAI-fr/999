@@ -60,6 +60,11 @@ download it while you keep browsing.
 
 ![Browse with a title search, ticks on songs that are in the library, a clock on one that is downloading, microphones on songs with a recording session, the details of the selected song and a song playing in the player bar](docs/assets/screenshots/browse.png)
 
+**Downloads:** follow the running song, see what comes next, and try failed songs
+again.
+
+![Downloads with one song in progress, one that failed, one that comes next, one that waits and two that are done](docs/assets/screenshots/downloads.png)
+
 **Lyric Updates:** see exactly which lines the site corrected before applying.
 
 ![Lyric Updates showing old and new lines for one song](docs/assets/screenshots/lyric-updates.png)

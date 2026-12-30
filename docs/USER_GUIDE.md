@@ -81,9 +81,22 @@ needs `mpv` from your system's packages.
 
 ### Downloads and Library
 
-Songs from Browse start by themselves. In Downloads, `d` downloads one waiting
-song, `t` retries a failed song, `A` starts the whole queue after confirmation,
-and `s` stops after the current song. Library Sync, local refresh, verification,
+Songs from Browse start by themselves. Downloads shows the running song at the top
+with its progress. Below it are the songs that failed (**Needs you**), the ones
+that come next, the ones that wait until you start them, and the last 50 that
+finished.
+
+- `d` downloads every waiting song. While songs are downloading it pauses instead:
+  the running song is finished and the rest keep waiting.
+- `a` downloads only the selected waiting song, or tries a failed one again.
+- `x` takes a waiting or failed song off the list.
+- `Enter` opens a menu for the song with **Song info**, which for a failed song also
+  says what went wrong.
+- `m` has "Clear waiting and failed songs" and "Clear the list of finished songs".
+
+Taking songs off the list never deletes music or lyrics.
+
+Library Sync, local refresh, verification,
 and maintenance preview do not change audio or lyrics. Applying maintenance,
 restoring, and changing rmpc setup remain cancel-first confirmations: `y`
 confirms immediately, `n`/`Esc` cancels, and initial `Enter` cancels.

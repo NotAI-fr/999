@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -350,6 +350,7 @@ class JuiceLyricsApp(App[None]):
                 clear_provider=self.queue_clear_provider,
                 history_provider=self.queue_history_provider,
                 batch_plan_provider=self.download_all_plan_provider,
+                details_provider=self.catalogue_details_provider,
             ),
             "downloads",
         )
@@ -494,15 +495,19 @@ class JuiceLyricsApp(App[None]):
             hub = self._hub_screen
             self.push_screen(HelpScreen(hub.section if hub is not None else ""))
 
+    def _more_options(self) -> Sequence[tuple[str, str, Callable[[], None]]]:
+        return self._hub_screen.more_options() if self._hub_screen is not None else ()
+
     def action_more(self) -> None:
         """Things that are needed now and then, so they have no key of their own."""
 
         if isinstance(self.screen, ModalScreen):
             return
-        options = []
+        # What only this section can do comes first.
+        options = [(key, label) for key, label, _ in self._more_options()]
         track = self.preview.snapshot.track
         if track is not None:
-            options = [("n", "Play the next song"), ("b", "Play the previous song")]
+            options += [("n", "Play the next song"), ("b", "Play the previous song")]
             if track.result is not None:
                 options.append(("a", "Download the playing song"))
             options.append(("x", "Close the player"))
@@ -519,6 +524,7 @@ class JuiceLyricsApp(App[None]):
             "s": lambda: self.action_show_section("settings"),
             "h": self.action_show_help,
             "q": self.action_quit,
+            **{option: action for option, _, action in self._more_options()},
         }
         if key is not None:
             actions[key]()

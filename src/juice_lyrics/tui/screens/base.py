@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 
 from rich.cells import cell_len
 from rich.text import Text
@@ -108,6 +108,11 @@ class HubScreen(Screen[None]):
 
         return (("m", "More"),)
 
+    def more_options(self) -> Sequence[tuple[str, str, Callable[[], None]]]:
+        """What this section adds to the More menu: letter, name and action."""
+
+        return ()
+
     def compose(self) -> ComposeResult:
         sections = _SECTIONS
         if self.section not in dict(_SECTIONS):
@@ -147,7 +152,9 @@ class HubScreen(Screen[None]):
         activity = runner.activity
         note = ""
         if activity.running:
-            note = f"Downloading {max(1, activity.position)} of {max(1, activity.total)}"
+            note = f"{max(1, activity.position)} of {max(1, activity.total)}"
+            if self.size.width >= 80:  # Below that the tabs leave no room for the word.
+                note = f"Downloading {note}"
         for widget in self.query("#download-note").results(Static):
             if getattr(self, "_download_note", "") != note:
                 self._download_note = note
@@ -182,3 +189,4 @@ class HubScreen(Screen[None]):
     def on_resize(self, event: Resize) -> None:
         self.set_class(event.size.width < 70, "-narrow")
         self.set_class(event.size.height < 30, "-short")
+        self.show_downloading()
