@@ -256,6 +256,15 @@ including the fallback to its session edit, for Browse and the player alike.
 The app owns one `PreviewPlayer`. Every section has a `tui/player_bar.py` bar
 that only draws its current state.
 
+`services/download_runner.py` runs the downloads, on its own thread and without
+importing Textual. It runs one download at a time, whichever screen asked for
+it, and stops between songs. The app owns one `DownloadRunner` and passes its
+news to the Downloads screen.
+
+Shared parts of the screens: `tui/row_list.py` draws only the visible rows of a
+list, `tui/dialogs.py` has the confirmation and menu windows, and `tui/app.tcss`
+is the stylesheet.
+
 ## CLI layer
 
 Responsibilities:

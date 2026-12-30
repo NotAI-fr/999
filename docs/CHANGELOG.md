@@ -6,6 +6,13 @@ published.
 
 ## [Unreleased]
 
+### Changed
+
+- Moving through a large Library is as quick as through a small one. Lists only
+  draw the songs on screen.
+- While the queue downloads, Downloads shows the progress of each song and
+  removes it from the list when it is done.
+
 ## [2.0.0b5] - 2026-12-30
 
 ### Added

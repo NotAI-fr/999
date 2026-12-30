@@ -3,33 +3,22 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime
-from threading import Event
 
 from rich.text import Text
 from textual import work
-from textual.app import ComposeResult
 from textual.containers import Container, Grid, VerticalScroll
-from textual.events import Click, Key, Resize, ScreenResume
+from textual.events import Key, Resize, ScreenResume
 from textual.geometry import Region
-from textual.message import Message
-from textual.screen import ModalScreen
 from textual.widget import Widget
 from textual.widgets import Static
 from textual.worker import Worker, WorkerState
 
 from ...services.download_queue import (
-    DownloadExecutionPlan,
-    DownloadExecutionResult,
     DownloadExecutionStatus,
     DownloadProgress,
-    DownloadRetryPlan,
-    DownloadRetryResult,
-    DownloadRetryStatus,
     DownloadAllPlan,
     DownloadAllResult,
-    DownloadBatchStatus,
     plan_download_all,
-    execute_download_all,
     QueueMutationResult,
     QueueMutationStatus,
     remove_queue_item,
@@ -39,16 +28,14 @@ from ...services.download_queue import (
     DownloadQueueItemStatus,
     DownloadQueueSnapshot,
 )
+from ...services.download_runner import DownloadFinished, DownloadRunner
+from ..dialogs import ConfirmDialog
+from ..row_list import RowList
 from .base import HubScreen
 
 QueueProvider = Callable[[], DownloadQueueSnapshot]
-PlanProvider = Callable[..., DownloadExecutionResult]
-ExecutionProvider = Callable[..., DownloadExecutionResult]
-RetryPlanProvider = Callable[..., DownloadRetryResult]
-RetryExecutionProvider = Callable[..., DownloadRetryResult]
 MutationProvider = Callable[..., QueueMutationResult]
 BatchPlanProvider = Callable[..., DownloadAllPlan | DownloadAllResult]
-BatchExecutionProvider = Callable[..., DownloadAllResult]
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,184 +44,14 @@ class QueueLoadOutcome:
     error: str | None = None
 
 
-@dataclass(frozen=True, slots=True)
-class ExecutionPlanOutcome:
-    reference: str
-    result: DownloadExecutionResult | None = None
-    error: str | None = None
-
-
-class DownloadDialogAction(Static):
-    can_focus = True
-
-    class Activated(Message):
-        def __init__(self, action: str) -> None:
-            self.action = action
-            super().__init__()
-
-    def __init__(self, label: str, action: str, *, id: str) -> None:
-        super().__init__(label, id=id, markup=False)
-        self.action = action
-
-    def on_click(self, event: Click) -> None:
-        self.post_message(self.Activated(self.action))
-
-
-class _CancelFirstModal:
-    """Shared focus and keyboard behavior for simple Downloads confirmations."""
-
-    confirm_label = "Confirm"
-
-    def _setup_cancel_first(self) -> None:
-        self._choice = "cancel"
-        self._confirmed = False
-
-    def _confirmation_result(self):
-        raise NotImplementedError
-
-    def on_mount(self) -> None:
-        self._render_choice()
-        cancel = self.query_one("#download-confirm-cancel", DownloadDialogAction)
-        self.call_after_refresh(cancel.focus)
-
-    def _render_choice(self) -> None:
-        confirm = f"[{self.confirm_label}]" if self._choice == "confirm" else self.confirm_label
-        cancel = "[Cancel]" if self._choice == "cancel" else "Cancel"
-        self.query_one("#download-confirm-download", Static).update(confirm)
-        self.query_one("#download-confirm-cancel", Static).update(cancel)
-
-    def on_download_dialog_action_activated(self, event: DownloadDialogAction.Activated) -> None:
-        if self._confirmed:
-            return
-        self._choice = event.action
-        self._render_choice()
-        self._activate_choice()
-
-    def on_key(self, event: Key) -> None:
-        if self._confirmed:
-            event.prevent_default()
-            event.stop()
-            return
-        if event.key in {"escape", "n"}:
-            self._confirmed = True
-            self.dismiss(None)
-        elif event.key == "y":
-            self._choice = "confirm"
-            self._render_choice()
-            self._activate_choice()
-        elif event.key in {"left", "right", "tab", "shift+tab"}:
-            self._choice = "confirm" if self._choice == "cancel" else "cancel"
-            self._render_choice()
-            target = "#download-confirm-download" if self._choice == "confirm" else "#download-confirm-cancel"
-            self.query_one(target, DownloadDialogAction).focus()
-        elif event.key == "enter":
-            self._activate_choice()
-        elif event.key in {"1", "2", "3", "4", "5"}:
-            pass
-        else:
-            return
-        event.prevent_default()
-        event.stop()
-
-    def _activate_choice(self) -> None:
-        if self._choice == "cancel":
-            self._confirmed = True
-            self.dismiss(None)
-        elif not self._confirmed:
-            self._confirmed = True
-            self.dismiss(self._confirmation_result())
-
-
-class QueueCleanupDialog(ModalScreen[str | None]):
-    def __init__(self, action: str, body: str) -> None:
-        super().__init__()
-        self.action_name = action
-        self.body = body
-        self._choice = "cancel"
-        self._confirmed = False
-    def compose(self) -> ComposeResult:
-        with Container(id="download-confirm-dialog"):
-            yield Static(self.action_name, id="download-confirm-title")
-            yield Static(self.body, id="download-confirm-body", markup=False)
-            with Grid(id="download-confirm-actions"):
-                yield DownloadDialogAction(self.action_name, "confirm", id="download-confirm-download")
-                yield DownloadDialogAction("Cancel", "cancel", id="download-confirm-cancel")
-    def on_mount(self) -> None:
-        self._render_choice()
-        cancel = self.query_one("#download-confirm-cancel", DownloadDialogAction)
-        self.call_after_refresh(cancel.focus)
-
-    def _render_choice(self) -> None:
-        confirm = f"[{self.action_name}]" if self._choice == "confirm" else self.action_name
-        cancel = "[Cancel]" if self._choice == "cancel" else "Cancel"
-        self.query_one("#download-confirm-download", Static).update(confirm)
-        self.query_one("#download-confirm-cancel", Static).update(cancel)
-
-    def on_download_dialog_action_activated(self, event: DownloadDialogAction.Activated) -> None:
-        if self._confirmed:
-            return
-        self._choice = event.action
-        self._render_choice()
-        self._activate()
-
-    def on_key(self, event: Key) -> None:
-        if self._confirmed:
-            event.prevent_default()
-            event.stop()
-            return
-        if event.key in {"escape", "n"}:
-            self._confirmed = True
-            self.dismiss(None)
-        elif event.key == "y":
-            self._choice = "confirm"
-            self._render_choice()
-            self._activate()
-        elif event.key in {"left", "right", "tab", "shift+tab"}:
-            self._choice = "confirm" if self._choice == "cancel" else "cancel"
-            self._render_choice()
-            target = "#download-confirm-download" if self._choice == "confirm" else "#download-confirm-cancel"
-            self.query_one(target, DownloadDialogAction).focus()
-        elif event.key == "enter":
-            self._activate()
-        elif event.key in {"1", "2", "3", "4", "5"}:
-            pass
-        else:
-            return
-        event.prevent_default()
-        event.stop()
-
-    def _activate(self) -> None:
-        if self._choice == "cancel":
-            self._confirmed = True
-            self.dismiss(None)
-        elif not self._confirmed:
-            self._confirmed = True
-            self.dismiss(self.action_name)
-
-
-class DownloadAllDialog(_CancelFirstModal, ModalScreen[DownloadAllPlan | None]):
-    confirm_label = "Download"
-
+class DownloadAllDialog(ConfirmDialog[DownloadAllPlan]):
     def __init__(self, plan: DownloadAllPlan) -> None:
-        super().__init__()
-        self.plan = plan
-        self._setup_cancel_first()
-
-    def compose(self) -> ComposeResult:
-        count = len(self.plan.eligible)
+        count = len(plan.eligible)
         body = f"Download {count} {'song' if count == 1 else 'songs'}?\n\nLyrics will be added automatically."
-        skipped = self.plan.failed_count + self.plan.active_count + self.plan.skipped_count
+        skipped = plan.failed_count + plan.active_count + plan.skipped_count
         if skipped:
             body += f"\n\n{skipped} other {'song' if skipped == 1 else 'songs'} will be left alone."
-        with Container(id="download-confirm-dialog"):
-            yield Static("Download queue", id="download-confirm-title")
-            yield Static(body, id="download-confirm-body", markup=False)
-            with Grid(id="download-confirm-actions"):
-                yield DownloadDialogAction("Download", "confirm", id="download-confirm-download")
-                yield DownloadDialogAction("Cancel", "cancel", id="download-confirm-cancel")
-
-    def _confirmation_result(self) -> DownloadAllPlan:
-        return self.plan
+        super().__init__("Download queue", body, confirm="Download", answer=plan)
 
 
 class DownloadsScreen(HubScreen):
@@ -245,43 +62,29 @@ class DownloadsScreen(HubScreen):
         settings: object,
         *,
         queue_provider: QueueProvider,
-        plan_provider: PlanProvider,
-        execution_provider: ExecutionProvider,
-        retry_plan_provider: RetryPlanProvider,
-        retry_execution_provider: RetryExecutionProvider,
+        runner: DownloadRunner,
         remove_provider: MutationProvider = remove_queue_item,
         clear_provider: MutationProvider = clear_download_queue,
         history_provider: MutationProvider = clear_completed_history,
         batch_plan_provider: BatchPlanProvider = plan_download_all,
-        batch_execution_provider: BatchExecutionProvider = execute_download_all,
     ) -> None:
         super().__init__("downloads", "Downloads")
         self.settings = settings
         self._queue_provider = queue_provider
-        self._plan_provider = plan_provider
-        self._execution_provider = execution_provider
-        self._retry_plan_provider = retry_plan_provider
-        self._retry_execution_provider = retry_execution_provider
+        self._runner = runner
         self._remove_provider = remove_provider
         self._clear_provider = clear_provider
         self._history_provider = history_provider
         self._batch_plan_provider = batch_plan_provider
-        self._batch_execution_provider = batch_execution_provider
         self.snapshot: DownloadQueueSnapshot | None = None
         self.items: tuple[DownloadQueueItem, ...] = ()
         self.selected_index = 0
         self._details_mode = False
         self._refresh_worker: Worker[QueueLoadOutcome] | None = None
-        self._plan_worker: Worker[ExecutionPlanOutcome] | None = None
-        self._execution_worker: Worker[DownloadExecutionResult] | None = None
-        self._retry_plan_worker: Worker[DownloadRetryResult] | None = None
-        self._retry_execution_worker: Worker[DownloadRetryResult] | None = None
         self._mutation_worker: Worker[QueueMutationResult] | None = None
         self._batch_plan_worker: Worker[DownloadAllPlan | DownloadAllResult] | None = None
-        self._batch_worker: Worker[DownloadAllResult] | None = None
-        self._stop_requested = Event()
-        self._active_reference: str | None = None
-        self._live_progress: DownloadProgress | None = None
+        # The song whose progress the list last showed.
+        self._shown_reference: str | None = None
         self._completion_message: tuple[str, bool] | None = None
 
     def compose_content(self) -> Iterable[Widget]:
@@ -291,7 +94,7 @@ class DownloadsScreen(HubScreen):
             with Container(classes="downloads-panel", id="download-queue-panel"):
                 yield Static("Queue · loading", classes="panel-title", id="download-queue-title")
                 with VerticalScroll(id="download-queue-scroll"):
-                    yield Static("Loading queue…", id="download-queue", markup=False)
+                    yield RowList("Loading queue…", id="download-queue")
             with Container(classes="downloads-panel", id="download-details-panel"):
                 yield Static("Track details", classes="panel-title")
                 with VerticalScroll(id="download-details-scroll"):
@@ -307,11 +110,12 @@ class DownloadsScreen(HubScreen):
         self._refresh_worker = None
 
     def refresh_snapshot(self) -> None:
-        if self._execution_worker is not None:
+        activity = self._runner.activity
+        if activity.running and not activity.is_batch:
             self.notify("The selected download is still running.")
             return
         if self.snapshot is None:
-            self.query_one("#download-queue", Static).update("Loading queue…")
+            self.query_one("#download-queue", RowList).show_message("Loading queue…")
             self.query_one("#download-details", Static).update("Waiting for queue data…")
         status = self.query_one("#downloads-status", Static)
         status.update("Refreshing download queue…")
@@ -326,21 +130,6 @@ class DownloadsScreen(HubScreen):
             return QueueLoadOutcome(error=str(exc) or type(exc).__name__)
 
     def on_worker_state_changed(self, event: Worker.StateChanged) -> None:
-        if event.worker is self._plan_worker:
-            if event.state is WorkerState.SUCCESS:
-                self._apply_execution_plan(event.worker.result)
-            elif event.state is WorkerState.ERROR:
-                self._set_status("Unable to prepare the selected download.", error=True)
-            return
-        if event.worker is self._retry_plan_worker:
-            if event.state is WorkerState.SUCCESS: self._apply_retry_plan(event.worker.result)
-            elif event.state is WorkerState.ERROR: self._set_status("Unable to prepare retry.", error=True)
-            return
-        if event.worker is self._retry_execution_worker:
-            if event.state is WorkerState.SUCCESS: self._apply_retry_result(event.worker.result)
-            elif event.state is WorkerState.ERROR: self._apply_retry_result(DownloadRetryResult(DownloadRetryStatus.FAILED, "Retry failed safely.", error=str(event.worker.error)))
-            if event.worker.is_finished: self._notify_finished()
-            return
         if event.worker is self._mutation_worker:
             if event.state not in {WorkerState.SUCCESS, WorkerState.ERROR}:
                 return
@@ -357,26 +146,6 @@ class DownloadsScreen(HubScreen):
                 detail = str(event.worker.error) if event.worker.error else "Unknown planning error"
                 self._set_status(f"Unable to prepare the download queue: {detail}", error=True)
             return
-        if event.worker is self._batch_worker:
-            if event.state not in {WorkerState.SUCCESS, WorkerState.ERROR}:
-                return
-            self._batch_worker = None
-            if event.state is WorkerState.SUCCESS: self._apply_batch_result(event.worker.result)
-            else: self._set_status("Downloading the queue failed safely.", error=True)
-            self._notify_finished()
-            return
-        if event.worker is self._execution_worker:
-            if event.state is WorkerState.SUCCESS:
-                self._apply_execution_result(event.worker.result)
-            elif event.state is WorkerState.ERROR:
-                self._apply_execution_result(DownloadExecutionResult(
-                    DownloadExecutionStatus.FAILED,
-                    "Download failed safely.",
-                    error=str(event.worker.error) if event.worker.error else "Unknown execution error",
-                ))
-            if event.worker.is_finished:
-                self._notify_finished()
-            return
         if event.worker is not self._refresh_worker:
             return
         if self.app.screen is not self:
@@ -390,11 +159,6 @@ class DownloadsScreen(HubScreen):
             message = str(event.worker.error) if event.worker.error else "Unable to load Downloads"
             self._apply_queue(QueueLoadOutcome(error=message))
 
-    def _notify_finished(self) -> None:
-        finished = getattr(self.app, "download_finished", None)
-        if callable(finished):
-            finished()
-
     def _apply_queue(self, outcome: QueueLoadOutcome) -> None:
         status = self.query_one("#downloads-status", Static)
         if outcome.error or outcome.snapshot is None:
@@ -403,7 +167,7 @@ class DownloadsScreen(HubScreen):
             if self.snapshot is None:
                 self.items = ()
                 self.query_one("#download-queue-title", Static).update("Queue · unavailable")
-                self.query_one("#download-queue", Static).update("Unable to load the download queue.")
+                self.query_one("#download-queue", RowList).show_message("Unable to load the download queue.")
                 self.query_one("#download-details", Static).update("Queue details are unavailable.")
                 self.query_one("#downloads-position", Static).update("? Help · r Refresh")
             return
@@ -412,8 +176,9 @@ class DownloadsScreen(HubScreen):
         self.snapshot = outcome.snapshot
         self.items = outcome.snapshot.items
         self.selected_index = next((index for index, item in enumerate(self.items) if item.reference == previous), 0)
-        self._details_mode = False
-        self.remove_class("-details-mode")
+        if self.selected_item is None or self.selected_item.reference != previous:
+            self._details_mode = False
+            self.remove_class("-details-mode")
         self._render_summary()
         self._render_items()
         self._render_selected_details()
@@ -428,6 +193,7 @@ class DownloadsScreen(HubScreen):
             message, error = self._completion_message
             self._set_status(message, error=error)
             self._completion_message = None
+        self._show_activity_status()
 
     @property
     def selected_item(self) -> DownloadQueueItem | None:
@@ -445,32 +211,39 @@ class DownloadsScreen(HubScreen):
         position = f" · {self.selected_index + 1}/{len(self.items)}" if self.items else ""
         self.query_one("#download-queue-title", Static).update(f"Downloads · {len(self.items)} active{position}")
         if not self.items:
-            self.query_one("#download-queue", Static).update("Nothing waiting to download.")
+            self.query_one("#download-queue", RowList).show_message("Nothing waiting to download.")
             return
-        lines = []
-        for index, item in enumerate(self.items):
-            marker = ">" if index == self.selected_index else " "
-            live = self._live_progress if item.reference == self._active_reference else None
-            display_status = _progress_status(live) if live else item.status
-            error = " · error" if display_status in {DownloadQueueItemStatus.FAILED, DownloadQueueItemStatus.NEEDS_ATTENTION} else ""
-            lines.append(f"{marker} {_status_label(display_status):<15} {item.title[:32]:32} {_progress_label(item, live)}{error}")
-        self.query_one("#download-queue", Static).update(Text("\n".join(lines), no_wrap=True, overflow="ellipsis"))
+        self.query_one("#download-queue", RowList).show(len(self.items), self._item_row)
 
-    def _render_selected_details(self) -> None:
+    def _item_row(self, index: int) -> str:
+        item = self.items[index]
+        marker = ">" if index == self.selected_index else " "
+        live = self._live_progress(item)
+        status = _progress_status(live) if live else item.status
+        error = " · error" if status in {DownloadQueueItemStatus.FAILED, DownloadQueueItemStatus.NEEDS_ATTENTION} else ""
+        return f"{marker} {_status_label(status):<15} {item.title[:32]:32} {_progress_label(item, live)}{error}"
+
+    def _live_progress(self, item: DownloadQueueItem) -> DownloadProgress | None:
+        song = self._runner.activity.song
+        return song if song is not None and song.reference == item.reference else None
+
+    def _render_selected_details(self, *, keep_scroll: bool = False) -> None:
         item = self.selected_item
         details = self.query_one("#download-details", Static)
-        self.query_one("#download-details-scroll", VerticalScroll).scroll_home(animate=False, immediate=True)
+        if not keep_scroll:
+            self.query_one("#download-details-scroll", VerticalScroll).scroll_home(animate=False, immediate=True)
         if item is None:
             details.update("No active queue item selected.")
             return
+        live = self._live_progress(item)
         lines = [
             item.title, "",
             f"Artist         {item.artist or 'Unknown'}",
             f"Category       {item.category or 'Unknown'}",
             f"Era            {item.era or 'Unknown'}",
             f"Destination    {item.destination or 'Unavailable'}",
-            f"Status         {_status_label(_progress_status(self._live_progress) if item.reference == self._active_reference and self._live_progress else item.status)}",
-            f"Progress       {_progress_label(item, self._live_progress if item.reference == self._active_reference else None)}",
+            f"Status         {_status_label(_progress_status(live) if live else item.status)}",
+            f"Progress       {_progress_label(item, live)}",
             f"Added          {_timestamp(item.queued_at)}",
             f"Try again      {'Available' if item.retryable else 'Not available'}",
         ]
@@ -498,7 +271,7 @@ class DownloadsScreen(HubScreen):
             self.query_one("#downloads-position", Static).update(actions)
 
     def _update_context_status(self) -> None:
-        if self._batch_worker or self._execution_worker or self._retry_execution_worker or self._completion_message is not None:
+        if self._runner.running or self._completion_message is not None:
             return
         item = self.selected_item
         if item is None:
@@ -556,31 +329,26 @@ class DownloadsScreen(HubScreen):
         event.prevent_default()
         event.stop()
 
-    @property
-    def downloading(self) -> bool:
-        return any(
-            worker is not None and not worker.is_finished
-            for worker in (self._batch_worker, self._execution_worker, self._retry_execution_worker)
-        )
-
-    def stop_after_current(self) -> None:
-        """Let the current song finish; the rest of the queue keeps waiting."""
-
-        self._stop_requested.set()
-
     def _request_stop(self) -> None:
-        if self._batch_worker is None:
-            self._set_status("The queue is not being downloaded."); return
-        self.stop_after_current()
+        if not self._runner.activity.is_batch or not self._runner.stop_after_current():
+            self._set_status("The queue is not being downloaded.")
+            return
         self._set_status("Stopping after the current song…")
 
+    def _busy(self) -> bool:
+        if self._batch_plan_worker is None and not self._runner.running:
+            return False
+        self._set_status("Another download is already in progress.", error=True)
+        return True
+
     def _retry_selected(self) -> None:
-        if self._batch_worker or self._execution_worker or self._plan_worker or self._retry_plan_worker or self._retry_execution_worker:
-            self._set_status("Another download is already in progress.", error=True); return
+        if self._busy():
+            return
         item = self.selected_item
         if item is None or item.status is not DownloadQueueItemStatus.FAILED:
             self._set_status("Select a failed song to retry.", error=True); return
-        self._retry_plan_worker = self._prepare_retry(item.reference)
+        if self._runner.retry(item.reference, item.title):
+            self._show_started(item)
 
     def _remove_selected(self) -> None:
         item = self.selected_item
@@ -590,8 +358,8 @@ class DownloadsScreen(HubScreen):
             self._mutation_worker = self._mutate(self._remove_provider, item.reference)
 
     def _download_all(self) -> None:
-        if self._batch_plan_worker or self._batch_worker or self._execution_worker or self._retry_execution_worker:
-            self._set_status("Another download is already in progress.", error=True); return
+        if self._busy():
+            return
         self._set_status("Preparing the download queue…")
         self._batch_plan_worker = self._prepare_batch()
 
@@ -606,26 +374,8 @@ class DownloadsScreen(HubScreen):
         self.app.push_screen(DownloadAllDialog(result), self._batch_dialog_closed)
 
     def _batch_dialog_closed(self, plan: DownloadAllPlan | None) -> None:
-        if plan is None or self.downloading: return
-        self._stop_requested.clear()
-        self._batch_worker = self._execute_batch(plan)
-
-    @work(thread=True, exclusive=True, group="download-all", exit_on_error=False)
-    def _execute_batch(self, plan: DownloadAllPlan) -> DownloadAllResult:
-        return self._batch_execution_provider(self.settings, plan, progress=self._batch_progress, should_stop=self._stop_requested.is_set)
-
-    def _batch_progress(self, progress: object) -> None:
-        hint = "stopping after this song" if self._stop_requested.is_set() else "s Stop after this song"
-        try:
-            self.app.call_from_thread(self._set_status, f"Downloading {getattr(progress, 'completed', 0)} of {getattr(progress, 'total', 0)} · {getattr(progress, 'title', '')} · {hint}")
-        except RuntimeError:
-            pass
-
-    def _apply_batch_result(self, result: DownloadAllResult) -> None:
-        self.snapshot = None; self._completion_message = (result.message, result.status is not DownloadBatchStatus.COMPLETED)
-        invalidate = getattr(self.app, "invalidate_library_views", None)
-        if callable(invalidate): invalidate()
-        if self.app.screen is self: self.refresh_snapshot()
+        if plan is not None:
+            self._runner.start_all(plan)
 
     def _confirm_clear_queue(self) -> None:
         if self.snapshot is None or not (self.snapshot.queued_count or self.snapshot.failed_count):
@@ -636,7 +386,7 @@ class DownloadsScreen(HubScreen):
         if active:
             body += f"\n\n{active} active song{'s' if active != 1 else ''} will remain."
         body += "\n\nDownloaded music and lyrics will not be deleted."
-        self.app.push_screen(QueueCleanupDialog("Clear queue", body), self._cleanup_closed)
+        self.app.push_screen(ConfirmDialog("Clear queue", body, confirm="Clear queue", answer=True), self._cleanup_closed)
 
     def _confirm_clear_history(self) -> None:
         if self.snapshot is None or self.snapshot.completed_count == 0:
@@ -644,14 +394,9 @@ class DownloadsScreen(HubScreen):
         if self._mutation_worker is None:
             self._mutation_worker = self._mutate(self._history_provider)
 
-    def _cleanup_closed(self, action: str | None) -> None:
-        if action is None or self._mutation_worker is not None: return
-        if action == "Remove":
-            item = self.selected_item
-            if item is None: return
-            self._mutation_worker = self._mutate(self._remove_provider, item.reference)
-        elif action == "Clear queue": self._mutation_worker = self._mutate(self._clear_provider)
-        else: self._mutation_worker = self._mutate(self._history_provider)
+    def _cleanup_closed(self, confirmed: bool | None) -> None:
+        if confirmed and self._mutation_worker is None:
+            self._mutation_worker = self._mutate(self._clear_provider)
 
     @work(thread=True, exclusive=True, group="queue-mutation", exit_on_error=False)
     def _mutate(self, provider: MutationProvider, *args: object) -> QueueMutationResult:
@@ -662,39 +407,8 @@ class DownloadsScreen(HubScreen):
         self.snapshot = None
         if self.app.screen is self: self.refresh_snapshot()
 
-    @work(thread=True, exclusive=True, group="retry-plan", exit_on_error=False)
-    def _prepare_retry(self, reference: str) -> DownloadRetryResult:
-        return self._retry_plan_provider(self.settings, reference)
-
-    def _apply_retry_plan(self, result: DownloadRetryResult) -> None:
-        self._retry_plan_worker = None
-        if self.app.screen is not self: return
-        if result.status is not DownloadRetryStatus.READY or result.plan is None:
-            self._set_status(result.message, error=True); return
-        self._retry_dialog_closed(result.plan)
-
-    def _retry_dialog_closed(self, plan: DownloadRetryPlan | None) -> None:
-        if plan is None or self._retry_execution_worker is not None: return
-        self._active_reference = plan.reference
-        self._live_progress = DownloadProgress(plan.reference, DownloadExecutionStatus.DOWNLOADING, message="Preparing retry…")
-        self._render_items(); self._render_selected_details()
-        self._retry_execution_worker = self._execute_retry(plan)
-
-    @work(thread=True, exclusive=True, group="selected-retry", exit_on_error=False)
-    def _execute_retry(self, plan: DownloadRetryPlan) -> DownloadRetryResult:
-        return self._retry_execution_provider(self.settings, plan, progress=self._thread_progress)
-
-    def _apply_retry_result(self, result: DownloadRetryResult) -> None:
-        self._retry_execution_worker = None; self._retry_plan_worker = None; self._active_reference = None; self._live_progress = None; self.snapshot = None
-        if result.status is DownloadRetryStatus.COMPLETED:
-            invalidate = getattr(self.app, "invalidate_library_views", None)
-            if callable(invalidate): invalidate()
-        self._completion_message = (result.message if result.status is DownloadRetryStatus.COMPLETED else f"{result.message}{': ' + result.error if result.error else ''}", result.status is not DownloadRetryStatus.COMPLETED)
-        if self.app.screen is self: self.refresh_snapshot()
-
     def _download_selected(self) -> None:
-        if self._batch_worker is not None or self._retry_execution_worker is not None or self._execution_worker is not None or self._plan_worker is not None:
-            self._set_status("Another download is already in progress.", error=True)
+        if self._busy():
             return
         item = self.selected_item
         if item is None:
@@ -709,100 +423,53 @@ class DownloadsScreen(HubScreen):
         if item.status is not DownloadQueueItemStatus.QUEUED:
             self._set_status("This song is not eligible for Download selected.", error=True)
             return
-        self._set_status("Checking the selected download…")
-        self._plan_worker = self._prepare_execution(item.reference)
+        if self._runner.start_one(item.reference, item.title):
+            self._show_started(item)
 
-    @work(thread=True, exclusive=True, group="download-plan", exit_on_error=False)
-    def _prepare_execution(self, reference: str) -> ExecutionPlanOutcome:
-        try:
-            return ExecutionPlanOutcome(reference, self._plan_provider(self.settings, reference))
-        except Exception as exc:
-            return ExecutionPlanOutcome(reference, error=str(exc) or type(exc).__name__)
+    def _show_started(self, item: DownloadQueueItem) -> None:
+        self._shown_reference = item.reference
+        self._render_items()
+        self._render_selected_details()
+        self._set_status(f"Starting {item.title}…")
 
-    def _apply_execution_plan(self, outcome: ExecutionPlanOutcome) -> None:
-        self._plan_worker = None
+    def downloads_changed(self) -> None:
+        """Show how far the running download is. Called by the app."""
+
         if self.app.screen is not self:
             return
-        if self.selected_item is None or self.selected_item.reference != outcome.reference:
-            self._set_status("Selection changed; press d again for the current song.", error=True)
+        song = self._runner.activity.song
+        if song is None:
             return
-        if outcome.error or outcome.result is None:
-            self._set_status(f"Unable to prepare download: {outcome.error or 'Unknown error'}", error=True)
-            return
-        if outcome.result.status is not DownloadExecutionStatus.READY or outcome.result.plan is None:
-            self._set_status(outcome.result.message, error=True)
-            return
-        self._download_dialog_closed(outcome.result.plan)
+        if song.reference != self._shown_reference:
+            # The queue moved on to the next song, so the one before it is done.
+            self._shown_reference = song.reference
+            if self._refresh_worker is None or self._refresh_worker.is_finished:
+                self._refresh_worker = self._load_queue()
+        rows = self.query_one("#download-queue", RowList)
+        rows.redraw(*(index for index, item in enumerate(self.items) if item.reference == song.reference))
+        if self.selected_item is not None and self.selected_item.reference == song.reference:
+            self._render_selected_details(keep_scroll=True)
+        self._show_activity_status()
 
-    def _download_dialog_closed(self, plan: DownloadExecutionPlan | None) -> None:
-        if plan is None:
+    def _show_activity_status(self) -> None:
+        activity = self._runner.activity
+        song = activity.song
+        if song is None:
             return
-        if self._execution_worker is not None:
-            self._set_status("This song is already downloading.", error=True)
-            return
-        self._active_reference = plan.reference
-        self._live_progress = DownloadProgress(
-            plan.reference,
-            DownloadExecutionStatus.DOWNLOADING,
-            message="Starting download…",
-        )
-        self._render_items()
-        self._render_selected_details()
-        self._set_status(f"Starting {plan.title}…")
-        self._execution_worker = self._execute_selected(plan)
-
-    @work(thread=True, exclusive=True, group="selected-download", exit_on_error=False)
-    def _execute_selected(self, plan: DownloadExecutionPlan) -> DownloadExecutionResult:
-        try:
-            return self._execution_provider(
-                self.settings,
-                plan,
-                progress=self._thread_progress,
-            )
-        except Exception as exc:
-            return DownloadExecutionResult(
-                DownloadExecutionStatus.FAILED,
-                "Download failed safely.",
-                plan=plan,
-                error=str(exc) or type(exc).__name__,
-            )
-
-    def _thread_progress(self, progress: DownloadProgress) -> None:
-        try:
-            self.app.call_from_thread(self._apply_progress, progress)
-        except RuntimeError:
-            pass
-
-    def _apply_progress(self, progress: DownloadProgress) -> None:
-        if progress.reference != self._active_reference or self.app.screen is not self:
-            return
-        self._live_progress = progress
-        self._render_items()
-        self._render_selected_details()
-        message = (
-            "Adding lyrics and updating your library…"
-            if progress.status is DownloadExecutionStatus.PROCESSING
-            else progress.message or _execution_status_label(progress.status)
-        )
-        self._set_status(message)
-
-    def _apply_execution_result(self, result: DownloadExecutionResult) -> None:
-        self._execution_worker = None
-        self._plan_worker = None
-        self._active_reference = None
-        self._live_progress = None
-        self.snapshot = None
-        if result.status is DownloadExecutionStatus.COMPLETED:
-            invalidate = getattr(self.app, "invalidate_library_views", None)
-            if callable(invalidate):
-                invalidate()
-            message = result.message
-            error = False
+        if activity.is_batch:
+            hint = "stopping after this song" if activity.stopping else "s Stop after this song"
+            self._set_status(f"Downloading {activity.position} of {activity.total} · {activity.title} · {hint}")
+        elif song.status is DownloadExecutionStatus.PROCESSING:
+            self._set_status("Adding lyrics and updating your library…")
         else:
-            detail = f": {result.error}" if result.error else ""
-            message = f"{result.message}{detail}"
-            error = True
-        self._completion_message = (message, error)
+            self._set_status(song.message or f"Starting {activity.title}…")
+
+    def download_finished(self, finished: DownloadFinished) -> None:
+        """Show the result and read the queue again. Called by the app."""
+
+        self._shown_reference = None
+        self.snapshot = None
+        self._completion_message = (finished.message, not finished.ok)
         if self.app.screen is self:
             self.refresh_snapshot()
         else:

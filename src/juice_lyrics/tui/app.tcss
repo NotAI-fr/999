@@ -1,0 +1,886 @@
+Screen {
+    background: transparent;
+}
+
+HelpScreen {
+    align: center middle;
+    background: transparent;
+}
+
+#help-dialog {
+    width: 86;
+    max-width: 96%;
+    height: 88%;
+    border: round ansi_cyan;
+    background: transparent;
+    padding: 0 2;
+}
+
+#help-title {
+    height: 2;
+    text-style: bold;
+    color: ansi_blue;
+}
+
+#help-scroll {
+    height: 1fr;
+    background: transparent;
+    scrollbar-color: ansi_blue;
+    scrollbar-background: transparent;
+}
+
+#help-content {
+    height: auto;
+    background: transparent;
+}
+
+#help-footer {
+    height: 1;
+    text-style: dim;
+}
+
+#brand {
+    height: 2;
+    padding: 0 1;
+    text-style: bold;
+    border-bottom: solid ansi_cyan;
+}
+
+#primary-navigation {
+    height: 3;
+    padding: 0;
+    align-horizontal: center;
+}
+
+#primary-navigation NavigationItem {
+    width: auto;
+    min-width: 12;
+    height: 3;
+    margin: 0 1;
+    background: transparent;
+    color: ansi_default;
+    border: none;
+    text-align: center;
+    content-align: center middle;
+}
+
+#primary-navigation NavigationItem:hover {
+    color: ansi_default;
+    text-style: bold;
+}
+
+#primary-navigation NavigationItem.-current,
+#primary-navigation NavigationItem.-current:hover {
+    color: ansi_blue;
+    text-style: bold;
+}
+
+#screen-content {
+    height: 1fr;
+    padding: 0 2 1 2;
+}
+
+#screen-title {
+    height: 2;
+    text-style: bold;
+}
+
+#dashboard-hero {
+    height: 4;
+    margin-bottom: 1;
+}
+
+#dashboard-logo {
+    width: 16;
+    height: 3;
+    margin-right: 3;
+}
+
+#dashboard-intro {
+    height: 4;
+}
+
+#dashboard-tagline {
+    height: 1;
+}
+
+#dashboard-actions {
+    height: 3;
+}
+
+#dashboard-panels {
+    layout: grid;
+    grid-size: 2;
+    grid-rows: auto;
+    grid-gutter: 1 2;
+    height: 1fr;
+    overflow-y: auto;
+}
+
+#catalogue-panel {
+    column-span: 2;
+}
+
+Screen.-dashboard-wide #dashboard-panels {
+    grid-size: 3;
+}
+
+Screen.-dashboard-wide #catalogue-panel {
+    column-span: 1;
+}
+
+Screen.-dashboard-compact #dashboard-hero {
+    display: none;
+}
+
+.dashboard-panel {
+    border: round ansi_cyan;
+    padding: 1 2;
+    height: auto;
+    min-height: 12;
+}
+
+#cover-dialog {
+    width: 60;
+    max-width: 96%;
+    height: auto;
+    max-height: 92%;
+    border: round ansi_cyan;
+    background: transparent;
+    padding: 0 2;
+}
+
+CoverArtDialog {
+    align: center middle;
+    background: transparent;
+}
+
+#cover-title {
+    height: 2;
+    text-style: bold;
+}
+
+#cover-image {
+    height: auto;
+}
+
+#cover-status {
+    height: auto;
+    margin-top: 1;
+    text-style: dim;
+}
+
+#cover-footer {
+    height: 1;
+    text-style: dim;
+}
+
+.panel-title {
+    text-style: bold;
+    height: 2;
+}
+
+.panel-error {
+    color: ansi_red;
+    height: auto;
+}
+
+#browse-controls {
+    height: auto;
+    layout: grid;
+    grid-size: 4 1;
+    grid-columns: 2fr 1fr 1fr 1fr;
+    grid-rows: 4;
+    grid-gutter: 0 1;
+}
+
+.browse-filter {
+    height: 4;
+}
+
+#browse-controls Input,
+#browse-controls SelectCurrent,
+#library-controls Input,
+#library-controls SelectCurrent {
+    background: transparent;
+    color: ansi_default;
+    border: tall ansi_default;
+    background-tint: transparent;
+    padding: 0 1;
+}
+
+#browse-controls Input:focus,
+#browse-controls Select:focus > SelectCurrent,
+#library-controls Input:focus,
+#library-controls Select:focus > SelectCurrent {
+    background: transparent;
+    border: tall ansi_blue;
+    background-tint: transparent;
+}
+
+#browse-controls Select,
+#browse-controls SelectOverlay {
+    background: transparent;
+    color: ansi_default;
+}
+
+#browse-controls SelectOverlay {
+    border: tall ansi_blue;
+}
+
+#browse-controls Input > .input--cursor,
+#library-controls Input > .input--cursor {
+    background: ansi_blue;
+    color: ansi_default;
+    text-style: bold;
+}
+
+#browse-controls Input > .input--selection,
+#library-controls Input > .input--selection {
+    background: ansi_blue;
+    color: ansi_default;
+}
+
+#browse-controls SelectOverlay,
+#library-controls SelectOverlay,
+#browse-controls SelectOverlay OptionList,
+#library-controls SelectOverlay OptionList {
+    background: transparent;
+    background-tint: transparent;
+    color: ansi_default;
+}
+
+#browse-controls SelectOverlay:focus,
+#library-controls SelectOverlay:focus,
+#browse-controls Select:focus > SelectCurrent,
+#library-controls Select:focus > SelectCurrent {
+    background: transparent;
+    background-tint: transparent;
+    border: tall ansi_blue;
+}
+
+#browse-controls SelectCurrent Static#label,
+#library-controls SelectCurrent Static#label,
+#browse-controls SelectCurrent .arrow,
+#library-controls SelectCurrent .arrow {
+    background: transparent;
+    color: ansi_default;
+}
+
+#browse-controls .option-list--option-highlighted {
+    background: transparent;
+    color: ansi_blue;
+    text-style: bold;
+}
+
+.filter-label {
+    height: 1;
+    text-style: dim;
+}
+
+#browse-status {
+    height: 2;
+    padding: 0 1;
+}
+
+#browse-status.-error {
+    color: ansi_red;
+}
+
+#browse-main {
+    height: 1fr;
+    layout: grid;
+    grid-size: 2 1;
+    grid-columns: 3fr 2fr;
+    grid-gutter: 0 1;
+}
+
+.browse-panel {
+    height: 1fr;
+    border: round ansi_cyan;
+    padding: 0 1;
+}
+
+#browse-results-scroll,
+#browse-details-scroll {
+    height: 1fr;
+    background: transparent;
+}
+
+#browse-results-scroll {
+    overflow-y: scroll;
+    overflow-x: hidden;
+    scrollbar-size-vertical: 1;
+    scrollbar-color: ansi_blue;
+    scrollbar-background: transparent;
+    scrollbar-corner-color: transparent;
+}
+
+#browse-results,
+#browse-details {
+    height: auto;
+    background: transparent;
+}
+
+#browse-pagination {
+    height: 2;
+    layout: grid;
+    grid-size: 3 1;
+    grid-columns: 14 1fr 10;
+    padding: 0 1;
+}
+
+#browse-shortcuts {
+    height: 1;
+    padding: 0 1;
+    color: ansi_default;
+    text-style: dim;
+    overflow: hidden;
+    background: transparent;
+}
+
+#browse-pagination PaginationControl {
+    width: 100%;
+    height: 1;
+    background: transparent;
+    border: none;
+    color: ansi_default;
+    text-align: center;
+}
+
+#browse-pagination PaginationControl.-available {
+    color: ansi_blue;
+    text-style: bold;
+}
+
+#browse-pagination PaginationControl.-available:hover {
+    background: transparent;
+    text-style: bold;
+}
+
+#browse-pagination PaginationControl.-unavailable {
+    color: ansi_default;
+    text-style: dim;
+}
+
+#browse-page-position {
+    height: 1;
+    text-align: center;
+    color: ansi_default;
+}
+
+ConfirmDialog,
+MenuDialog,
+ChangeMatchConfirmation,
+BackupBrowser,
+ManualMatchDialog,
+LyricsSearchDialog,
+MissingLibraryDialog {
+    align: center middle;
+    background: transparent;
+}
+
+#dialog {
+    width: 76;
+    max-width: 92%;
+    max-height: 88%;
+    height: auto;
+    padding: 1 2;
+    border: round ansi_cyan;
+    background: transparent;
+}
+
+#lyrics-search-dialog {
+    width: 96;
+    max-width: 96%;
+    height: 84%;
+    padding: 1 2;
+    border: round ansi_cyan;
+    background: transparent;
+}
+
+#lyrics-search-title {
+    height: 2;
+    text-style: bold;
+    color: ansi_blue;
+}
+
+#lyrics-search-status,
+#lyrics-search-help {
+    height: 2;
+    text-style: dim;
+}
+
+#lyrics-search-query {
+    height: 3;
+    background: transparent;
+    border: tall ansi_cyan;
+}
+
+#lyrics-search-query:focus {
+    border: tall ansi_blue;
+}
+
+#lyrics-search-main {
+    height: 1fr;
+    layout: grid;
+    grid-size: 2 1;
+    grid-columns: 3fr 2fr;
+    grid-gutter: 0 1;
+}
+
+#lyrics-search-results-scroll,
+#lyrics-search-detail-scroll {
+    height: 1fr;
+    border: round ansi_cyan;
+    padding: 0 1;
+    background: transparent;
+    scrollbar-color: ansi_blue;
+    scrollbar-background: transparent;
+}
+
+#lyrics-search-results,
+#lyrics-search-detail {
+    height: auto;
+    background: transparent;
+}
+
+#manual-match-dialog {
+    width: 82;
+    max-width: 94%;
+    height: 80%;
+    padding: 1 2;
+    border: round ansi_cyan;
+    background: transparent;
+}
+
+#manual-match-context {
+    height: 3;
+}
+
+#manual-match-query {
+    height: 3;
+    background: transparent;
+    border: tall ansi_cyan;
+}
+
+#manual-match-query:focus {
+    border: tall ansi_blue;
+}
+
+#manual-match-scroll {
+    height: 1fr;
+    background: transparent;
+    scrollbar-color: ansi_blue;
+    scrollbar-background: transparent;
+}
+
+#manual-match-results {
+    height: auto;
+    background: transparent;
+}
+
+#missing-library-dialog {
+    width: 96;
+    max-width: 96%;
+    height: 84%;
+    padding: 1 2;
+    border: round ansi_cyan;
+    background: transparent;
+}
+
+#missing-library-summary,
+#missing-library-help {
+    height: 2;
+    text-style: bold;
+}
+
+#missing-library-query {
+    height: 3;
+    background: transparent;
+    border: tall ansi_cyan;
+}
+
+#missing-library-query:focus {
+    border: tall ansi_blue;
+}
+
+#missing-library-main {
+    height: 1fr;
+    layout: grid;
+    grid-size: 2 1;
+    grid-columns: 3fr 2fr;
+    grid-gutter: 0 1;
+}
+
+#missing-library-list-scroll,
+#missing-library-detail-scroll {
+    height: 1fr;
+    border: round ansi_cyan;
+    padding: 0 1;
+    background: transparent;
+    scrollbar-color: ansi_blue;
+    scrollbar-background: transparent;
+}
+
+#missing-library-list,
+#missing-library-detail {
+    height: auto;
+    background: transparent;
+}
+
+#dialog-title {
+    height: 2;
+    text-style: bold;
+    color: ansi_blue;
+}
+
+#dialog-body {
+    height: auto;
+}
+
+#dialog-help {
+    height: 2;
+    text-style: dim;
+}
+
+#dialog-actions {
+    height: 2;
+    grid-size: 2 1;
+    grid-columns: 1fr 1fr;
+}
+
+#dialog-actions DialogAction {
+    background: transparent;
+    border: none;
+    color: ansi_blue;
+    text-style: bold;
+    text-align: center;
+}
+
+#downloads-summary {
+    height: 2;
+    padding: 0 1;
+    text-style: bold;
+}
+
+#downloads-status,
+#downloads-position {
+    height: 2;
+    padding: 0 1;
+    overflow: hidden;
+}
+
+#downloads-status.-error {
+    color: ansi_red;
+}
+
+#downloads-main {
+    height: 1fr;
+    layout: grid;
+    grid-size: 2 1;
+    grid-columns: 2fr 3fr;
+    grid-gutter: 0 1;
+}
+
+.downloads-panel {
+    height: 1fr;
+    border: round ansi_cyan;
+    padding: 0 1;
+}
+
+#download-queue-scroll,
+#download-details-scroll {
+    height: 1fr;
+    overflow-y: scroll;
+    overflow-x: hidden;
+    background: transparent;
+    scrollbar-size-vertical: 1;
+    scrollbar-color: ansi_blue;
+    scrollbar-background: transparent;
+    scrollbar-corner-color: transparent;
+}
+
+#download-queue,
+#download-details {
+    height: auto;
+    background: transparent;
+}
+
+#library-summary {
+    height: 2;
+    padding: 0 1;
+    text-style: bold;
+}
+
+#library-status,
+#library-preview,
+#library-position {
+    height: 2;
+    padding: 0 1;
+}
+
+#library-status.-error {
+    color: ansi_red;
+}
+
+#library-controls {
+    height: 4;
+    layout: grid;
+    grid-size: 2 1;
+    grid-columns: 2fr 1fr;
+    grid-gutter: 0 1;
+}
+
+.library-filter {
+    height: 4;
+}
+
+#library-controls Select,
+#library-controls SelectOverlay {
+    background: transparent;
+    color: ansi_default;
+}
+
+#library-controls SelectOverlay {
+    border: tall ansi_blue;
+}
+
+#library-controls .option-list--option-highlighted {
+    background: transparent;
+    color: ansi_blue;
+    text-style: bold;
+}
+
+#library-main {
+    height: 1fr;
+    layout: grid;
+    grid-size: 2 1;
+    grid-columns: 3fr 2fr;
+    grid-gutter: 0 1;
+}
+
+.library-panel {
+    height: 1fr;
+    border: round ansi_cyan;
+    padding: 0 1;
+}
+
+#library-tracks-scroll,
+#library-details-scroll {
+    height: 1fr;
+    overflow-y: scroll;
+    overflow-x: hidden;
+    background: transparent;
+    scrollbar-size-vertical: 1;
+    scrollbar-color: ansi_blue;
+    scrollbar-background: transparent;
+    scrollbar-corner-color: transparent;
+}
+
+#library-tracks,
+#library-details {
+    height: auto;
+    background: transparent;
+}
+
+#settings-warning {
+    height: 2;
+    padding: 0 1;
+    color: ansi_blue;
+    text-style: bold;
+}
+
+#settings-status,
+#settings-position {
+    height: 2;
+    padding: 0 1;
+}
+
+#settings-status.-error {
+    color: ansi_red;
+}
+
+#settings-scroll {
+    height: 1fr;
+    overflow-y: scroll;
+    overflow-x: hidden;
+    background: transparent;
+    scrollbar-size-vertical: 1;
+    scrollbar-color: ansi_blue;
+    scrollbar-background: transparent;
+    scrollbar-corner-color: transparent;
+}
+
+#settings-main {
+    height: auto;
+    layout: grid;
+    grid-size: 2 2;
+    grid-columns: 1fr 1fr;
+    grid-gutter: 1 1;
+}
+
+.settings-panel {
+    height: auto;
+    min-height: 8;
+    border: round ansi_cyan;
+    padding: 0 1;
+}
+
+#settings-configuration,
+#settings-paths,
+#settings-integrations,
+#settings-capabilities {
+    height: auto;
+    background: transparent;
+}
+
+#settings-detail {
+    height: auto;
+    min-height: 3;
+    margin-top: 1;
+    border-top: solid ansi_cyan;
+    padding: 0 1;
+    background: transparent;
+}
+
+#placeholder-panel {
+    border: round ansi_cyan;
+    padding: 2 3;
+    height: auto;
+    max-width: 72;
+}
+
+#player-bar {
+    height: 3;
+    padding: 0 2;
+    border-top: solid ansi_cyan;
+    background: transparent;
+}
+
+#status-footer {
+    height: 2;
+    padding: 0 2;
+    border-top: solid ansi_cyan;
+    text-style: dim;
+}
+
+Screen.-narrow #primary-navigation NavigationItem {
+    min-width: 7;
+    margin: 0;
+}
+
+Screen.-narrow #dashboard-panels {
+    grid-size: 1;
+    overflow-y: auto;
+}
+
+Screen.-narrow #catalogue-panel {
+    column-span: 1;
+}
+
+Screen.-narrow #screen-content {
+    padding: 1;
+}
+
+Screen.-narrow #browse-controls {
+    grid-size: 4 1;
+    grid-columns: 3fr 2fr 2fr 2fr;
+    grid-rows: 4;
+}
+
+Screen.-narrow #browse-main {
+    grid-size: 1 2;
+    grid-columns: 1fr;
+    grid-rows: 2fr 1fr;
+}
+
+Screen.-narrow #browse-pagination {
+    padding: 0;
+}
+
+Screen.-short #screen-title {
+    display: none;
+}
+
+Screen.-short #browse-status,
+Screen.-short #browse-pagination,
+Screen.-short .browse-panel .panel-title {
+    height: 1;
+}
+
+Screen.-downloads-narrow #downloads-main {
+    grid-size: 1 2;
+    grid-columns: 1fr;
+    grid-rows: 2fr 1fr;
+}
+
+Screen.-downloads-narrow.-details-mode #downloads-main {
+    grid-size: 1 1;
+    grid-rows: 1fr;
+}
+
+Screen.-downloads-narrow.-details-mode #download-queue-panel {
+    display: none;
+}
+
+Screen.-short #downloads-summary,
+Screen.-short #downloads-status,
+Screen.-short #downloads-position,
+Screen.-short .downloads-panel .panel-title {
+    height: 1;
+}
+
+Screen.-library-narrow #library-main {
+    grid-size: 1 1;
+    grid-columns: 1fr;
+    grid-rows: 1fr;
+}
+
+Screen.-library-narrow #library-details-panel {
+    display: none;
+}
+
+Screen.-library-narrow.-details-mode #library-tracks-panel {
+    display: none;
+}
+
+Screen.-library-narrow.-details-mode #library-details-panel {
+    display: block;
+}
+
+Screen.-short #library-summary,
+Screen.-short #library-status,
+Screen.-short #library-preview,
+Screen.-short #library-position,
+Screen.-short .library-panel .panel-title {
+    height: 1;
+}
+
+Screen.-library-compact #screen-title {
+    display: none;
+}
+
+Screen.-library-compact #library-summary,
+Screen.-library-compact #library-status,
+Screen.-library-compact #library-preview,
+Screen.-library-compact #library-position,
+Screen.-library-compact .library-panel .panel-title {
+    height: 1;
+}
+
+Screen.-settings-narrow #settings-main {
+    grid-size: 1 4;
+    grid-columns: 1fr;
+}
+
+Screen.-settings-compact #screen-title {
+    display: none;
+}
+
+Screen.-settings-compact #settings-warning,
+Screen.-settings-compact #settings-status,
+Screen.-settings-compact #settings-position,
+Screen.-settings-compact .settings-panel .panel-title {
+    height: 1;
+}

@@ -10,9 +10,8 @@ from rich.text import Text
 from textual import work
 from textual.binding import Binding
 from textual.containers import Container, Grid, Vertical, VerticalScroll
-from textual.events import Click, Key, Resize, ScreenResume
+from textual.events import Key, Resize, ScreenResume
 from textual.geometry import Region
-from textual.message import Message
 from textual.screen import ModalScreen
 from textual.widget import Widget
 from textual.widgets import Input, Select, Static
@@ -60,6 +59,8 @@ from ...services.library_sync import LibrarySyncPlan, MatchOutcome, SyncLyricTyp
 from ...services.library_sync import LibrarySyncResult, SyncEvent, SyncEventKind
 from ...backup.manager import BackupRecord
 from ...services.settings_snapshot import IntegrationStatus, SettingsSnapshot
+from ..dialogs import ConfirmDialog, MenuDialog
+from ..row_list import RowList
 from .base import HubScreen
 
 SnapshotProvider = Callable[[Any], LibrarySnapshot]
@@ -223,22 +224,6 @@ class ManualIdentityOutcome:
     result: ManualIdentityResult | None = None
     error: str | None = None
     action: str = "match"
-
-
-class LibraryDialogAction(Static):
-    can_focus = True
-
-    class Activated(Message):
-        def __init__(self, action: str) -> None:
-            self.action = action
-            super().__init__()
-
-    def __init__(self, label: str, action: str, *, id: str) -> None:
-        super().__init__(label, id=id, markup=False)
-        self.action = action
-
-    def on_click(self, event: Click) -> None:
-        self.post_message(self.Activated(self.action))
 
 
 class LyricsSearchDialog(ModalScreen[str | None]):
@@ -420,7 +405,7 @@ class ManualMatchDialog(ModalScreen[ManualMatchChoice | None]):
 
     def compose(self) -> Iterable[Widget]:
         with Container(id="manual-match-dialog"):
-            yield Static("Match manually", id="library-dialog-title")
+            yield Static("Match manually", id="dialog-title")
             yield Static(
                 f"{self.track.title}\nChoose the catalogue recording for this local file.",
                 id="manual-match-context",
@@ -435,7 +420,7 @@ class ManualMatchDialog(ModalScreen[ManualMatchChoice | None]):
                 yield Static("Searching catalogue…", id="manual-match-results", markup=False)
             yield Static(
                 "↑/↓ Choose · Enter Save locked match · / Refine search · Esc Cancel",
-                id="library-dialog-help",
+                id="dialog-help",
                 markup=False,
             )
 
@@ -586,7 +571,7 @@ class MissingLibraryDialog(ModalScreen[None]):
 
     def compose(self) -> Iterable[Widget]:
         with Container(id="missing-library-dialog"):
-            yield Static("Missing Library", id="library-dialog-title")
+            yield Static("Missing Library", id="dialog-title")
             yield Static("Loading catalogue coverage…", id="missing-library-summary", markup=False)
             yield MissingLibraryInput(placeholder="Filter loaded recordings", id="missing-library-query")
             with Grid(id="missing-library-main"):
@@ -744,91 +729,27 @@ class MissingLibraryDialog(ModalScreen[None]):
         event.stop()
 
 
-class MaintenanceDialog(ModalScreen[LibrarySyncPlan | None]):
-    """Cancel-first confirmation for an already non-mutating maintenance preview."""
+class MaintenanceDialog(ConfirmDialog[LibrarySyncPlan]):
+    """Confirm a maintenance preview that has not changed anything yet."""
 
-    def __init__(
-        self,
-        plan: LibrarySyncPlan,
-        *,
-        lyrics_offer: bool = False,
-        message: str | None = None,
-    ) -> None:
-        super().__init__()
-        self.plan = plan
-        self.lyrics_offer = lyrics_offer
-        self.message = message
-        self._choice = "cancel"
-        self._confirmed = False
-
-    def compose(self) -> Iterable[Widget]:
-        problems = self.plan.unresolved_files + self.plan.no_lyrics_files + self.plan.analysis_failures
-        count = self.plan.ready_files
-        notice = f"{self.message}\n\n" if self.message else ""
-        offer = "Lyrics are available for this song.\n\n" if self.lyrics_offer and count else ""
-        body = (
-            f"{notice}{offer}{count} song{'s' if count != 1 else ''} can be updated · "
-            f"{problems} cannot be updated now\n\n"
-            f"{self.plan.synced_files:2}  Synced lyrics available\n"
-            f"{self.plan.plain_files:2}  Plain lyrics available\n"
-            f"{self.plan.unresolved_files:2}  Could not be matched\n"
-            f"{self.plan.no_lyrics_files:2}  Lyrics unavailable\n"
-            f"{self.plan.analysis_failures:2}  Could not be checked\n\n"
-            "No changes have been made."
+    def __init__(self, plan: LibrarySyncPlan, *, lyrics_offer: bool = False) -> None:
+        problems = plan.unresolved_files + plan.no_lyrics_files + plan.analysis_failures
+        count = plan.ready_files
+        songs = f"{count} song{'s' if count != 1 else ''}"
+        offer = "Lyrics are available for this song.\n\n" if lyrics_offer and count else ""
+        super().__init__(
+            "Library maintenance",
+            f"{offer}{songs} can be updated · {problems} cannot be updated now\n\n"
+            f"{plan.synced_files:2}  Synced lyrics available\n"
+            f"{plan.plain_files:2}  Plain lyrics available\n"
+            f"{plan.unresolved_files:2}  Could not be matched\n"
+            f"{plan.no_lyrics_files:2}  Lyrics unavailable\n"
+            f"{plan.analysis_failures:2}  Could not be checked\n\n"
+            "No changes have been made.",
+            confirm=f"Update {songs}",
+            answer=plan,
+            can_confirm=bool(count),
         )
-        with Container(id="library-dialog"):
-            yield Static("Library maintenance", id="library-dialog-title")
-            yield Static(body, id="library-dialog-body", markup=False)
-            with Grid(id="library-dialog-actions"):
-                yield LibraryDialogAction(
-                    f"Update {count} song{'s' if count != 1 else ''}", "confirm", id="library-dialog-confirm"
-                )
-                yield LibraryDialogAction("Cancel", "cancel", id="library-dialog-cancel")
-
-    def on_mount(self) -> None:
-        self._render_choice()
-        self.call_after_refresh(self.query_one("#library-dialog-cancel", LibraryDialogAction).focus)
-
-    def _render_choice(self) -> None:
-        confirm = self.query_one("#library-dialog-confirm", Static)
-        cancel = self.query_one("#library-dialog-cancel", Static)
-        confirm.update(f"[Update {self.plan.ready_files} song{'s' if self.plan.ready_files != 1 else ''}]" if self._choice == "confirm" else f"Update {self.plan.ready_files} song{'s' if self.plan.ready_files != 1 else ''}")
-        cancel.update("[Cancel]" if self._choice == "cancel" else "Cancel")
-
-    def on_library_dialog_action_activated(self, event: LibraryDialogAction.Activated) -> None:
-        if not self._confirmed:
-            self._choice = event.action
-            self._render_choice()
-            self._activate()
-
-    def on_key(self, event: Key) -> None:
-        if self._confirmed:
-            event.prevent_default(); event.stop(); return
-        if event.key in {"escape", "n"}:
-            self._confirmed = True
-            self.dismiss(None)
-        elif event.key == "y" and self.plan.ready_files:
-            self._choice = "confirm"; self._render_choice(); self._activate()
-        elif event.key in {"left", "right", "tab", "shift+tab"} and self.plan.ready_files:
-            self._choice = "confirm" if self._choice == "cancel" else "cancel"
-            self._render_choice()
-            target = "#library-dialog-confirm" if self._choice == "confirm" else "#library-dialog-cancel"
-            self.query_one(target, LibraryDialogAction).focus()
-        elif event.key == "enter":
-            self._activate()
-        elif event.key in {"1", "2", "3", "4", "5"}:
-            pass
-        else:
-            return
-        event.prevent_default(); event.stop()
-
-    def _activate(self) -> None:
-        if self._choice == "cancel" or not self.plan.ready_files:
-            self._confirmed = True
-            self.dismiss(None)
-        elif not self._confirmed:
-            self._confirmed = True
-            self.dismiss(self.plan)
 
 
 def _lrc_note(record: BackupRecord) -> str:
@@ -845,24 +766,24 @@ class BackupBrowser(ModalScreen[BackupRecord | None]):
         self.index = 0
 
     def compose(self) -> Iterable[Widget]:
-        with Container(id="library-dialog"):
-            yield Static("Backups", id="library-dialog-title")
-            yield Static("", id="library-dialog-body", markup=False)
-            yield Static("↑/↓ select · r restore · Escape close", id="library-dialog-help", markup=False)
+        with Container(id="dialog"):
+            yield Static("Backups", id="dialog-title")
+            yield Static("", id="dialog-body", markup=False)
+            yield Static("↑/↓ select · r restore · Escape close", id="dialog-help", markup=False)
 
     def on_mount(self) -> None:
         self._render_records()
 
     def _render_records(self) -> None:
         if not self.records:
-            self.query_one("#library-dialog-body", Static).update("No backups available")
+            self.query_one("#dialog-body", Static).update("No backups available")
             return
         lines = [f"{len(self.records)} valid backup{'s' if len(self.records) != 1 else ''}\n"]
         for index, record in enumerate(self.records):
             marker = ">" if index == self.index else " "
             stamp = record.created_at.astimezone().strftime("%Y-%m-%d %H:%M")
             lines.append(f"{marker} {stamp} · {record.file_count} file{'s' if record.file_count != 1 else ''}{' · download' if record.from_download else ''}")
-        self.query_one("#library-dialog-body", Static).update("\n".join(lines))
+        self.query_one("#dialog-body", Static).update("\n".join(lines))
 
     def on_key(self, event: Key) -> None:
         if event.key == "escape": self.dismiss(None)
@@ -874,155 +795,44 @@ class BackupBrowser(ModalScreen[BackupRecord | None]):
         event.prevent_default(); event.stop()
 
 
-class RestoreDialog(ModalScreen[BackupRecord | None]):
-    """Cancel-first destructive restore confirmation."""
+class RestoreDialog(ConfirmDialog[BackupRecord]):
+    """Confirm replacing current audio with a backup."""
 
     def __init__(self, record: BackupRecord) -> None:
-        super().__init__(); self.record = record; self._choice = "cancel"; self._confirmed = False
-
-    def compose(self) -> Iterable[Widget]:
-        with Container(id="library-dialog"):
-            yield Static("Restore backup?", id="library-dialog-title")
-            yield Static(
-                f"This will replace {self.record.file_count} current audio file{'s' if self.record.file_count != 1 else ''}{_lrc_note(self.record)}\nwith copies from the selected backup.",
-                id="library-dialog-body", markup=False,
-            )
-            with Grid(id="library-dialog-actions"):
-                yield LibraryDialogAction("Restore", "confirm", id="library-dialog-confirm")
-                yield LibraryDialogAction("Cancel", "cancel", id="library-dialog-cancel")
-
-    def on_mount(self) -> None:
-        self._render_choice(); self.call_after_refresh(self.query_one("#library-dialog-cancel", LibraryDialogAction).focus)
-
-    def _render_choice(self) -> None:
-        self.query_one("#library-dialog-confirm", Static).update("[Restore]" if self._choice == "confirm" else "Restore")
-        self.query_one("#library-dialog-cancel", Static).update("[Cancel]" if self._choice == "cancel" else "Cancel")
-
-    def on_library_dialog_action_activated(self, event: LibraryDialogAction.Activated) -> None:
-        if not self._confirmed: self._choice = event.action; self._render_choice(); self._activate()
-
-    def on_key(self, event: Key) -> None:
-        if self._confirmed: event.prevent_default(); event.stop(); return
-        if event.key in {"escape", "n"}: self._confirmed = True; self.dismiss(None)
-        elif event.key == "y": self._choice = "confirm"; self._render_choice(); self._activate()
-        elif event.key in {"left", "right", "tab", "shift+tab"}:
-            self._choice = "confirm" if self._choice == "cancel" else "cancel"; self._render_choice()
-            self.query_one("#library-dialog-confirm" if self._choice == "confirm" else "#library-dialog-cancel", LibraryDialogAction).focus()
-        elif event.key == "enter": self._activate()
-        elif event.key in {"1", "2", "3", "4", "5"}: pass
-        else: return
-        event.prevent_default(); event.stop()
-
-    def _activate(self) -> None:
-        if self._choice == "cancel": self._confirmed = True; self.dismiss(None)
-        elif not self._confirmed: self._confirmed = True; self.dismiss(self.record)
+        files = f"{record.file_count} current audio file{'s' if record.file_count != 1 else ''}"
+        super().__init__(
+            "Restore backup?",
+            f"This will replace {files}{_lrc_note(record)}\nwith copies from the selected backup.",
+            confirm="Restore",
+            answer=record,
+        )
 
 
-class RmpcDialog(ModalScreen[SettingsSnapshot | None]):
-    """Read-only rmpc check with an explicit, cancel-first setup option."""
+class RmpcDialog(ConfirmDialog[SettingsSnapshot]):
+    """Show the rmpc check, and offer the setup when it would help."""
 
     def __init__(self, snapshot: SettingsSnapshot) -> None:
-        super().__init__(); self.snapshot = snapshot; self._choice = "cancel"; self._confirmed = False
-
-    @property
-    def can_setup(self) -> bool:
-        return (
-            self.snapshot.rmpc.status is IntegrationStatus.DETECTED_NOT_CONFIGURED
-            and self.snapshot.rmpc.config_exists
-        )
-
-    def compose(self) -> Iterable[Widget]:
-        body = self.snapshot.rmpc.detail
-        if self.can_setup:
+        rmpc = snapshot.rmpc
+        body = rmpc.detail
+        not_configured = rmpc.status is IntegrationStatus.DETECTED_NOT_CONFIGURED
+        if not_configured and rmpc.config_exists:
             body += "\n\nSet up rmpc? This may update its configuration."
-        elif (
-            self.snapshot.rmpc.status is IntegrationStatus.DETECTED_NOT_CONFIGURED
-            and not self.snapshot.rmpc.config_exists
-        ):
+        elif not_configured:
             body += "\n\nOpen rmpc once to create its configuration, then check again."
-        with Container(id="library-dialog"):
-            yield Static("rmpc integration", id="library-dialog-title")
-            yield Static(body, id="library-dialog-body", markup=False)
-            with Grid(id="library-dialog-actions"):
-                yield LibraryDialogAction("Set up rmpc", "confirm", id="library-dialog-confirm")
-                yield LibraryDialogAction("Close", "cancel", id="library-dialog-cancel")
-
-    def on_mount(self) -> None:
-        self.query_one("#library-dialog-confirm", LibraryDialogAction).disabled = not self.can_setup
-        self._render_choice(); self.call_after_refresh(self.query_one("#library-dialog-cancel", LibraryDialogAction).focus)
-
-    def _render_choice(self) -> None:
-        self.query_one("#library-dialog-confirm", Static).update("[Set up rmpc]" if self._choice == "confirm" else "Set up rmpc")
-        self.query_one("#library-dialog-cancel", Static).update("[Close]" if self._choice == "cancel" else "Close")
-
-    def on_library_dialog_action_activated(self, event: LibraryDialogAction.Activated) -> None:
-        if event.action == "confirm" and not self.can_setup: return
-        if not self._confirmed: self._choice = event.action; self._render_choice(); self._activate()
-
-    def on_key(self, event: Key) -> None:
-        if self._confirmed: event.prevent_default(); event.stop(); return
-        if event.key in {"escape", "n"}: self._confirmed = True; self.dismiss(None)
-        elif event.key == "y" and self.can_setup: self._choice = "confirm"; self._render_choice(); self._activate()
-        elif event.key in {"left", "right", "tab", "shift+tab"} and self.can_setup:
-            self._choice = "confirm" if self._choice == "cancel" else "cancel"; self._render_choice()
-            self.query_one("#library-dialog-confirm" if self._choice == "confirm" else "#library-dialog-cancel", LibraryDialogAction).focus()
-        elif event.key == "enter": self._activate()
-        elif event.key in {"1", "2", "3", "4", "5"}: pass
-        else: return
-        event.prevent_default(); event.stop()
-
-    def _activate(self) -> None:
-        if self._choice == "cancel": self._confirmed = True; self.dismiss(None)
-        elif self.can_setup and not self._confirmed: self._confirmed = True; self.dismiss(self.snapshot)
-
-
-class LibraryMoreDialog(ModalScreen[str | None]):
-    """Secondary tools stay available without crowding normal Library use."""
-
-    _OPTIONS = (
-        ("n", "Lyric updates"), ("g", "Missing Library"), ("v", "Verify Library"),
-        ("b", "Backups"), ("p", "Player integration"), ("l", "Maintain lyrics"),
-    )
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.index = 0
-
-    def compose(self) -> Iterable[Widget]:
-        with Container(id="library-dialog"):
-            yield Static("More / Advanced", id="library-dialog-title")
-            yield Static("Choose an occasional or recovery tool. These do not run automatically.", id="library-dialog-body", markup=False)
-            yield Static("", id="library-more-options", markup=False)
-            yield Static("↑/↓ Choose · Enter Open · Esc Close", id="library-more-help", markup=False)
-
-    def on_mount(self) -> None:
-        self._render_options()
-
-    def _render_options(self) -> None:
-        self.query_one("#library-more-options", Static).update(
-            "\n".join(
-                f"{'>' if position == self.index else ' '} {label}  ({key})"
-                for position, (key, label) in enumerate(self._OPTIONS)
-            )
+        super().__init__(
+            "rmpc integration",
+            body,
+            confirm="Set up rmpc",
+            cancel="Close",
+            answer=snapshot,
+            can_confirm=not_configured and rmpc.config_exists,
         )
 
-    def on_key(self, event: Key) -> None:
-        if event.key in {"escape", "q"}:
-            self.dismiss(None)
-        elif event.key in {"down", "j"}:
-            self.index = min(len(self._OPTIONS) - 1, self.index + 1)
-            self._render_options()
-        elif event.key in {"up", "k"}:
-            self.index = max(0, self.index - 1)
-            self._render_options()
-        elif event.key == "enter":
-            self.dismiss(self._OPTIONS[self.index][0])
-        elif event.key in {key for key, _ in self._OPTIONS}:
-            self.dismiss(event.key)
-        else:
-            return
-        event.prevent_default()
-        event.stop()
+
+_MORE_OPTIONS = (
+    ("n", "Lyric updates"), ("g", "Missing Library"), ("v", "Verify Library"),
+    ("b", "Backups"), ("p", "Player integration"), ("l", "Maintain lyrics"),
+)
 
 
 class ChangeMatchConfirmation(ModalScreen[bool]):
@@ -1033,14 +843,14 @@ class ChangeMatchConfirmation(ModalScreen[bool]):
         self.track_title = title
 
     def compose(self) -> Iterable[Widget]:
-        with Container(id="library-dialog"):
-            yield Static("Change catalogue match?", id="library-dialog-title")
+        with Container(id="dialog"):
+            yield Static("Change catalogue match?", id="dialog-title")
             yield Static(
                 f"This will replace the saved catalogue choice for {self.track_title}. "
                 "The new choice is saved only after you select a recording.",
-                id="library-dialog-body", markup=False,
+                id="dialog-body", markup=False,
             )
-            yield Static("Enter / y Continue · Esc Cancel", id="library-more-help", markup=False)
+            yield Static("Enter / y Continue · Esc Cancel", id="menu-help", markup=False)
 
     def on_key(self, event: Key) -> None:
         if event.key in {"enter", "y"}:
@@ -1149,7 +959,7 @@ class LibraryScreen(HubScreen):
             with Container(classes="library-panel", id="library-tracks-panel"):
                 yield Static("Tracks · loading", classes="panel-title", id="library-tracks-title")
                 with VerticalScroll(id="library-tracks-scroll"):
-                    yield Static("Loading tracks…", id="library-tracks", markup=False)
+                    yield RowList("Loading tracks…", id="library-tracks")
             with Container(classes="library-panel", id="library-details-panel"):
                 yield Static("Track details", classes="panel-title")
                 with VerticalScroll(id="library-details-scroll"):
@@ -1182,7 +992,7 @@ class LibraryScreen(HubScreen):
             self._set_status("Library Sync is running; the view will update when it finishes.")
             return
         if self.snapshot is None:
-            self.query_one("#library-tracks", Static).update("Loading tracks…")
+            self.query_one("#library-tracks", RowList).show_message("Loading tracks…")
             self.query_one("#library-details", Static).update("Waiting for library data…")
         self.preview = None
         self.query_one("#library-preview", Static).update("Sync Library updates the catalogue view without changing audio or lyrics.")
@@ -1222,7 +1032,12 @@ class LibraryScreen(HubScreen):
         self._set_status(result.summary, error=bool(result.error or result.failed))
 
     def _open_more(self) -> None:
-        self.app.push_screen(LibraryMoreDialog(), self._more_selected)
+        menu = MenuDialog(
+            "More / Advanced",
+            _MORE_OPTIONS,
+            note="Choose an occasional or recovery tool. These do not run automatically.",
+        )
+        self.app.push_screen(menu, self._more_selected)
 
     def _more_selected(self, key: str | None) -> None:
         if key is None:
@@ -1383,7 +1198,7 @@ class LibraryScreen(HubScreen):
             if self.snapshot is None:
                 self.filtered_tracks = ()
                 self.query_one("#library-tracks-title", Static).update("Tracks · unavailable")
-                self.query_one("#library-tracks", Static).update("Unable to load local tracks.")
+                self.query_one("#library-tracks", RowList).show_message("Unable to load local tracks.")
                 self.query_one("#library-details", Static).update("Track details are unavailable.")
             return
 
@@ -1593,18 +1408,16 @@ class LibraryScreen(HubScreen):
         )
         if not self.filtered_tracks:
             message = "No tracks match the local search or filter." if self.snapshot and self.snapshot.tracks else "No supported audio tracks found."
-            self.query_one("#library-tracks", Static).update(message)
+            self.query_one("#library-tracks", RowList).show_message(message)
             return
-        lines = []
-        for index, track in enumerate(self.filtered_tracks):
-            marker = ">" if index == self.selected_index else " "
-            attention = _attention(track)
-            lines.append(
-                f"{marker}{attention} {track.title[:30]:30} · {_match_label(track):9} · "
-                f"{_lyric_label(track.lyric_status):13} · LRC {_lrc_label(track.lrc_status)}"
-            )
-        self.query_one("#library-tracks", Static).update(
-            Text("\n".join(lines), no_wrap=True, overflow="ellipsis")
+        self.query_one("#library-tracks", RowList).show(len(self.filtered_tracks), self._track_row)
+
+    def _track_row(self, index: int) -> str:
+        track = self.filtered_tracks[index]
+        marker = ">" if index == self.selected_index else " "
+        return (
+            f"{marker}{_attention(track)} {track.title[:30]:30} · {_match_label(track):9} · "
+            f"{_lyric_label(track.lyric_status):13} · LRC {_lrc_label(track.lrc_status)}"
         )
 
     def _render_details(self) -> None:
@@ -1862,8 +1675,9 @@ class LibraryScreen(HubScreen):
     def _select_track(self, index: int) -> None:
         if not self.filtered_tracks:
             return
+        previous = self.selected_index
         self.selected_index = max(0, min(len(self.filtered_tracks) - 1, index))
-        self._render_tracks()
+        self.query_one("#library-tracks", RowList).redraw(previous, self.selected_index)
         self._render_details()
         self._update_position()
         self.call_after_refresh(self._scroll_selection_into_view)
