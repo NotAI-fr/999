@@ -56,9 +56,10 @@ just because you added a song to the queue.
 These are real captures of the app. The songs, lyrics and counts in them are
 made up.
 
-**Browse:** search by title, alternate title or lyric, then mark songs to add.
+**Browse:** search by title, alternate title or lyric, listen to a song, then mark songs to
+add.
 
-![Browse with a title search, two marked songs and the details panel](docs/assets/screenshots/browse.png)
+![Browse with a title search, two marked songs, the details panel and a song playing in the player bar](docs/assets/screenshots/browse.png)
 
 **Downloads:** review the queue, then start it when you are ready.
 
