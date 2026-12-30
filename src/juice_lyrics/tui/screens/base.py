@@ -71,7 +71,7 @@ class HubScreen(Screen[None]):
         preview = getattr(self.app, "preview", None)
         if preview is not None and self.is_mounted:
             for bar in self.query(PlayerBar):
-                bar.show(preview.snapshot)
+                bar.show(preview.snapshot, queued=self.app.playing_song_queued)
 
     def on_screen_resume(self, event: ScreenResume) -> None:
         self.show_player()

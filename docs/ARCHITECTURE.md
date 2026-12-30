@@ -244,10 +244,14 @@ socket pair and quits when that closes, so nothing keeps playing after 999 is
 killed. The user's own mpv configuration is ignored and never changed.
 
 `services/preview.py` holds the rules for listening to a catalogue song before
-acquiring it. Neither module may import Textual: other front ends reuse them.
+acquiring it, including the previous and next song. Neither may import Textual: other front ends reuse them.
 Status arrives on a background thread, so a front end hands it over to its own
 thread. Previews only stream. They never touch the library, the download queue
 or the disk.
+
+`lyrics/timeline.py` finds the line being sung, from the same lines that 999
+would save as `.lrc`. `services/queue_additions.py` adds a song to Downloads,
+including the fallback to its session edit, for Browse and the player alike.
 
 The app owns one `PreviewPlayer`. Every section has a `tui/player_bar.py` bar
 that only draws its current state.

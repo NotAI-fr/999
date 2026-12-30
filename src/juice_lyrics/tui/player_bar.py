@@ -11,7 +11,7 @@ from textual.message import Message
 from textual.widgets import Static
 
 from ..playback import PlaybackState
-from ..services.preview import PreviewSnapshot
+from ..services.preview import LyricsState, PreviewSnapshot
 
 _NARROW = 90
 _ICONS = {
@@ -47,13 +47,19 @@ def _message(snapshot: PreviewSnapshot) -> tuple[str, str]:
     if playback.state is PlaybackState.BUFFERING:
         return "Waiting for the site…", "dim"
     if playback.state is PlaybackState.ENDED:
-        return "Finished. P plays it again", "dim"
+        return "Finished. P plays it again, > plays the next result", "dim"
     if playback.state is PlaybackState.FAILED:
         return f"{playback.error or 'Could not play this song.'} P tries again", "red"
-    return "Streaming from the site, nothing is saved", "dim"
+    if snapshot.lyrics is LyricsState.LOADING:
+        return "Loading lyrics…", "dim"
+    if snapshot.lyrics is LyricsState.FAILED:
+        return "The lyrics could not be loaded", "dim"
+    if snapshot.lyrics is LyricsState.NONE:
+        return "No timed lyrics for this song", "dim"
+    return f"♪ {snapshot.line or '…'}", ""
 
 
-def draw_bar(snapshot: PreviewSnapshot, width: int) -> BarLayout:
+def draw_bar(snapshot: PreviewSnapshot, width: int, *, queued: bool = False) -> BarLayout:
     track, playback = snapshot.track, snapshot.playback
     text = Text(no_wrap=True, overflow="crop")
     if track is None or width < 20:
@@ -86,6 +92,9 @@ def draw_bar(snapshot: PreviewSnapshot, width: int) -> BarLayout:
     pausable = playback.state in {PlaybackState.PLAYING, PlaybackState.BUFFERING, PlaybackState.LOADING}
     labels = (
         ("P" if narrow else "P Pause" if pausable else "P Play", "toggle"),
+        ("<" if narrow else "< Prev", "previous"),
+        (">" if narrow else "> Next", "next"),
+        (("✓" if queued else "+") if narrow else "+ Queued" if queued else "+ Queue", "queue"),
         ("X" if narrow else "X Close", "stop"),
     )
     buttons_width = sum(len(label) + 2 for label, _ in labels) + len(labels) - 1
@@ -128,10 +137,12 @@ class PlayerBar(Static):
         super().__init__("", id="player-bar", markup=False)
         self.display = False
         self._snapshot = PreviewSnapshot()
+        self._queued = False
         self._layout_parts: BarLayout | None = None
 
-    def show(self, snapshot: PreviewSnapshot) -> None:
+    def show(self, snapshot: PreviewSnapshot, *, queued: bool = False) -> None:
         self._snapshot = snapshot
+        self._queued = queued
         self.display = snapshot.track is not None
         self._draw()
 
@@ -142,7 +153,7 @@ class PlayerBar(Static):
         width = self.content_size.width
         if self._snapshot.track is None or not width:
             return
-        layout = draw_bar(self._snapshot, width)
+        layout = draw_bar(self._snapshot, width, queued=self._queued)
         # The position changes many times a second, the picture far less often.
         if self._layout_parts is None or layout.text != self._layout_parts.text:
             self.update(layout.text)

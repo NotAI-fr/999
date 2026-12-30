@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from textual import work
 from textual.app import App
 from textual.binding import Binding
 from textual.message import Message
@@ -47,7 +48,8 @@ from ..services.library_identity import IdentityBackfillResult, backfill_catalog
 from ..services.library_index_sync import LibraryIndexSyncResult, sync_library_index
 from ..services.lyrics_search import LyricsSearchIndex, build_lyrics_search_index
 from ..services.session_media import plan_session_queue_additions, session_media_for_result
-from ..services.preview import PreviewPlayer, PreviewSnapshot, PreviewTrack
+from ..services.preview import PreviewPlayer, PreviewSnapshot, PreviewTrack, load_timeline
+from ..services.queue_additions import QueueResult, queue_song, was_added
 from ..services.missing_library import MissingLibraryReport, get_missing_library
 from ..services.manual_identity import (
     ManualIdentityResult,
@@ -108,6 +110,16 @@ def _default_preview_player() -> AudioPlayer:
     return MpvPlayer()
 
 
+class PreviewQueued(Message):
+    """The song that was playing went to Downloads, or could not."""
+
+    def __init__(self, track: PreviewTrack, result: QueueResult | None, error: str | None = None) -> None:
+        self.track = track
+        self.result = result
+        self.error = error
+        super().__init__()
+
+
 class PreviewChanged(Message):
     """The preview player has news. Sent from its background thread."""
 
@@ -133,6 +145,9 @@ class JuiceLyricsApp(App[None]):
         Binding("P", "player('toggle')", "Pause or resume", show=False),
         Binding("left_square_bracket", "player('back')", "Back", show=False),
         Binding("right_square_bracket", "player('forward')", "Forward", show=False),
+        Binding("less_than_sign", "player('previous')", "Previous song", show=False),
+        Binding("greater_than_sign", "player('next')", "Next song", show=False),
+        Binding("plus", "player('queue')", "Add the playing song to Downloads", show=False),
         Binding("X", "player('stop')", "Close the player", show=False),
     ]
 
@@ -1173,7 +1188,15 @@ class JuiceLyricsApp(App[None]):
         self.catalogue_stats_provider = catalogue_stats_provider
         self.cover_art_provider = cover_art_provider
         self._quit_after_download = False
-        self.preview = PreviewPlayer(self._preview_news, player_factory=preview_player_factory)
+        self.preview = PreviewPlayer(
+            self._preview_news,
+            player_factory=preview_player_factory,
+            lyrics_loader=lambda track: load_timeline(
+                self.settings, track, details_provider=self.catalogue_details_provider
+            ),
+        )
+        self._queued_track: PreviewTrack | None = None
+        self._queueing_track: PreviewTrack | None = None
         self._preview_news_waiting = False
         self._preview_track: PreviewTrack | None = None
 
@@ -1315,6 +1338,57 @@ class JuiceLyricsApp(App[None]):
             self.preview.seek_by(-_SEEK_SECONDS)
         elif command == "forward":
             self.preview.seek_by(_SEEK_SECONDS)
+        elif command == "next":
+            if not self.preview.next() and self.preview.snapshot.track is not None:
+                self.notify("No next song on this page of results.")
+        elif command == "previous":
+            if not self.preview.previous() and self.preview.snapshot.track is not None:
+                self.notify("No previous song on this page of results.")
+        elif command == "queue":
+            self._queue_playing_song()
+
+    def _queue_playing_song(self) -> None:
+        track = self.preview.snapshot.track
+        if track is None or track.result is None or self._queueing_track is not None:
+            return
+        self._queueing_track = track
+        self._add_playing_song(track)
+
+    @work(thread=True, group="preview-queue", exit_on_error=False)
+    def _add_playing_song(self, track: PreviewTrack) -> None:
+        try:
+            result = queue_song(
+                self.settings,
+                track.result,
+                media_planner=self.queue_plan_provider,
+                session_planner=self.session_plan_provider,
+                adder=self.queue_add_provider,
+            )
+            self.post_message(PreviewQueued(track, result))
+        except Exception as exc:
+            self.post_message(PreviewQueued(track, None, str(exc) or type(exc).__name__))
+
+    def on_preview_queued(self, event: PreviewQueued) -> None:
+        self._queueing_track = None
+        if event.result is None:
+            self.notify(f"Could not add {event.track.title}: {event.error}", severity="error")
+            return
+        if was_added(event.result):
+            self._queued_track = event.track
+            self.invalidate_download_queue()
+            self.notify(f"{event.track.title} added to Downloads. It has not started.")
+        else:
+            self.notify(f"{event.track.title}: {event.result.message}", severity="warning")
+        self._show_player()
+
+    @property
+    def playing_song_queued(self) -> bool:
+        return self._queued_track is not None and self._queued_track == self.preview.snapshot.track
+
+    def _show_player(self) -> None:
+        for screen in self.screen_stack:
+            if isinstance(screen, HubScreen):
+                screen.show_player()
 
     def on_player_bar_pressed(self, event: PlayerBar.Pressed) -> None:
         self.action_player(event.action)
@@ -1333,9 +1407,7 @@ class JuiceLyricsApp(App[None]):
         self._preview_news_waiting = False
         track = self.preview.snapshot.track
         changed, self._preview_track = track != self._preview_track, track
-        for screen in self.screen_stack:
-            if isinstance(screen, HubScreen):
-                screen.show_player()
+        self._show_player()
         if changed:
             browse = self.get_screen("browse")
             if isinstance(browse, BrowseScreen):

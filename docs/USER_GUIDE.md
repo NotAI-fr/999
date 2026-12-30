@@ -32,8 +32,12 @@ your image viewer.
 Press `l` in Browse to listen to the selected song before acquiring it, and `l`
 again to pause. A small player stays at the bottom while you keep browsing:
 `P` pauses or resumes in any section, `[` and `]` skip 5 seconds, and `X` closes
-it. You can also click its time line and buttons. The song is streamed, so
-nothing is saved. This needs `mpv` from your system's packages.
+it. `<` and `>` play the previous or next song on the page of results the song
+came from, and `+` adds the playing song to Downloads. The player shows the
+current line of the site's timed lyrics, so you can check them first. A song
+without main audio plays its session edit. You can also click the time line and
+the buttons. The song is streamed, so nothing is saved. This needs `mpv` from
+your system's packages.
 Browse uses `Space` to mark songs and `a` to add the current or marked songs
 directly to Downloads; adding does not start a download. In Downloads, `d`
 downloads one selected song, `t` retries a failed song, and `A` starts the
@@ -370,7 +374,7 @@ published version, remove the current copy and add the version's tag:
 
 ```bash
 pipx uninstall 999
-pipx install "git+https://github.com/NotAI-fr/999.git@v2.0.0b4"
+pipx install "git+https://github.com/NotAI-fr/999.git@v2.0.0b5"
 ```
 
 `v2.0.0b3` and older were named `juice-wrld-lyrics`, so remove them with

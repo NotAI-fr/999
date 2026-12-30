@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import replace
+import threading
+from types import SimpleNamespace
 
 import pytest
 
@@ -10,6 +12,10 @@ from juice_lyrics.playback import PlaybackState, PlaybackStatus, PlayerUnavailab
 from juice_lyrics.services.catalogue import (
     CatalogueFilterMetadata, CataloguePage, CatalogueSearchResult, LyricAvailability,
 )
+from juice_lyrics.services.download_queue import (
+    QueueBatchAddItem, QueueBatchAddItemStatus, QueueBatchAddPlan, QueueBatchAddResult, QueueBatchAddStatus,
+)
+from juice_lyrics.services.session_media import SessionAsset, SessionAssetKind, SongSessionMedia
 from juice_lyrics.services.preview import PreviewSnapshot, PreviewTrack
 from juice_lyrics.tui import JuiceLyricsApp
 from juice_lyrics.tui.player_bar import PlayerBar, draw_bar
@@ -58,7 +64,7 @@ def _result(index: int, title: str, path: str | None = "a") -> CatalogueSearchRe
     )
 
 
-def _app(tmp_path, player_factory) -> JuiceLyricsApp:
+def _app(tmp_path, player_factory, **providers) -> JuiceLyricsApp:
     results = (_result(1, "Neon Rain"), _result(2, "Broken Neon"), _result(3, "Lost", None))
     return JuiceLyricsApp(
         Settings(music_dir=tmp_path / "music"),
@@ -66,6 +72,11 @@ def _app(tmp_path, player_factory) -> JuiceLyricsApp:
         catalogue_filters_provider=lambda *a, **k: CatalogueFilterMetadata((), ()),
         catalogue_stats_provider=None,
         preview_player_factory=player_factory,
+        **{
+            "catalogue_details_provider": lambda settings, song_id: None,
+            "session_media_provider": lambda settings, result: SongSessionMedia(),
+            **providers,
+        },
     )
 
 
@@ -80,16 +91,24 @@ async def _search(pilot) -> None:
     raise AssertionError("no results")
 
 
+async def _until(pilot, ready) -> None:
+    for _ in range(150):
+        if ready():
+            return
+        await pilot.pause(0.02)
+    raise AssertionError("nothing happened")
+
+
 def _plain(widget) -> str:
     content = getattr(widget, "content", None)
     return str(content if content is not None else widget.renderable)
 
 
-def _run(tmp_path, scenario, *, size=(120, 34), player_factory=None):
+def _run(tmp_path, scenario, *, size=(120, 34), player_factory=None, **providers):
     fake = FakePlayer()
 
     async def main():
-        app = _app(tmp_path, player_factory or (lambda: fake))
+        app = _app(tmp_path, player_factory or (lambda: fake), **providers)
         async with app.run_test(size=size) as pilot:
             await _search(pilot)
             await scenario(app, pilot, fake)
@@ -166,7 +185,7 @@ def test_bar_can_be_clicked(tmp_path):
         for button_start, _, _ in layout.buttons:
             await pilot.click(PlayerBar, offset=(left + button_start + 1, first_line + 1))
         await pilot.pause()
-        assert [call[0] for call in fake.calls] == ["seek", "pause", "stop"]
+        assert [call[0] for call in fake.calls] == ["seek", "pause", "play", "stop"]
         assert fake.calls[0][1] == pytest.approx(100, abs=3)
 
     _run(tmp_path, scenario)
@@ -180,6 +199,7 @@ def test_songs_without_audio_and_missing_mpv_explain_themselves(tmp_path):
         await pilot.press("l")
         assert "needs mpv" in _plain(app.screen.query_one("#browse-status"))
         await pilot.press("end", "l")
+        await _until(pilot, lambda: "no audio" in _plain(app.screen.query_one("#browse-status")))
         assert "no audio" in _plain(app.screen.query_one("#browse-status"))
         assert not app.screen.query_one(PlayerBar).display
 
@@ -193,7 +213,7 @@ def test_small_terminal_keeps_results_and_bar_visible(tmp_path):
         assert app.screen.query_one("#browse-results-scroll").size.height >= 3
         bar = app.screen.query_one(PlayerBar)
         assert bar.region.bottom <= 24 and bar.size.height == 2
-        assert "[P] [X]" in _plain(bar)
+        assert "[P] [<] [>] [+] [X]" in _plain(bar)
 
     _run(tmp_path, scenario, size=(80, 24))
 
@@ -207,3 +227,92 @@ def test_both_lines_always_fill_the_width_exactly(state, width, title):
     first, second = layout.text.split("\n")
     assert (first.cell_len, second.cell_len) == (width, width)
     assert layout.buttons[-1][1] == width
+
+
+def test_bar_shows_the_current_lyric_line(tmp_path):
+    def details(settings, song_id):
+        return SimpleNamespace(synced_lyrics="[00:05.00]First line\n[00:10.00]Second line")
+
+    async def scenario(app, pilot, fake):
+        await pilot.press("l")
+        fake.set(state=PlaybackState.PLAYING, position=6.0, duration=200.0)
+        bar = app.screen.query_one(PlayerBar)
+        await _until(pilot, lambda: "♪ First line" in _plain(bar))
+        fake.set(position=11.0)
+        await _until(pilot, lambda: "♪ Second line" in _plain(bar))
+        await pilot.press("greater_than_sign")
+        assert "Second line" not in _plain(bar)
+
+    _run(tmp_path, scenario, catalogue_details_provider=details)
+
+
+def test_next_and_previous_follow_the_results(tmp_path):
+    async def scenario(app, pilot, fake):
+        await pilot.press("l", "greater_than_sign", "greater_than_sign", "less_than_sign", "less_than_sign")
+        await pilot.pause()
+        # The third song has no audio, so there is nothing after the second.
+        assert [call[1] for call in fake.calls] == ["Neon Rain", "Broken Neon", "Neon Rain"]
+        assert app.screen.selected_index == 0
+
+    _run(tmp_path, scenario)
+
+
+@pytest.mark.parametrize("already", [False, True])
+def test_plus_queues_the_playing_song_and_not_the_selected_one(tmp_path, already):
+    added = []
+
+    def plan(settings, selections):
+        item = QueueBatchAddItem(selections[0].song_id, selections[0].title, QueueBatchAddItemStatus.ELIGIBLE, "ok")
+        if already:
+            return QueueBatchAddResult(QueueBatchAddStatus.NOTHING_TO_ADD, "Already in Downloads.")
+        return QueueBatchAddResult(QueueBatchAddStatus.READY, "Ready", plan=QueueBatchAddPlan((item,)))
+
+    def add(plan):
+        added.extend(item.title for item in plan.items)
+        return QueueBatchAddResult(QueueBatchAddStatus.ADDED, "Added", plan=plan, added_count=1)
+
+    async def scenario(app, pilot, fake):
+        await pilot.press("l", "down", "3", "plus")
+        bar = app.screen.query_one(PlayerBar)
+        await _until(pilot, lambda: app._queueing_track is None)
+        await pilot.pause()
+        assert ("[+ Queued]" in _plain(bar)) is not already
+        assert added == ([] if already else ["Neon Rain"])
+        await pilot.press("greater_than_sign")
+        await pilot.pause()
+        assert "[+ Queue]" in _plain(bar)
+
+    _run(tmp_path, scenario, queue_plan_provider=plan, queue_add_provider=add)
+
+
+def test_song_without_main_audio_plays_its_session_edit(tmp_path):
+    edit = SessionAsset(SessionAssetKind.EDIT, "Lost.mp3", "Session Edits/Lost.mp3", 1, None)
+
+    async def scenario(app, pilot, fake):
+        await pilot.press("end", "l")
+        await _until(pilot, lambda: fake.calls)
+        assert fake.calls == [("play", "Lost (session edit)")]
+        fake.set(state=PlaybackState.PLAYING)
+        await pilot.press("l")
+        assert fake.calls[-1] == ("pause",)
+        await pilot.press("less_than_sign")
+        assert fake.calls[-1] == ("play", "Broken Neon")
+
+    _run(tmp_path, scenario, session_media_provider=lambda settings, result: SongSessionMedia(edits=(edit,)))
+
+
+def test_choosing_another_song_cancels_a_session_edit_lookup(tmp_path):
+    release = threading.Event()
+    edit = SessionAsset(SessionAssetKind.EDIT, "Lost.mp3", "Session Edits/Lost.mp3", 1, None)
+
+    def slow(settings, result):
+        release.wait(5)
+        return SongSessionMedia(edits=(edit,))
+
+    async def scenario(app, pilot, fake):
+        await pilot.press("end", "l", "home", "l")
+        release.set()
+        await pilot.pause(0.2)
+        assert fake.calls == [("play", "Neon Rain")]
+
+    _run(tmp_path, scenario, session_media_provider=slow)

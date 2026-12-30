@@ -4,13 +4,16 @@ from dataclasses import replace
 from pathlib import Path
 import subprocess
 import sys
+import threading
+import time
 
 import pytest
 
 from juice_lyrics.config.settings import Settings
 from juice_lyrics.playback import PlaybackState, PlaybackStatus, PlayerUnavailable
 from juice_lyrics.services.catalogue import CatalogueSearchResult, LyricAvailability
-from juice_lyrics.services.preview import PreviewPlayer, PreviewTrack, preview_track
+from juice_lyrics.lyrics.timeline import LyricTimeline, site_timeline
+from juice_lyrics.services.preview import LyricsState, PreviewPlayer, PreviewTrack, preview_track
 
 TRACK = PreviewTrack(7, "Neon Rain", "JW3", "https://example.com/a.mp3", 214.0)
 
@@ -146,3 +149,81 @@ def test_shared_player_code_does_not_load_textual():
     source = str(Path(__file__).resolve().parents[1] / "src")
     code = "import sys, juice_lyrics.services.preview; sys.exit('textual' in sys.modules)"
     assert subprocess.run([sys.executable, "-c", code], env={"PYTHONPATH": source}).returncode == 0
+
+
+def _wait(ready) -> None:
+    end = time.monotonic() + 3
+    while not ready():
+        assert time.monotonic() < end, "nothing happened"
+        time.sleep(0.005)
+
+
+@pytest.mark.parametrize(
+    ("seconds", "line"), [(0, None), (4.99, None), (5, "First"), (9.9, "First"), (10, "Second"), (500, "Second")]
+)
+def test_timeline_finds_the_line_being_sung(seconds, line):
+    assert site_timeline("[00:05.00]First\n[00:10.00]Second").line_at(seconds) == line
+
+
+@pytest.mark.parametrize("mode", ["line", "word"])
+def test_timeline_never_shows_word_stamps(mode):
+    timeline = site_timeline("[00:01.62] <0:01.62>Hello <0:01.86>there", mode)
+    assert "<" not in timeline.line_at(60) and "Hello" in timeline.line_at(60)
+
+
+@pytest.mark.parametrize("raw", [None, "", "No stamps at all"])
+def test_timeline_without_timed_lyrics_is_empty(raw):
+    assert site_timeline(raw).line_at(10) is None
+
+
+def _with_lyrics(loader):
+    fake = FakePlayer()
+    return PreviewPlayer(player_factory=lambda: fake, lyrics_loader=loader, lyrics_delay=0), fake
+
+
+def test_lyrics_failure_leaves_the_song_playing():
+    def broken(track):
+        raise OSError("offline")
+
+    player, fake = _with_lyrics(broken)
+    player.play(TRACK)
+    fake.set(state=PlaybackState.PLAYING)
+    _wait(lambda: player.snapshot.lyrics is LyricsState.FAILED)
+    assert player.snapshot.playback.state is PlaybackState.PLAYING
+
+
+def test_late_lyrics_of_an_earlier_song_are_dropped():
+    release, finished = threading.Event(), threading.Event()
+
+    def loader(track):
+        if track is TRACK:
+            release.wait(3)
+            finished.set()
+            return LyricTimeline((("Old", 0),))
+        return LyricTimeline((("New", 0),))
+
+    entered = threading.Event()
+    player, _ = _with_lyrics(lambda track: (entered.set(), loader(track))[1])
+    player.play(TRACK)
+    assert entered.wait(3)
+    player.play(replace(TRACK, song_id=8))
+    _wait(lambda: player.snapshot.line == "New")
+    release.set()
+    assert finished.wait(3)
+    time.sleep(0.05)
+    assert player.snapshot.line == "New"
+
+
+def test_playing_a_finished_song_again_keeps_its_lyrics_and_neighbours():
+    loads = []
+    player, fake = _with_lyrics(lambda track: (loads.append(track), LyricTimeline((("Line", 0),)))[1])
+    following = replace(TRACK, song_id=8, title="Next")
+    player.play(TRACK, after=[following])
+    _wait(lambda: player.snapshot.line == "Line")
+    fake.set(state=PlaybackState.ENDED)
+    player.toggle()
+    assert player.snapshot.line == "Line" and loads == [TRACK]
+    assert player.next() and player.snapshot.track == following
+    assert not player.next()
+    assert player.previous() and player.snapshot.track == TRACK
+    assert not player.previous()

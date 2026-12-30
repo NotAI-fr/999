@@ -78,6 +78,7 @@ Press `1` to `5` to switch sections and `?` for every key.
 
 | I want to | Do this |
 | --- | --- |
+| Listen to a song before downloading it | Browse → select the song → `l` (needs `mpv`, see below) |
 | Download songs | `2` Browse → `/` search → `Space` to mark → `a` to add → `4` Downloads → `A` to start |
 | Get a session edit or session files | Browse → select the song → `s` or `S` |
 | Pick up songs I added or changed myself | `3` Library → `r` |
@@ -86,6 +87,10 @@ Press `1` to `5` to switch sections and `?` for every key.
 | Fix a wrong or unknown match | Library → select the song → `c` |
 | See which songs I am missing | Library → `x` → `g` |
 | Restore a backup | Library → `x` → `b` |
+
+Listening is optional and uses [mpv](https://mpv.io), a small media player from
+your system's packages: `sudo pacman -S mpv`, `sudo apt install mpv` or
+`sudo dnf install mpv`. Everything else works without it.
 
 The same work can be done from the command line:
 

@@ -6,12 +6,19 @@ published.
 
 ## [Unreleased]
 
+## [2.0.0b5] - 2026-12-30
+
 ### Added
 
 - Listen to a song before acquiring it: `l` in Browse streams it in a small
   player that stays at the bottom of every section. `P` pauses, `[` and `]`
   skip 5 seconds, `X` closes it, and the time line can be clicked. Nothing is
   saved. This needs `mpv`; without it the rest of 999 works as before.
+- The player shows the current line of the site's timed lyrics, so you can check
+  the sync first. `<` and `>` play the previous or next result, and `+` adds the
+  playing song to Downloads. A song without main audio plays its session edit.
+- Known limit: the player was tested with the real site, but not yet by anyone
+  with the sound on.
 
 ### Fixed
 
@@ -254,6 +261,7 @@ This is the first beta release of the redesigned `999` product.
 
 [2.0.0b2]: https://github.com/NotAI-fr/999/releases/tag/v2.0.0b2
 [2.0.0b1]: https://github.com/NotAI-fr/999/releases/tag/v2.0.0b1
+[2.0.0b5]: https://github.com/NotAI-fr/999/releases/tag/v2.0.0b5
 [2.0.0b4]: https://github.com/NotAI-fr/999/releases/tag/v2.0.0b4
 [2.0.0b3]: https://github.com/NotAI-fr/999/releases/tag/v2.0.0b3
 [1.4.0]: https://github.com/NotAI-fr/999/releases/tag/v1.4.0-backend-complete
