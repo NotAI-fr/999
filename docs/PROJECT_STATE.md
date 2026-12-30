@@ -26,25 +26,20 @@ acquired, in a player bar that every section shows. It needs the optional `mpv`.
 As of 2.0.0b5 it was tested against the real site without sound only; nobody had
 listened to it yet.
 
-Library is for the songs already on disk:
-
-```text
-/  Search songs
-f  Search Lyrics
-n  Lyric Updates
-r  Refresh Library
-c  Change Match
-Enter  Open Song
-?  Help
-```
+Library is for the songs already on disk. Its lists are tabs (`Tab`): All, New
+lyrics, No lyrics, Without timing, Not recognised and Problems. Empty ones are
+hidden, except the first two. `/` searches titles and lyrics together, `y` opens
+the lyrics, `u` updates in New lyrics, `r` refreshes, `Enter` opens the song menu and
+`m` has the rest (find lyrics, songs you don't have, check files, backups, rmpc).
 
 Harmless actions run immediately. High-impact ones use a cancel-first
 confirmation: `y` runs, `n`/Escape cancels, and initial Enter cancels.
 
 ## Search Lyrics
 
-`f` searches lyrics already on disk, offline. It matches words and phrases after
-ignoring case, spacing and punctuation; it is deliberately not fuzzy. The
+The search field of Library also searches lyrics already on disk, offline, from three
+letters. It matches words and phrases after ignoring case, spacing and punctuation;
+it is deliberately not fuzzy. The
 `lyrics-search-index-v1.json` cache can be deleted at any time and rebuilds
 itself, re-reading only new or changed songs. There is no CLI command for it.
 
@@ -88,7 +83,7 @@ real errors.
 
 ## Missing Library
 
-`g` opens **Missing Library** from the current Library snapshot. Catalogue
+`m` → **Find songs you don't have** opens this from the current Library snapshot. Catalogue
 pages load in a background worker through the existing TTL cache and pagination
 service. Ownership is determined only by exact confirmed `song_id` values,
 including valid manual locks; titles are never used as ownership evidence.
@@ -96,8 +91,8 @@ Duplicate titles and released, live, remix, session, demo, extended, TV mix,
 and numbered-version records therefore remain distinct.
 
 The view separately reports confirmed missing recordings, local Unknown tracks,
-and catalogue coverage. A page/network failure produces **Partial** or
-**Unavailable** coverage rather than a falsely complete list. `/` filters the
+and catalogue coverage. After a page or network failure the window says that only a
+part could be read, rather than showing a falsely complete list. `/` filters the
 already-loaded records without rescanning or another API search. `a` sends the
 selected exact recording through the existing queue planner and durable queue;
 its download then starts, like in Browse. Opening/filtering the view does not modify audio,
@@ -105,7 +100,7 @@ state, lyrics, sidecars, backups, or rmpc configuration.
 
 ## Lyric Updates
 
-`n` in Library (also in More, and shown in the Library footer) and
+The New lyrics list in Library, which asks the site when it is opened, and
 `999 lyrics-updates` compare library tracks against fresh catalogue
 `lyrics`/`synced_lyrics` (`services/lyrics_updates.py`). The comparison is
 against what 999 would write today: managed SYLT/USLT for MP3, the plain lyric
@@ -201,7 +196,7 @@ to reduce the Unknown count.
 
 ## Manual catalogue identity
 
-`c` opens **Match manually**. A saved choice adds `identity_source = "manual"`
+`c` in the Enter menu of Library asks which song a file is. A saved choice adds `identity_source = "manual"`
 and `identity_locked = true` to the song's state entry. It survives restart,
 Sync and refresh, and lyric updates use exactly that catalogue ID. The lock is
 tied to the file's contents, so changed or replaced audio does not inherit it.
@@ -289,7 +284,6 @@ The owner chose a redesign of the terminal screens on 2026-12-30 (softly tinted
 blocks, about ten keys, `a` starting a download at once). It lands in five pull
 requests, and the app keeps working after each: (1) the download runner and
 shared screen parts, (2) Browse and the player, (3) Downloads, (4) Library and
-new lyrics, (5) Home and Settings. (1), (2) and (3)
-are done. Song info belongs in the Enter menu of every list, and colours
+new lyrics, (5) Home and Settings. (1) to (4) are done. Song info belongs in the Enter menu of every list, and colours
 follow the terminal (owner's request, 2026-12-30). Moving in a
 list should stay under 16 ms per key press at any library size.

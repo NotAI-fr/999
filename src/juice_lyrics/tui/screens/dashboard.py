@@ -25,7 +25,7 @@ _LOGO = (
 )
 _ACTIONS = (
     ("2", "Browse", "search titles, alternate titles or lyrics"),
-    ("3", "Library", "your songs, lyrics and maintenance"),
+    ("3", "Library", "your songs and their lyrics"),
     ("4", "Downloads", "queue and run acquisitions"),
 )
 _BAR_WIDTH = 12

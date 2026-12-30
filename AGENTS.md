@@ -90,9 +90,9 @@ installation by replacing the user's real pipx environment.
 For release preparation, follow `docs/BETA_RELEASE_CHECKLIST.md`. Do not merge
 to `main`, create a tag/release, or publish a package without explicit approval.
 
-Normal Library use is `999` → Library. Use `/` to search songs, `f` to search
-lyrics, `r` to refresh, Enter to open Song
-Details, and `?` for Help. Common safe routine work should be automatic/simple;
+Normal Library use is `999` → Library. Use `/` to search songs and
+lyrics, `Tab` for the next list, `r` to refresh, Enter for the song menu,
+`m` for more, and `?` for Help. Common safe routine work should be automatic/simple;
 ambiguous or destructive work requires an explicit user decision.
 The Library was deliberately slimmed down in December 2026: guided
 Maintenance, Issues, Duplicates, Metadata Repair, catalogue identity rebuild

@@ -48,9 +48,14 @@ from ..services.download_queue import (
 )
 from ..services.download_runner import DownloadFinished, DownloadRunner
 from ..services.library_status import LibrarySnapshot, LibraryStatus, get_library_snapshot, get_library_status
-from ..services.library_identity import IdentityBackfillResult, backfill_catalogue_identities
 from ..services.library_index_sync import LibraryIndexSyncResult, sync_library_index
 from ..services.lyrics_search import LyricsSearchIndex, build_lyrics_search_index
+from ..services.lyrics_updates import (
+    LyricsApplyResult,
+    LyricsUpdateReport,
+    apply_lyrics_updates,
+    check_lyrics_updates,
+)
 from ..services.session_media import plan_session_queue_additions, session_media_for_result
 from ..services.preview import PreviewPlayer, PreviewSnapshot, PreviewTrack, load_timeline
 from ..services.queue_additions import QueueResult, queue_song, was_added
@@ -74,10 +79,8 @@ from .screens.base import HubScreen, NavigationItem
 from .screens.browse import BrowseScreen
 from .screens.dashboard import DashboardScreen
 from .screens.downloads import DownloadsScreen
-from .screens.library import (
-    LibraryScreen,
-    MissingLibraryDialog,
-)
+from .screens.library import LibraryScreen
+from .screens.library_dialogs import MissingLibraryDialog
 from .screens.settings import SettingsScreen
 from .help import HelpScreen
 
@@ -92,7 +95,6 @@ CatalogueSearchProvider = Callable[..., CataloguePage]
 CatalogueDetailsProvider = Callable[..., SongDetails | None]
 CatalogueFiltersProvider = Callable[..., CatalogueFilterMetadata]
 LibrarySnapshotProvider = Callable[[Any], LibrarySnapshot]
-LibraryIdentityProvider = Callable[..., IdentityBackfillResult]
 LibraryIndexSyncProvider = Callable[..., LibraryIndexSyncResult]
 LyricsSearchProvider = Callable[..., LyricsSearchIndex]
 ManualIdentityProvider = Callable[..., ManualIdentityResult]
@@ -202,8 +204,9 @@ class JuiceLyricsApp(App[None]):
         library_snapshot_provider: LibrarySnapshotProvider = get_library_snapshot,
         library_index_sync_provider: LibraryIndexSyncProvider = sync_library_index,
         lyrics_search_provider: LyricsSearchProvider = build_lyrics_search_index,
-        library_identity_provider: LibraryIdentityProvider = backfill_catalogue_identities,
         manual_identity_provider: ManualIdentityProvider = set_manual_identity,
+        lyrics_check_provider: Callable[..., LyricsUpdateReport] = check_lyrics_updates,
+        lyrics_apply_provider: Callable[..., LyricsApplyResult] = apply_lyrics_updates,
         library_preview_provider: LibraryPreviewProvider = get_library_sync_preview,
         library_execution_provider: LibraryExecutionProvider = execute_library_sync_preview,
         missing_library_provider: MissingLibraryProvider = get_missing_library,
@@ -257,8 +260,9 @@ class JuiceLyricsApp(App[None]):
         self.library_snapshot_provider = library_snapshot_provider
         self.library_index_sync_provider = library_index_sync_provider
         self.lyrics_search_provider = lyrics_search_provider
-        self.library_identity_provider = library_identity_provider
         self.manual_identity_provider = manual_identity_provider
+        self.lyrics_check_provider = lyrics_check_provider
+        self.lyrics_apply_provider = lyrics_apply_provider
         self.library_preview_provider = library_preview_provider
         self.library_execution_provider = library_execution_provider
         self.missing_library_provider = missing_library_provider
@@ -324,7 +328,6 @@ class JuiceLyricsApp(App[None]):
                 self.settings,
                 snapshot_provider=self.library_snapshot_provider,
                 index_sync_provider=self.library_index_sync_provider,
-                identity_provider=self.library_identity_provider,
                 preview_provider=self.library_preview_provider,
                 execution_provider=self.library_execution_provider,
                 backup_provider=self.backup_provider,
@@ -338,6 +341,8 @@ class JuiceLyricsApp(App[None]):
                 queue_plan_provider=self.queue_plan_provider,
                 queue_add_provider=self.queue_add_provider,
                 lyrics_search_provider=self.lyrics_search_provider,
+                update_check_provider=self.lyrics_check_provider,
+                update_apply_provider=self.lyrics_apply_provider,
             ),
             "library",
         )
@@ -372,6 +377,10 @@ class JuiceLyricsApp(App[None]):
 
     def action_quit(self) -> None:
         if isinstance(self.screen, ModalScreen):
+            return
+        library = self.get_screen("library")
+        if isinstance(library, LibraryScreen) and library.writing:
+            self.notify("Lyrics are being written. Press q again in a moment.")
             return
         # The download thread outlives the window, so quitting at once would
         # leave the terminal hanging until the whole queue had finished.

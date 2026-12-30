@@ -130,16 +130,17 @@ failed one. Clearing sits in `m`: a screen adds its own items there with
 lyrics; a running download cannot be cancelled. The runner uses the existing
 download, validation, lyric, LRC, state, backup and rmpc pipeline. A verified
 finalized file may be reused, otherwise the resume or redownload path is used.
-Song info for Browse and Downloads is built in `tui/song_info.py`.
+Song info for every list is built in `tui/song_info.py`.
 
-In Library, arrows or `j`/`k` select local MP3, FLAC, and M4A tracks, Home/End select the first
-or last track, and PageUp/PageDown move through longer lists. Press `/` for a
-local title/filename search and use the Status selector for Matched, Unmatched,
-Synced lyrics, Plain lyrics, No lyrics, or Needs attention. These filters operate
-on the loaded snapshot and do not contact the catalogue API or rescan files.
-Press Enter for track details in narrow terminals, Escape to return, and `r` to
-refresh the read-only snapshot. The
-scanner recursively supports MP3, FLAC, and M4A. FLAC and M4A matching reads
+Library (`tui/screens/library.py`) shows one `RowList` over the loaded snapshot. The
+`View` tabs and the search filter it in memory; no key press reads the disk. Slow work
+goes through `LibraryScreen._run(name, job, done, progress)`: a newer job with the
+same name replaces the older one, and `done` runs on the screen. New lyrics asks the
+site when it is first opened, and `new_lyrics.py` turns an update into words. The
+windows are in `library_dialogs.py`. Writing lyrics, restoring and rmpc setup keep a
+cancel-first confirmation, and 999 waits with closing while files are written.
+
+The scanner recursively supports MP3, FLAC, and M4A. FLAC and M4A matching reads
 native title, artist, album, and duration metadata and conservatively leaves
 tracks with missing title or artist metadata unmatched.
 

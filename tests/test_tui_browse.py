@@ -659,11 +659,10 @@ def test_details_say_what_lyrics_a_song_has(tmp_path):
 
 def test_lyrics_that_failed_to_load_are_tried_again(tmp_path):
     song = _result(1, "Away")
-    calls = []
+    away = [True]
 
     def details(settings, query, **kwargs):
-        calls.append(query)
-        if len(calls) == 1:
+        if away[0]:
             raise RuntimeError("the site is away")
         return _details(song, synced="[00:01.00] back again")
 
@@ -674,6 +673,7 @@ def test_lyrics_that_failed_to_load_are_tried_again(tmp_path):
             await _submit(app, pilot, "away")
             await pilot.press("y")
             await _until(pilot, lambda: "the site is away" in _lyrics_window(app))
+            away[0] = False
             await pilot.press("escape", "y")
             await _until(pilot, lambda: "back again" in _lyrics_window(app))
 
@@ -934,7 +934,7 @@ def test_search_input_accepts_q_and_help_can_open_while_focused(tmp_path):
 
 def test_help_covers_every_section_and_browse_stays_small():
     library = guide_text("library")
-    for label in ("Search local lyrics offline", "Preview and maintain", "Find confirmed missing catalogue recordings"):
+    for label in ("the lyrics on your disk", "Update all songs", "Next list"):
         assert label in library
     assert "Download everything that waits" in guide_text("downloads")
     assert "Inspect setting" in guide_text("settings")
