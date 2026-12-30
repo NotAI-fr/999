@@ -1101,7 +1101,7 @@ def test_maintenance_preview_is_cancel_first_then_uses_shared_executor_with_prog
             await pilot.press("l")
             await screen._preview_worker.wait(); await pilot.pause()
             assert app.screen.__class__.__name__ == "MaintenanceDialog"
-            assert "No changes have been made" in _text(app, "#library-dialog-body")
+            assert "No changes have been made" in _text(app, "#dialog-body")
             await pilot.press("enter")
             assert not executions
             assert "cancelled" in _text(app, "#library-status")
@@ -1127,14 +1127,14 @@ def test_more_advanced_supports_arrow_and_enter_navigation(tmp_path):
         async with app.run_test() as pilot:
             await _open_library(app, pilot)
             await pilot.press("x")
-            options = _text(app, "#library-more-options")
+            options = _text(app, "#menu-options")
             assert "> Lyric updates" in options and "Missing Library" in options
             for removed in ("Issues", "Duplicates", "Metadata Repair", "Rebuild catalogue", "Unlock"):
                 assert removed not in options
             await pilot.press("down", "down")
-            assert "> Verify Library" in _text(app, "#library-more-options")
+            assert "> Verify Library" in _text(app, "#menu-options")
             await pilot.press("down", "enter")
-            assert app.screen.__class__.__name__ != "LibraryMoreDialog"
+            assert app.screen.__class__.__name__ != "MenuDialog"
 
     asyncio.run(scenario())
 
@@ -1157,7 +1157,7 @@ def test_song_details_supports_contextual_arrow_and_enter_actions(tmp_path):
             assert "> [Add Lyrics]" in _text(app, "#library-details")
             assert "Metadata" not in _text(app, "#library-details")
             await pilot.press("down", "enter")
-            assert app.screen.__class__.__name__ == "LibraryMoreDialog"
+            assert app.screen.__class__.__name__ == "MenuDialog"
 
     asyncio.run(scenario())
 
@@ -1234,7 +1234,7 @@ def test_backup_browser_orders_valid_records_and_restore_is_cancel_first(tmp_pat
         async with app.run_test() as pilot:
             screen = await _open_library(app, pilot)
             await pilot.press("b"); await pilot.pause(0.1)
-            body = _text(app, "#library-dialog-body")
+            body = _text(app, "#dialog-body")
             assert body.index("2026-02-01") < body.index("2026-01-01")
             await pilot.press("r"); await pilot.pause()
             assert app.screen.__class__.__name__ == "RestoreDialog"
@@ -1280,7 +1280,7 @@ def test_rmpc_check_is_read_only_and_setup_requires_explicit_confirmation(tmp_pa
         async with app.run_test() as pilot:
             screen = await _open_library(app, pilot)
             await pilot.press("p"); await pilot.pause(0.1)
-            assert "may update its configuration" in _text(app, "#library-dialog-body")
+            assert "may update its configuration" in _text(app, "#dialog-body")
             await pilot.press("enter"); await pilot.pause(0.2)
             assert not setups
             assert screen._rmpc_worker is None

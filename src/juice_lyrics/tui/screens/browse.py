@@ -36,6 +36,7 @@ from ...playback import PlayerUnavailable
 from ...services.preview import PreviewTrack, preview_track, session_edit_track
 from ...services.queue_additions import plan_media_or_session_edit
 from ...services.session_media import SessionAssetKind, SongSessionMedia
+from ..row_list import RowList
 from .base import HubScreen
 from .cover import CoverArtDialog, CoverArtProvider
 
@@ -238,7 +239,7 @@ class BrowseScreen(HubScreen):
             with Container(classes="browse-panel", id="browse-results-panel"):
                 yield Static("Results · 0 loaded", classes="panel-title", id="browse-results-title")
                 with VerticalScroll(id="browse-results-scroll"):
-                    yield Static("No search yet.", id="browse-results", markup=False)
+                    yield RowList("No search yet.", id="browse-results")
             with Container(classes="browse-panel", id="browse-details-panel"):
                 yield Static("Details", classes="panel-title")
                 with VerticalScroll(id="browse-details-scroll"):
@@ -302,7 +303,7 @@ class BrowseScreen(HubScreen):
         self.results = ()
         self.current_page = None
         self.selected_index = 0
-        self.query_one("#browse-results", Static).update("Searching…")
+        self.query_one("#browse-results", RowList).show_message("Searching…")
         self.query_one("#browse-results-title", Static).update("Results · loading")
         self.query_one("#browse-details", Static).update("Waiting for results…")
         self.query_one("#browse-results-scroll", VerticalScroll).scroll_home(animate=False, immediate=True)
@@ -487,7 +488,7 @@ class BrowseScreen(HubScreen):
         if outcome.error:
             self.results = ()
             self.current_page = None
-            self.query_one("#browse-results", Static).update("Search unavailable.")
+            self.query_one("#browse-results", RowList).show_message("Search unavailable.")
             self.query_one("#browse-results-title", Static).update("Results · unavailable")
             self.query_one("#browse-details", Static).update("No song selected.")
             self._update_pagination(None)
@@ -513,7 +514,7 @@ class BrowseScreen(HubScreen):
         self._update_results_title()
         self._update_pagination(page)
         if not self.results:
-            self.query_one("#browse-results", Static).update("No catalogue results found.")
+            self.query_one("#browse-results", RowList).show_message("No catalogue results found.")
             if outcome.request.page > 1:
                 self.query_one("#browse-details", Static).update("Return to the previous or first page.")
                 self._set_status(f"Page {outcome.request.page} is no longer available.", error=True)
@@ -855,9 +856,7 @@ class BrowseScreen(HubScreen):
                     f"{marker} {shown:{title_width}}{f' {marked}' if marked else '    '} {era[:10]:10} {category[:12]:12} "
                     f"{length[:7]:7} {lyrics:6} {available}"
                 )
-        self.query_one("#browse-results", Static).update(
-            Text("\n".join(lines), no_wrap=True, overflow="ellipsis")
-        )
+        self.query_one("#browse-results", RowList).show_lines(lines)
 
     def _update_pagination(self, page: CataloguePage | None, *, loading_page: int | None = None) -> None:
         previous = self.query_one("#browse-previous", PaginationControl)

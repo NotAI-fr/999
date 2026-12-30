@@ -330,11 +330,12 @@ class DownloadBatchItemResult:
 
 @dataclass(frozen=True, slots=True)
 class DownloadBatchProgress:
-    completed: int
+    # The current song, counted from 1.
+    position: int
     total: int
-    reference: str
     title: str
-    status: DownloadExecutionStatus
+    # Where that song is in the queue now, and how much of it has arrived.
+    song: DownloadProgress
 
 
 @dataclass(frozen=True, slots=True)
@@ -992,14 +993,19 @@ def execute_download_all(
         if should_stop is not None and should_stop():
             stopped = True
             break
-        if progress:
-            progress(DownloadBatchProgress(position - 1, len(plan.eligible), execution_plan.reference, execution_plan.title, DownloadExecutionStatus.READY))
-        current = plan_download_execution(settings, _current_reference(execution_plan, jobs_path), jobs_path=jobs_path)
+        reference = _current_reference(execution_plan, jobs_path)
+
+        def report(song: DownloadProgress, position: int = position, title: str = execution_plan.title) -> None:
+            if progress:
+                progress(DownloadBatchProgress(position, len(plan.eligible), title, song))
+
+        report(DownloadProgress(reference, DownloadExecutionStatus.READY))
+        current = plan_download_execution(settings, reference, jobs_path=jobs_path)
         if current.plan is None:
             skipped += 1
             results.append(DownloadBatchItemResult(execution_plan.reference, execution_plan.title, DownloadBatchStatus.FAILED, current.message))
             continue
-        result = execute_selected_download(settings, current.plan, jobs_path=jobs_path, runner=runner, integration=integration, song_fetcher=song_fetcher, progress=(lambda update, pos=position: progress(DownloadBatchProgress(pos, len(plan.eligible), execution_plan.reference, execution_plan.title, update.status)) if progress else None))
+        result = execute_selected_download(settings, current.plan, jobs_path=jobs_path, runner=runner, integration=integration, song_fetcher=song_fetcher, progress=report)
         if result.status is DownloadExecutionStatus.COMPLETED:
             completed += 1; batch_status = DownloadBatchStatus.COMPLETED
         else:

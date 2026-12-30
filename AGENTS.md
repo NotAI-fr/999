@@ -67,6 +67,7 @@ the other `docs/` files for architecture, decisions, and user behavior.
   `src/juice_lyrics/services/library_identity.py`
 - Preview playback: `src/juice_lyrics/services/preview.py`,
   `src/juice_lyrics/lyrics/timeline.py` and `src/juice_lyrics/playback/` (no Textual imports)
+- Running downloads: `src/juice_lyrics/services/download_runner.py` (no Textual imports)
 - State: `src/juice_lyrics/state.py`
 - Media/sidecars/backups: `src/juice_lyrics/library/media.py`,
   `src/juice_lyrics/lyrics/sidecar.py`, `src/juice_lyrics/backup/manager.py`

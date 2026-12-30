@@ -627,3 +627,27 @@ def test_download_all_stops_between_songs_and_keeps_the_rest(tmp_path, monkeypat
     assert downloaded == ["S0", "S1"]
     assert "Stopped" in result.message
     assert len(queue.plan_download_all(settings, jobs_path=path).eligible) == 2
+
+
+def test_download_all_reports_each_song_and_how_much_of_it_arrived(tmp_path, monkeypatch):
+    from juice_lyrics.acquisition import runner
+    from juice_lyrics.config.settings import Settings
+    from juice_lyrics.services import download_queue as queue
+
+    path, _ = _real_queue(tmp_path, monkeypatch, 2)
+    finish = runner.download_to
+
+    def download(item, policy=None, *, progress=None):
+        progress(3, 5)
+        return finish(item, policy, progress=progress)
+
+    monkeypatch.setattr(runner, "download_to", download)
+    settings, seen = Settings(music_dir=tmp_path), []
+    plan = queue.plan_download_all(settings, jobs_path=path)
+    queue.execute_download_all(settings, plan, jobs_path=path, integration=lambda *a, **k: None, progress=seen.append)
+
+    halfway = [(update.position, update.total, update.title) for update in seen if update.song.percent == 60]
+    assert halfway == [(1, 2, "S0"), (2, 2, "S1")]
+    assert [update.song.reference for update in seen if update.song.percent == 60] == [
+        song.reference for song in plan.eligible
+    ]

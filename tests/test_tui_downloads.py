@@ -29,7 +29,7 @@ from juice_lyrics.services import (
     QueueMutationResult,
     QueueMutationStatus,
 )
-from juice_lyrics.services.download_queue import DownloadRetryAction, DownloadRetryPlan, DownloadRetryResult, DownloadRetryStatus
+from juice_lyrics.services.download_queue import DownloadBatchProgress, DownloadRetryAction, DownloadRetryPlan, DownloadRetryResult, DownloadRetryStatus
 from juice_lyrics.tui import JuiceLyricsApp
 
 
@@ -436,9 +436,9 @@ def test_one_song_download_all_cancel_then_confirm_runs_once(tmp_path):
             if downloads._batch_plan_worker is not None:
                 await downloads._batch_plan_worker.wait(); await pilot.pause()
             assert app.screen.__class__.__name__ == "DownloadAllDialog", (_text(app, "#downloads-status"), downloads._batch_plan_worker)
-            assert "Download 1 song?" in _text(app, "#download-confirm-body")
-            assert "Lyrics will be added automatically." in _text(app, "#download-confirm-body")
-            assert app.focused is not None and app.focused.id == "download-confirm-cancel"
+            assert "Download 1 song?" in _text(app, "#dialog-body")
+            assert "Lyrics will be added automatically." in _text(app, "#dialog-body")
+            assert app.focused is not None and app.focused.id == "dialog-cancel"
             await pilot.press("enter"); await pilot.pause()
             assert calls == []
             await pilot.press("shift+a"); await pilot.pause()
@@ -447,9 +447,9 @@ def test_one_song_download_all_cancel_then_confirm_runs_once(tmp_path):
             await pilot.press("2"); await pilot.pause()
             assert app.screen.__class__.__name__ == "DownloadAllDialog"
             await pilot.press("tab"); await pilot.pause()
-            assert app.focused is not None and app.focused.id == "download-confirm-download"
+            assert app.focused is not None and app.focused.id == "dialog-confirm"
             await pilot.press("shift+tab"); await pilot.pause()
-            assert app.focused is not None and app.focused.id == "download-confirm-cancel"
+            assert app.focused is not None and app.focused.id == "dialog-cancel"
             await pilot.press("tab"); await pilot.pause()
             await pilot.press("enter"); await pilot.pause(0.2)
             assert calls == [1]
@@ -734,10 +734,10 @@ def test_confirm_download_once_shows_progress_then_removes_completed_track(tmp_p
             await pilot.pause()
             assert "Adding lyrics" in _text(app, "#download-queue")
 
-            execution_worker = downloads._execution_worker
-            assert execution_worker is not None
+            runner = app.download_runner
+            assert runner.running
             finish.set()
-            await execution_worker.wait()
+            await asyncio.to_thread(runner.wait)
             await pilot.pause()
             refresh = downloads._refresh_worker
             if refresh is not None:
@@ -862,12 +862,12 @@ def test_confirmed_download_survives_screen_switch_and_reloads_authoritative_que
             await pilot.pause()
             await pilot.press("y")
             await asyncio.to_thread(started.wait, 2)
-            execution_worker = downloads._execution_worker
-            assert execution_worker is not None
+            runner = app.download_runner
+            assert runner.running
             await pilot.press("2")
             assert app.screen.id == "screen-browse"
             release.set()
-            await execution_worker.wait()
+            await asyncio.to_thread(runner.wait)
             await pilot.pause()
             assert app.screen.id == "screen-browse"
             await pilot.press("4")
@@ -923,13 +923,13 @@ def test_s_stops_the_queue_and_d_cannot_start_a_second_download(tmp_path):
         app, started, songs, seconds = _slow_batch(tmp_path)
         async with app.run_test() as pilot:
             screen = await _start_batch(app, pilot, started)
-            worker = screen._batch_worker
+            runner = app.download_runner
             await pilot.press("d")
             await pilot.pause()
             assert seconds == []
             assert "already in progress" in _text(app, "#downloads-status")
             await pilot.press("s")
-            await worker.wait()
+            await asyncio.to_thread(runner.wait)
             assert len(songs) < 200
 
     asyncio.run(scenario())
@@ -940,12 +940,59 @@ def test_quit_during_downloads_finishes_the_current_song_then_exits(tmp_path):
         app, started, songs, _ = _slow_batch(tmp_path)
         async with app.run_test() as pilot:
             screen = await _start_batch(app, pilot, started)
-            worker = screen._batch_worker
+            runner = app.download_runner
             await pilot.press("2")
             await pilot.press("q")
-            await worker.wait()
+            await asyncio.to_thread(runner.wait)
             await pilot.pause()
             assert not app.is_running
             assert len(songs) < 200
 
     asyncio.run(scenario())
+
+
+def test_download_all_shows_the_progress_of_each_song_in_the_list(tmp_path):
+    halfway, go_on = [Event(), Event()], [Event(), Event()]
+    done = []
+
+    def queue():
+        titles = ("First", "Second")
+        statuses = [QueueStatus.COMPLETED if index in done else QueueStatus.PENDING for index in range(2)]
+        return _snapshot(_job(1, "job", tuple(_item(tmp_path, *pair) for pair in zip(titles, statuses))))
+
+    def execute(settings, plan, *, progress, should_stop):
+        for index, title in enumerate(("First", "Second")):
+            song = DownloadProgress(f"job:{index}", DownloadExecutionStatus.DOWNLOADING, 60, 100, "Downloading…")
+            progress(DownloadBatchProgress(index + 1, 2, title, song))
+            halfway[index].set()
+            go_on[index].wait(5)
+            done.append(index)
+        return DownloadAllResult(DownloadBatchStatus.COMPLETED, "Download all finished", 2)
+
+    plan = DownloadAllPlan((_execution_plan(tmp_path, "job:0"), _execution_plan(tmp_path, "job:1")), 0, 0, 0, 0)
+
+    async def scenario():
+        app = _app(tmp_path, queue, batch_plan=lambda settings: plan, batch_execute=execute)
+        async with app.run_test(size=(120, 34)) as pilot:
+            await _start_batch(app, pilot, halfway[0])
+            await pilot.pause(0.1)
+            rows = _text(app, "#download-queue").splitlines()
+            assert "Downloading" in rows[0] and "60%" in rows[0] and "Waiting" in rows[1]
+            assert "Downloading 1 of 2 · First" in _text(app, "#downloads-status")
+            go_on[0].set()
+            await asyncio.to_thread(halfway[1].wait, 5)
+            await pilot.pause(0.2)
+            rows = _text(app, "#download-queue").splitlines()
+            assert len(rows) == 1 and "Second" in rows[0] and "60%" in rows[0]
+            assert "Downloading 2 of 2 · Second" in _text(app, "#downloads-status")
+            go_on[1].set()
+            await asyncio.to_thread(app.download_runner.wait, 5)
+            await pilot.pause(0.2)
+            assert "Nothing waiting" in _text(app, "#download-queue")
+            assert "Download all finished" in _text(app, "#downloads-status")
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        for event in go_on:
+            event.set()

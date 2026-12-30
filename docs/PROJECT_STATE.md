@@ -283,3 +283,10 @@ is published to PyPI. Release steps are in `BETA_RELEASE_CHECKLIST.md`.
 
 Collect beta feedback and fix demonstrated problems first. Keep normal Library
 use centred on search, refresh and lyrics.
+
+The owner chose a redesign of the terminal screens on 2026-12-30 (softly tinted
+blocks, about ten keys, `a` starting a download at once). It lands in five pull
+requests, and the app keeps working after each: (1) the download runner and
+shared screen parts, (2) Browse and the player, (3) Downloads, (4) Library and
+new lyrics, (5) Home and Settings. The screens change from (2) on. Moving in a
+list should stay under 16 ms per key press at any library size.
