@@ -13,6 +13,7 @@ from juice_lyrics.services.download_queue import (
     DownloadExecutionStatus,
     DownloadProgress,
     DownloadQueueItemStatus,
+    batch_message,
 )
 from juice_lyrics.services.download_runner import DownloadRunner
 
@@ -95,3 +96,75 @@ def test_stopping_the_queue_does_not_carry_over_to_the_next_run():
     assert runner.stop_after_current() and runner.wait(5)
     assert runner.start_all(plan) and runner.wait(5)
     assert stops == [True, False]
+
+
+def test_added_songs_follow_the_running_ones_and_old_queue_entries_keep_waiting():
+    started, release = threading.Event(), threading.Event()
+    batches, positions, finished = [], [], []
+    queue = tuple(
+        DownloadExecutionPlan(
+            f"{job}:0", job, 0, job, job, None, Path(f"{job}.mp3"),
+            DownloadQueueItemStatus.QUEUED, DownloadExecutionAction.START,
+        )
+        for job in ("old", "one", "two", "three")
+    )
+
+    def execute_all(settings, plan, *, progress, should_stop):
+        batches.append([song.job_id for song in plan.eligible])
+        for index, song in enumerate(plan.eligible, 1):
+            progress(DownloadBatchProgress(
+                index, len(plan.eligible), song.title,
+                DownloadProgress(song.reference, DownloadExecutionStatus.DOWNLOADING),
+            ))
+        started.set()
+        release.wait(5)
+        return DownloadAllResult(DownloadBatchStatus.COMPLETED, "done", len(plan.eligible))
+
+    runner = DownloadRunner(
+        Settings(), plan_all=lambda settings: DownloadAllPlan(queue, 0, 0, 0, 0), execute_all=execute_all,
+        on_progress=lambda: positions.append((runner.activity.position, runner.activity.total)),
+        on_finished=finished.append,
+    )
+    try:
+        runner.add([])
+        assert not runner.running
+        runner.add(["one:0"])
+        assert started.wait(5)
+        runner.add(["two:0", "three:0"])
+        assert runner.activity.total == 3
+    finally:
+        release.set()
+    assert runner.wait(5)
+    assert batches == [["one"], ["two", "three"]]
+    assert positions == [(1, 1), (2, 3), (3, 3)]
+    [result] = finished
+    assert (result.ok, result.message, result.completed) == (True, "Downloaded 3 songs", 3)
+
+
+def test_songs_added_after_stop_wait_in_the_queue():
+    started, batches = threading.Event(), []
+
+    def execute_all(settings, plan, *, progress, should_stop):
+        batches.append(len(plan.eligible))
+        started.set()
+        while not should_stop():
+            pass
+        return DownloadAllResult(DownloadBatchStatus.COMPLETED, "done")
+
+    runner = DownloadRunner(
+        Settings(), plan_all=lambda settings: DownloadAllPlan((_plan(),), 0, 0, 0, 0), execute_all=execute_all
+    )
+    runner.add(["job:0"])
+    assert started.wait(5)
+    runner.add(["later:0"])
+    runner.stop_after_current()
+    runner.add(["latest:0"])
+    assert runner.wait(5)
+    assert batches == [1] and not runner.running
+
+
+def test_the_summary_leaves_out_what_did_not_happen():
+    assert batch_message(2, 0, 0) == "Downloaded 2 songs"
+    assert batch_message(1, 2, 1) == "Downloaded 1 song · 2 failed · 1 skipped"
+    assert batch_message(0, 1, 0) == "1 song failed"
+    assert batch_message(0, 0, 2, stopped=True) == "Stopped, the rest stay queued · 2 songs skipped"

@@ -17,10 +17,11 @@ right. Older milestones are in `CHANGELOG.md` and the Git history.
 ## Product experience
 
 ```text
-Browse → Add → Downloads → Download queue → Done
+Browse → a → downloads while you keep browsing
 ```
 
-Adding never starts a download. `l` in Browse streams a song before it is
+`a` in Browse adds a song and starts its download (owner's decision, 2026-12-30).
+Songs that already waited in the queue keep waiting. `l` in Browse streams a song before it is
 acquired, in a player bar that every section shows. It needs the optional `mpv`.
 As of 2.0.0b5 it was tested against the real site without sound only; nobody had
 listened to it yet.
@@ -99,7 +100,7 @@ and catalogue coverage. A page/network failure produces **Partial** or
 **Unavailable** coverage rather than a falsely complete list. `/` filters the
 already-loaded records without rescanning or another API search. `a` sends the
 selected exact recording through the existing queue planner and durable queue;
-it never starts a download. Opening/filtering the view does not modify audio,
+its download then starts, like in Browse. Opening/filtering the view does not modify audio,
 state, lyrics, sidecars, backups, or rmpc configuration.
 
 ## Lyric Updates
@@ -170,8 +171,8 @@ improves.
 
 ## Session media
 
-Browse `a` on a song without main audio queues its session edit; `s`/`S` still
-queue the session edit / session files explicitly. Session media is saved in
+Browse `a` on a song without main audio downloads its session edit; its Enter menu
+has the session edit and session files separately. Session media is saved in
 the normal download folder (`<music>/<hosted file name>`); files in the old
 `<music>/Session Edits|Studio Sessions/<era>/` location still count as already
 downloaded.
@@ -288,5 +289,7 @@ The owner chose a redesign of the terminal screens on 2026-12-30 (softly tinted
 blocks, about ten keys, `a` starting a download at once). It lands in five pull
 requests, and the app keeps working after each: (1) the download runner and
 shared screen parts, (2) Browse and the player, (3) Downloads, (4) Library and
-new lyrics, (5) Home and Settings. The screens change from (2) on. Moving in a
+new lyrics, (5) Home and Settings. (1) and (2) are
+done. Song info belongs in the Enter menu of every list, and the light colours
+need a setting in (5). Moving in a
 list should stay under 16 ms per key press at any library size.

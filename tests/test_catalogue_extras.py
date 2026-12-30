@@ -264,7 +264,7 @@ def test_browse_shows_the_alternate_title_that_matched(tmp_path):
         async with app.run_test(size=(200, 40)) as pilot:
             await _search(app, pilot, "other")
             assert "Real Title (aka Other Name)" in _text(app, "#browse-results")
-            assert "Also known as  Other Name" in _text(app, "#browse-details")
+            assert "Also called Other Name" in _text(app, "#browse-details")
 
             await _search(app, pilot, "real")
             assert "(aka" not in _text(app, "#browse-results")
@@ -293,7 +293,7 @@ def test_browse_lyric_mode_forwards_flag_and_shows_match(tmp_path):
                 "category": None, "era": None, "page": 1, "page_size": 50, "refresh": False, "lyrics": True,
             })
             details = _text(app, "#browse-details")
-            assert "Lyric match" in details and "I remember this lyric" in details
+            assert "I remember this lyric" in details
             assert "(aka" not in _text(app, "#browse-results")
 
             await pilot.press("r")
@@ -317,7 +317,7 @@ def test_cover_art_is_fetched_only_on_request(tmp_path):
         async with app.run_test(size=(120, 40)) as pilot:
             await _search(app, pilot, "real")
             assert fetched == []
-            await pilot.press("c")
+            await pilot.press("enter", "c")
             await pilot.pause()
             dialog = app.screen
             assert isinstance(dialog, CoverArtDialog)
@@ -340,7 +340,7 @@ def test_cover_art_failure_is_reported_in_the_dialog(tmp_path):
         app = _app(tmp_path, search=lambda *args, **kwargs: (_result(),), cover=missing)
         async with app.run_test(size=(120, 40)) as pilot:
             await _search(app, pilot, "real")
-            await pilot.press("c")
+            await pilot.press("enter", "c")
             await pilot.pause()
             await app.screen._worker.wait()
             await pilot.pause()

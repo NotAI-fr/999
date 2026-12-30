@@ -1,5 +1,401 @@
+/* No lines or boxes: layers of colour keep things apart. See palette.py. */
+
 Screen {
+    background: $ground;
+    color: $ink;
+}
+
+ModalScreen {
+    background: $ground 60%;
+}
+
+#top-line {
+    height: 1;
+    margin: 1 3;
+}
+
+#brand {
+    width: 7;
+    text-style: bold;
+}
+
+NavigationItem {
+    width: auto;
+    padding: 0 1;
+    margin-right: 1;
+    color: $faint;
+}
+
+NavigationItem:hover {
+    color: $ink;
+}
+
+NavigationItem.-current,
+NavigationItem.-current:hover {
+    background: $picked;
+    color: $ink;
+    text-style: bold;
+}
+
+#download-note {
+    width: 1fr;
+    text-align: right;
+    color: $faint;
+}
+
+#player-bar {
+    height: 4;
+    margin: 1 3 0 3;
+    padding: 1 3;
+    background: $block;
+}
+
+#key-line {
+    height: 1;
+    margin: 1 3;
+}
+
+Screen.-short #top-line {
+    margin: 0 3 1 3;
+}
+
+Screen.-short #player-bar {
+    height: 2;
+    padding: 0 3;
+}
+
+Screen.-short #key-line {
+    margin: 1 3 0 3;
+}
+
+Screen.-narrow #top-line {
+    margin: 0 1 1 1;
+}
+
+Screen.-narrow NavigationItem {
+    margin: 0;
+}
+
+Screen.-narrow #brand {
+    width: 4;
+}
+
+Screen.-narrow #download-note {
+    display: none;
+}
+
+Screen.-narrow #player-bar,
+Screen.-narrow #key-line {
+    margin: 1 1 0 1;
+    padding: 0 1;
+}
+
+/* Fields: search boxes and choices */
+
+#browse-controls {
+    height: 3;
+    margin-bottom: 1;
+    padding: 1 2;
+    background: $raised;
+}
+
+#library-controls {
+    height: 4;
+    layout: grid;
+    grid-size: 2 1;
+    grid-columns: 2fr 1fr;
+    grid-gutter: 0 1;
+}
+
+.library-filter {
+    height: 4;
+}
+
+.filter-label {
+    height: 1;
+    color: $faint;
+}
+
+#browse-controls Input,
+#library-controls Input {
+    width: 1fr;
+    border: none;
+    padding: 0 1;
+    background: $raised;
+    background-tint: transparent;
+    color: $ink;
+}
+
+#library-controls Input {
+    height: 3;
+    padding: 1 2;
+}
+
+#browse-controls Input {
+    height: 1;
+}
+
+#library-controls Input:focus {
+    background: $picked;
+    background-tint: transparent;
+}
+
+#browse-controls Input:focus {
+    background: $raised;
+    background-tint: transparent;
+}
+
+#browse-controls:focus-within {
+    background: $picked;
+}
+
+#browse-controls:focus-within Input,
+#browse-controls:focus-within SelectCurrent {
+    background: $picked;
+}
+
+Input > .input--placeholder {
+    color: $faint;
+}
+
+Input > .input--cursor {
+    background: $tint;
+    color: $ground;
+    text-style: none;
+}
+
+#browse-controls Select {
+    width: 20;
+    height: 1;
+}
+
+#browse-controls #browse-mode {
+    width: 12;
+}
+
+#browse-controls SelectCurrent,
+#library-controls SelectCurrent {
+    border: none;
+    background: $raised;
+    background-tint: transparent;
+    color: $faint;
+    padding: 0 1;
+}
+
+#browse-controls SelectCurrent {
+    height: 1;
+}
+
+#library-controls SelectCurrent {
+    height: 3;
+    padding: 1 2;
+}
+
+SelectCurrent Static#label,
+SelectCurrent .arrow {
     background: transparent;
+    color: $faint;
+}
+
+#browse-controls SelectCurrent Static#label {
+    text-align: right;
+}
+
+Select:focus > SelectCurrent Static#label {
+    color: $ink;
+    text-style: bold;
+}
+
+#library-controls Select:focus > SelectCurrent {
+    background: $picked;
+    background-tint: transparent;
+    border: none;
+}
+
+#browse-controls Select:focus > SelectCurrent {
+    border: none;
+    background-tint: transparent;
+}
+
+Select > SelectOverlay,
+Select > SelectOverlay:focus {
+    border: none;
+    padding: 1 1;
+    background: $raised;
+    background-tint: transparent;
+    color: $ink;
+    scrollbar-color: $picked;
+    scrollbar-background: $raised;
+}
+
+SelectOverlay > .option-list--option-highlighted,
+SelectOverlay:focus > .option-list--option-highlighted {
+    background: $picked;
+    color: $ink;
+    text-style: bold;
+}
+
+/* Browse */
+
+#browse-main {
+    height: 1fr;
+}
+
+#browse-list {
+    width: 1fr;
+    height: 1fr;
+}
+
+#browse-status {
+    height: 1;
+    padding: 0 3;
+    color: $faint;
+}
+
+#browse-status.-error {
+    color: $bad;
+}
+
+#browse-results-scroll {
+    height: 1fr;
+    scrollbar-size-vertical: 1;
+    scrollbar-color: $raised;
+    scrollbar-background: $ground;
+}
+
+#browse-results {
+    padding: 0 2 0 3;
+}
+
+RowList > .row-list--selected {
+    background: $picked;
+    text-style: bold;
+}
+
+#browse-details-scroll {
+    width: 46%;
+    height: 1fr;
+    margin-left: 2;
+    padding: 1 3;
+    background: $block;
+    scrollbar-size-vertical: 1;
+    scrollbar-color: $raised;
+    scrollbar-background: $block;
+}
+
+#browse-details {
+    height: auto;
+}
+
+Screen.-browse-narrow #browse-details-scroll {
+    display: none;
+}
+
+Screen.-browse-narrow #browse-controls {
+    height: 4;
+    layout: grid;
+    grid-size: 3 2;
+    grid-columns: 12 1fr 1fr;
+    grid-rows: 1 1;
+}
+
+Screen.-browse-narrow #browse-query {
+    column-span: 3;
+}
+
+Screen.-browse-narrow #browse-controls Select {
+    width: 1fr;
+}
+
+Screen.-browse-narrow #browse-controls SelectCurrent Static#label {
+    text-align: left;
+}
+
+Screen.-browse-narrow.-short #browse-controls {
+    height: 2;
+    padding: 0 2;
+}
+
+Screen.-short #browse-controls {
+    height: 1;
+    padding: 0 2;
+}
+
+/* Windows */
+
+#song-info {
+    width: 80;
+    max-width: 94%;
+    height: auto;
+    max-height: 88%;
+    padding: 1 3;
+    background: $raised;
+}
+
+#song-info-scroll {
+    height: auto;
+    max-height: 100%;
+    scrollbar-size-vertical: 1;
+    scrollbar-color: $picked;
+    scrollbar-background: $raised;
+}
+
+#song-info-fields {
+    height: auto;
+    grid-size: 2;
+    grid-columns: 16 1fr;
+    grid-rows: auto;
+}
+
+#song-info-fields Static {
+    height: auto;
+}
+
+.song-info-label {
+    color: $faint;
+}
+
+#song-info-text {
+    height: auto;
+    margin-top: 1;
+}
+
+#dialog-actions {
+    height: 1;
+    margin-top: 1;
+    grid-size: 2 1;
+    grid-columns: 1fr 1fr;
+}
+
+#dialog-actions DialogAction {
+    color: $faint;
+    text-align: center;
+}
+
+#dialog-actions DialogAction.-chosen {
+    background: $picked;
+    color: $ink;
+    text-style: bold;
+}
+
+MenuDialog #dialog {
+    width: 46;
+    padding: 1 0;
+}
+
+MenuDialog #dialog-title,
+MenuDialog #dialog-body,
+MenuDialog #menu-help {
+    padding: 0 3;
+}
+
+#menu-options {
+    padding: 0 3;
+}
+
+#menu-help {
+    margin-top: 1;
+    color: $faint;
 }
 
 HelpScreen {
@@ -11,22 +407,21 @@ HelpScreen {
     width: 86;
     max-width: 96%;
     height: 88%;
-    border: round ansi_cyan;
-    background: transparent;
+    background: $raised;
     padding: 0 2;
 }
 
 #help-title {
     height: 2;
     text-style: bold;
-    color: ansi_blue;
+    color: $tint;
 }
 
 #help-scroll {
     height: 1fr;
     background: transparent;
-    scrollbar-color: ansi_blue;
-    scrollbar-background: transparent;
+    scrollbar-color: $picked;
+    scrollbar-background: $block;
 }
 
 #help-content {
@@ -36,53 +431,12 @@ HelpScreen {
 
 #help-footer {
     height: 1;
-    text-style: dim;
-}
-
-#brand {
-    height: 2;
-    padding: 0 1;
-    text-style: bold;
-    border-bottom: solid ansi_cyan;
-}
-
-#primary-navigation {
-    height: 3;
-    padding: 0;
-    align-horizontal: center;
-}
-
-#primary-navigation NavigationItem {
-    width: auto;
-    min-width: 12;
-    height: 3;
-    margin: 0 1;
-    background: transparent;
-    color: ansi_default;
-    border: none;
-    text-align: center;
-    content-align: center middle;
-}
-
-#primary-navigation NavigationItem:hover {
-    color: ansi_default;
-    text-style: bold;
-}
-
-#primary-navigation NavigationItem.-current,
-#primary-navigation NavigationItem.-current:hover {
-    color: ansi_blue;
-    text-style: bold;
+    color: $faint;
 }
 
 #screen-content {
     height: 1fr;
-    padding: 0 2 1 2;
-}
-
-#screen-title {
-    height: 2;
-    text-style: bold;
+    margin: 0 3;
 }
 
 #dashboard-hero {
@@ -134,7 +488,7 @@ Screen.-dashboard-compact #dashboard-hero {
 }
 
 .dashboard-panel {
-    border: round ansi_cyan;
+    background: $raised;
     padding: 1 2;
     height: auto;
     min-height: 12;
@@ -145,11 +499,11 @@ Screen.-dashboard-compact #dashboard-hero {
     max-width: 96%;
     height: auto;
     max-height: 92%;
-    border: round ansi_cyan;
-    background: transparent;
+    background: $raised;
     padding: 0 2;
 }
 
+SongInfoDialog,
 CoverArtDialog {
     align: center middle;
     background: transparent;
@@ -167,12 +521,12 @@ CoverArtDialog {
 #cover-status {
     height: auto;
     margin-top: 1;
-    text-style: dim;
+    color: $faint;
 }
 
 #cover-footer {
     height: 1;
-    text-style: dim;
+    color: $faint;
 }
 
 .panel-title {
@@ -181,192 +535,8 @@ CoverArtDialog {
 }
 
 .panel-error {
-    color: ansi_red;
+    color: $bad;
     height: auto;
-}
-
-#browse-controls {
-    height: auto;
-    layout: grid;
-    grid-size: 4 1;
-    grid-columns: 2fr 1fr 1fr 1fr;
-    grid-rows: 4;
-    grid-gutter: 0 1;
-}
-
-.browse-filter {
-    height: 4;
-}
-
-#browse-controls Input,
-#browse-controls SelectCurrent,
-#library-controls Input,
-#library-controls SelectCurrent {
-    background: transparent;
-    color: ansi_default;
-    border: tall ansi_default;
-    background-tint: transparent;
-    padding: 0 1;
-}
-
-#browse-controls Input:focus,
-#browse-controls Select:focus > SelectCurrent,
-#library-controls Input:focus,
-#library-controls Select:focus > SelectCurrent {
-    background: transparent;
-    border: tall ansi_blue;
-    background-tint: transparent;
-}
-
-#browse-controls Select,
-#browse-controls SelectOverlay {
-    background: transparent;
-    color: ansi_default;
-}
-
-#browse-controls SelectOverlay {
-    border: tall ansi_blue;
-}
-
-#browse-controls Input > .input--cursor,
-#library-controls Input > .input--cursor {
-    background: ansi_blue;
-    color: ansi_default;
-    text-style: bold;
-}
-
-#browse-controls Input > .input--selection,
-#library-controls Input > .input--selection {
-    background: ansi_blue;
-    color: ansi_default;
-}
-
-#browse-controls SelectOverlay,
-#library-controls SelectOverlay,
-#browse-controls SelectOverlay OptionList,
-#library-controls SelectOverlay OptionList {
-    background: transparent;
-    background-tint: transparent;
-    color: ansi_default;
-}
-
-#browse-controls SelectOverlay:focus,
-#library-controls SelectOverlay:focus,
-#browse-controls Select:focus > SelectCurrent,
-#library-controls Select:focus > SelectCurrent {
-    background: transparent;
-    background-tint: transparent;
-    border: tall ansi_blue;
-}
-
-#browse-controls SelectCurrent Static#label,
-#library-controls SelectCurrent Static#label,
-#browse-controls SelectCurrent .arrow,
-#library-controls SelectCurrent .arrow {
-    background: transparent;
-    color: ansi_default;
-}
-
-#browse-controls .option-list--option-highlighted {
-    background: transparent;
-    color: ansi_blue;
-    text-style: bold;
-}
-
-.filter-label {
-    height: 1;
-    text-style: dim;
-}
-
-#browse-status {
-    height: 2;
-    padding: 0 1;
-}
-
-#browse-status.-error {
-    color: ansi_red;
-}
-
-#browse-main {
-    height: 1fr;
-    layout: grid;
-    grid-size: 2 1;
-    grid-columns: 3fr 2fr;
-    grid-gutter: 0 1;
-}
-
-.browse-panel {
-    height: 1fr;
-    border: round ansi_cyan;
-    padding: 0 1;
-}
-
-#browse-results-scroll,
-#browse-details-scroll {
-    height: 1fr;
-    background: transparent;
-}
-
-#browse-results-scroll {
-    overflow-y: scroll;
-    overflow-x: hidden;
-    scrollbar-size-vertical: 1;
-    scrollbar-color: ansi_blue;
-    scrollbar-background: transparent;
-    scrollbar-corner-color: transparent;
-}
-
-#browse-results,
-#browse-details {
-    height: auto;
-    background: transparent;
-}
-
-#browse-pagination {
-    height: 2;
-    layout: grid;
-    grid-size: 3 1;
-    grid-columns: 14 1fr 10;
-    padding: 0 1;
-}
-
-#browse-shortcuts {
-    height: 1;
-    padding: 0 1;
-    color: ansi_default;
-    text-style: dim;
-    overflow: hidden;
-    background: transparent;
-}
-
-#browse-pagination PaginationControl {
-    width: 100%;
-    height: 1;
-    background: transparent;
-    border: none;
-    color: ansi_default;
-    text-align: center;
-}
-
-#browse-pagination PaginationControl.-available {
-    color: ansi_blue;
-    text-style: bold;
-}
-
-#browse-pagination PaginationControl.-available:hover {
-    background: transparent;
-    text-style: bold;
-}
-
-#browse-pagination PaginationControl.-unavailable {
-    color: ansi_default;
-    text-style: dim;
-}
-
-#browse-page-position {
-    height: 1;
-    text-align: center;
-    color: ansi_default;
 }
 
 ConfirmDialog,
@@ -386,8 +556,7 @@ MissingLibraryDialog {
     max-height: 88%;
     height: auto;
     padding: 1 2;
-    border: round ansi_cyan;
-    background: transparent;
+    background: $raised;
 }
 
 #lyrics-search-dialog {
@@ -395,30 +564,30 @@ MissingLibraryDialog {
     max-width: 96%;
     height: 84%;
     padding: 1 2;
-    border: round ansi_cyan;
-    background: transparent;
+    background: $raised;
 }
 
 #lyrics-search-title {
     height: 2;
     text-style: bold;
-    color: ansi_blue;
+    color: $tint;
 }
 
 #lyrics-search-status,
 #lyrics-search-help {
     height: 2;
-    text-style: dim;
+    color: $faint;
 }
 
 #lyrics-search-query {
     height: 3;
-    background: transparent;
-    border: tall ansi_cyan;
+    background: $block;
+    border: none;
+    padding: 1 2;
 }
 
 #lyrics-search-query:focus {
-    border: tall ansi_blue;
+    background: $picked;
 }
 
 #lyrics-search-main {
@@ -432,11 +601,10 @@ MissingLibraryDialog {
 #lyrics-search-results-scroll,
 #lyrics-search-detail-scroll {
     height: 1fr;
-    border: round ansi_cyan;
-    padding: 0 1;
-    background: transparent;
-    scrollbar-color: ansi_blue;
-    scrollbar-background: transparent;
+    background: $block;
+    padding: 1 2;
+    scrollbar-color: $picked;
+    scrollbar-background: $block;
 }
 
 #lyrics-search-results,
@@ -450,8 +618,7 @@ MissingLibraryDialog {
     max-width: 94%;
     height: 80%;
     padding: 1 2;
-    border: round ansi_cyan;
-    background: transparent;
+    background: $raised;
 }
 
 #manual-match-context {
@@ -460,19 +627,20 @@ MissingLibraryDialog {
 
 #manual-match-query {
     height: 3;
-    background: transparent;
-    border: tall ansi_cyan;
+    background: $block;
+    border: none;
+    padding: 1 2;
 }
 
 #manual-match-query:focus {
-    border: tall ansi_blue;
+    background: $picked;
 }
 
 #manual-match-scroll {
     height: 1fr;
     background: transparent;
-    scrollbar-color: ansi_blue;
-    scrollbar-background: transparent;
+    scrollbar-color: $picked;
+    scrollbar-background: $block;
 }
 
 #manual-match-results {
@@ -485,8 +653,7 @@ MissingLibraryDialog {
     max-width: 96%;
     height: 84%;
     padding: 1 2;
-    border: round ansi_cyan;
-    background: transparent;
+    background: $raised;
 }
 
 #missing-library-summary,
@@ -497,12 +664,13 @@ MissingLibraryDialog {
 
 #missing-library-query {
     height: 3;
-    background: transparent;
-    border: tall ansi_cyan;
+    background: $block;
+    border: none;
+    padding: 1 2;
 }
 
 #missing-library-query:focus {
-    border: tall ansi_blue;
+    background: $picked;
 }
 
 #missing-library-main {
@@ -516,11 +684,10 @@ MissingLibraryDialog {
 #missing-library-list-scroll,
 #missing-library-detail-scroll {
     height: 1fr;
-    border: round ansi_cyan;
-    padding: 0 1;
-    background: transparent;
-    scrollbar-color: ansi_blue;
-    scrollbar-background: transparent;
+    background: $block;
+    padding: 1 2;
+    scrollbar-color: $picked;
+    scrollbar-background: $block;
 }
 
 #missing-library-list,
@@ -532,7 +699,7 @@ MissingLibraryDialog {
 #dialog-title {
     height: 2;
     text-style: bold;
-    color: ansi_blue;
+    color: $tint;
 }
 
 #dialog-body {
@@ -541,21 +708,7 @@ MissingLibraryDialog {
 
 #dialog-help {
     height: 2;
-    text-style: dim;
-}
-
-#dialog-actions {
-    height: 2;
-    grid-size: 2 1;
-    grid-columns: 1fr 1fr;
-}
-
-#dialog-actions DialogAction {
-    background: transparent;
-    border: none;
-    color: ansi_blue;
-    text-style: bold;
-    text-align: center;
+    color: $faint;
 }
 
 #downloads-summary {
@@ -572,7 +725,7 @@ MissingLibraryDialog {
 }
 
 #downloads-status.-error {
-    color: ansi_red;
+    color: $bad;
 }
 
 #downloads-main {
@@ -585,8 +738,8 @@ MissingLibraryDialog {
 
 .downloads-panel {
     height: 1fr;
-    border: round ansi_cyan;
-    padding: 0 1;
+    background: $block;
+    padding: 1 2;
 }
 
 #download-queue-scroll,
@@ -596,8 +749,8 @@ MissingLibraryDialog {
     overflow-x: hidden;
     background: transparent;
     scrollbar-size-vertical: 1;
-    scrollbar-color: ansi_blue;
-    scrollbar-background: transparent;
+    scrollbar-color: $picked;
+    scrollbar-background: $block;
     scrollbar-corner-color: transparent;
 }
 
@@ -621,35 +774,7 @@ MissingLibraryDialog {
 }
 
 #library-status.-error {
-    color: ansi_red;
-}
-
-#library-controls {
-    height: 4;
-    layout: grid;
-    grid-size: 2 1;
-    grid-columns: 2fr 1fr;
-    grid-gutter: 0 1;
-}
-
-.library-filter {
-    height: 4;
-}
-
-#library-controls Select,
-#library-controls SelectOverlay {
-    background: transparent;
-    color: ansi_default;
-}
-
-#library-controls SelectOverlay {
-    border: tall ansi_blue;
-}
-
-#library-controls .option-list--option-highlighted {
-    background: transparent;
-    color: ansi_blue;
-    text-style: bold;
+    color: $bad;
 }
 
 #library-main {
@@ -662,8 +787,8 @@ MissingLibraryDialog {
 
 .library-panel {
     height: 1fr;
-    border: round ansi_cyan;
-    padding: 0 1;
+    background: $block;
+    padding: 1 2;
 }
 
 #library-tracks-scroll,
@@ -673,8 +798,8 @@ MissingLibraryDialog {
     overflow-x: hidden;
     background: transparent;
     scrollbar-size-vertical: 1;
-    scrollbar-color: ansi_blue;
-    scrollbar-background: transparent;
+    scrollbar-color: $picked;
+    scrollbar-background: $block;
     scrollbar-corner-color: transparent;
 }
 
@@ -687,7 +812,7 @@ MissingLibraryDialog {
 #settings-warning {
     height: 2;
     padding: 0 1;
-    color: ansi_blue;
+    color: $tint;
     text-style: bold;
 }
 
@@ -698,7 +823,7 @@ MissingLibraryDialog {
 }
 
 #settings-status.-error {
-    color: ansi_red;
+    color: $bad;
 }
 
 #settings-scroll {
@@ -707,8 +832,8 @@ MissingLibraryDialog {
     overflow-x: hidden;
     background: transparent;
     scrollbar-size-vertical: 1;
-    scrollbar-color: ansi_blue;
-    scrollbar-background: transparent;
+    scrollbar-color: $picked;
+    scrollbar-background: $block;
     scrollbar-corner-color: transparent;
 }
 
@@ -723,8 +848,8 @@ MissingLibraryDialog {
 .settings-panel {
     height: auto;
     min-height: 8;
-    border: round ansi_cyan;
-    padding: 0 1;
+    background: $block;
+    padding: 1 2;
 }
 
 #settings-configuration,
@@ -739,35 +864,8 @@ MissingLibraryDialog {
     height: auto;
     min-height: 3;
     margin-top: 1;
-    border-top: solid ansi_cyan;
-    padding: 0 1;
+        padding: 0 1;
     background: transparent;
-}
-
-#placeholder-panel {
-    border: round ansi_cyan;
-    padding: 2 3;
-    height: auto;
-    max-width: 72;
-}
-
-#player-bar {
-    height: 3;
-    padding: 0 2;
-    border-top: solid ansi_cyan;
-    background: transparent;
-}
-
-#status-footer {
-    height: 2;
-    padding: 0 2;
-    border-top: solid ansi_cyan;
-    text-style: dim;
-}
-
-Screen.-narrow #primary-navigation NavigationItem {
-    min-width: 7;
-    margin: 0;
 }
 
 Screen.-narrow #dashboard-panels {
@@ -780,33 +878,7 @@ Screen.-narrow #catalogue-panel {
 }
 
 Screen.-narrow #screen-content {
-    padding: 1;
-}
-
-Screen.-narrow #browse-controls {
-    grid-size: 4 1;
-    grid-columns: 3fr 2fr 2fr 2fr;
-    grid-rows: 4;
-}
-
-Screen.-narrow #browse-main {
-    grid-size: 1 2;
-    grid-columns: 1fr;
-    grid-rows: 2fr 1fr;
-}
-
-Screen.-narrow #browse-pagination {
-    padding: 0;
-}
-
-Screen.-short #screen-title {
-    display: none;
-}
-
-Screen.-short #browse-status,
-Screen.-short #browse-pagination,
-Screen.-short .browse-panel .panel-title {
-    height: 1;
+    margin: 0 1;
 }
 
 Screen.-downloads-narrow #downloads-main {
@@ -857,10 +929,6 @@ Screen.-short .library-panel .panel-title {
     height: 1;
 }
 
-Screen.-library-compact #screen-title {
-    display: none;
-}
-
 Screen.-library-compact #library-summary,
 Screen.-library-compact #library-status,
 Screen.-library-compact #library-preview,
@@ -874,13 +942,47 @@ Screen.-settings-narrow #settings-main {
     grid-columns: 1fr;
 }
 
-Screen.-settings-compact #screen-title {
-    display: none;
-}
-
 Screen.-settings-compact #settings-warning,
 Screen.-settings-compact #settings-status,
 Screen.-settings-compact #settings-position,
 Screen.-settings-compact .settings-panel .panel-title {
     height: 1;
+}
+
+LyricsUpdatesDialog {
+    align: center middle;
+}
+
+#lyrics-updates-dialog {
+    width: 110;
+    max-width: 96%;
+    height: 86%;
+    padding: 1 2;
+    background: $raised;
+}
+
+#lyrics-updates-title, #lyrics-updates-summary, #lyrics-updates-help {
+    height: auto;
+    text-style: bold;
+}
+
+#lyrics-updates-main {
+    height: 1fr;
+    layout: grid;
+    grid-size: 2 1;
+    grid-columns: 2fr 3fr;
+    grid-gutter: 0 1;
+}
+
+#lyrics-updates-list-scroll, #lyrics-updates-detail-scroll {
+    height: 1fr;
+    background: $block;
+    padding: 1 2;
+    scrollbar-color: $picked;
+    scrollbar-background: $block;
+}
+
+#lyrics-updates-list, #lyrics-updates-detail {
+    height: auto;
+    background: transparent;
 }

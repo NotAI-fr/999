@@ -161,8 +161,9 @@ confirmation. Active download cancellation remains unimplemented.
 Browse selection is an in-memory set keyed by stable catalogue song ID. Marks
 may span pages only within one logical search and are cleared when the search or
 server-side filters change. Batch Add revalidates queue and destination
-duplicates immediately before one atomic persistent write; it never starts a
-download. Durable acquisition jobs remain hidden behind this song-oriented
+duplicates immediately before one atomic persistent write. Since 2026-12-30 the
+added songs then start downloading at once, by the owner's decision; songs that
+already waited keep waiting, and more than 500 MB is asked about first. Durable acquisition jobs remain hidden behind this song-oriented
 operation.
 
 The backend can remain technical while the user interface becomes friendly.

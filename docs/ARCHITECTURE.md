@@ -258,12 +258,17 @@ that only draws its current state.
 
 `services/download_runner.py` runs the downloads, on its own thread and without
 importing Textual. It runs one download at a time, whichever screen asked for
-it, and stops between songs. The app owns one `DownloadRunner` and passes its
-news to the Downloads screen.
+it, and stops between songs. `add` starts songs that were just queued, or puts
+them after the running ones. The app owns one `DownloadRunner` and passes its
+news to the Downloads screen and the tabs.
+
+`services/owned_songs.py` tells which catalogue songs are already in the music
+folder, by the same rules that make Downloads skip them.
 
 Shared parts of the screens: `tui/row_list.py` draws only the visible rows of a
-list, `tui/dialogs.py` has the confirmation and menu windows, and `tui/app.tcss`
-is the stylesheet.
+list, `tui/dialogs.py` has the confirmation, menu and song info windows,
+`tui/screens/base.py` the frame with tabs, player and key line, `tui/palette.py`
+the colours and `tui/app.tcss` the stylesheet.
 
 ## CLI layer
 

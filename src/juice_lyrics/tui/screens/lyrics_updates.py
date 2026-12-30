@@ -15,6 +15,7 @@ from textual.widget import Widget
 from textual.widgets import Static
 from textual.worker import Worker, WorkerState
 
+from ..palette import DARK
 from ...services.library_status import LibrarySnapshot
 from ...services.lyrics_updates import (
     LyricsApplyResult,
@@ -45,40 +46,6 @@ _KIND_LABEL = {
 
 class LyricsUpdatesDialog(ModalScreen[bool]):
     """Dismisses with ``True`` when files were written so the Library refreshes."""
-
-    DEFAULT_CSS = """
-    #lyrics-updates-dialog {
-        width: 110;
-        max-width: 96%;
-        height: 86%;
-        padding: 1 2;
-        border: round ansi_cyan;
-        background: transparent;
-    }
-    #lyrics-updates-title, #lyrics-updates-summary, #lyrics-updates-help {
-        height: auto;
-        text-style: bold;
-    }
-    #lyrics-updates-main {
-        height: 1fr;
-        layout: grid;
-        grid-size: 2 1;
-        grid-columns: 2fr 3fr;
-        grid-gutter: 0 1;
-    }
-    #lyrics-updates-list-scroll, #lyrics-updates-detail-scroll {
-        height: 1fr;
-        border: round ansi_cyan;
-        padding: 0 1;
-        background: transparent;
-        scrollbar-color: ansi_blue;
-        scrollbar-background: transparent;
-    }
-    #lyrics-updates-list, #lyrics-updates-detail {
-        height: auto;
-        background: transparent;
-    }
-    """
 
     def __init__(
         self,
@@ -211,15 +178,18 @@ class LyricsUpdatesDialog(ModalScreen[bool]):
             return
         text = Text()
         text.append(f"{len(report.skipped)} skipped: not recognised in the catalogue\n", style="bold")
-        text.append("They are left alone so lyrics never go to the wrong song.\n\n", style="dim")
+        text.append("They are left alone so lyrics never go to the wrong song.\n\n", style=self._faint)
         for skipped in report.skipped:
             text.append(f"{skipped.reference}\n")
-            text.append(f"  {skipped.reason}\n", style="dim")
+            text.append(f"  {skipped.reason}\n", style=self._faint)
         detail.update(text)
         self.query_one("#lyrics-updates-detail-scroll", VerticalScroll).scroll_home(animate=False)
 
-    @staticmethod
-    def _detail_text(update: LyricsUpdate) -> Text:
+    @property
+    def _faint(self) -> str:
+        return self.app.theme_variables.get("faint", DARK["faint"])
+
+    def _detail_text(self, update: LyricsUpdate) -> Text:
         text = Text()
         text.append(f"{update.title}\n", style="bold")
         text.append(f"{update.reference}\n")
@@ -232,11 +202,12 @@ class LyricsUpdatesDialog(ModalScreen[bool]):
                 "same lyrics line by line and is kept unless you select this (Space). Many players\n"
                 "can't show word-for-word lyrics. Set word_lyrics = \"word\" in config.toml to always use them.\n"
             )
+        colors = {**DARK, **self.app.theme_variables}
         for line in update.diff[:400]:
-            style = "green" if line.startswith("+") else "red" if line.startswith("-") else "dim"
+            style = colors["good"] if line.startswith("+") else colors["bad"] if line.startswith("-") else colors["faint"]
             text.append(line + "\n", style=style)
         if len(update.diff) > 400:
-            text.append(f"… {len(update.diff) - 400} more line(s)\n", style="dim")
+            text.append(f"… {len(update.diff) - 400} more line(s)\n", style=self._faint)
         return text
 
     def _show_result(self, result: LyricsApplyResult) -> None:

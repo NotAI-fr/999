@@ -34,7 +34,7 @@ user data.
 The core download journey is:
 
 ```text
-Browse → Add → Downloads → Download queue → Done
+Browse → a → downloads while you keep browsing
 ```
 
 The normal local-library action is Library → `r` → **Refresh Library**.

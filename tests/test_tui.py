@@ -10,7 +10,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from juice_lyrics.config.settings import Settings
 from juice_lyrics.services import CatalogueFilterMetadata, LibraryStatus, QueueSnapshot
 from juice_lyrics.tui import JuiceLyricsApp
+from juice_lyrics.tui.palette import DARK, LIGHT
 from juice_lyrics.tui.screens.base import NavigationItem
+import pytest
 from textual.widgets import Button, Static
 
 
@@ -266,16 +268,13 @@ def test_click_navigation_switches_and_active_indicator_follows_screen(tmp_path)
         async with app.run_test() as pilot:
             await pilot.pause()
             assert app.query_one("#nav-dashboard").has_class("-current")
-            assert "[1 Dashboard]" in _rendered(app, "#nav-dashboard")
+            assert "1 Home" in _rendered(app, "#nav-dashboard")
             assert "2 Browse" in _rendered(app, "#nav-browse")
-            assert "[2 Browse]" not in _rendered(app, "#nav-browse")
             await pilot.click("#nav-browse")
             await pilot.pause()
             assert app.screen.id == "screen-browse"
             assert app.query_one("#nav-browse").has_class("-current")
             assert not app.query_one("#nav-dashboard").has_class("-current")
-            assert "[2 Browse]" in _rendered(app, "#nav-browse")
-            assert "[1 Dashboard]" not in _rendered(app, "#nav-dashboard")
             assert app.focused is None
             await pilot.press("slash")
             assert app.focused is app.query_one("#browse-query")
@@ -468,39 +467,32 @@ def test_narrow_terminal_uses_single_column_dashboard(tmp_path):
     asyncio.run(scenario())
 
 
-def test_ansi_mode_and_tui_styles_avoid_forced_theme_colors(tmp_path):
-    app = _app(tmp_path)
-    css = app.CSS.lower()
+def _contrast(first: str, second: str) -> float:
+    def light(color: str) -> float:
+        parts = [int(color[index:index + 2], 16) / 255 for index in (1, 3, 5)]
+        red, green, blue = (part / 12.92 if part <= 0.03928 else ((part + 0.055) / 1.055) ** 2.4 for part in parts)
+        return 0.2126 * red + 0.7152 * green + 0.0722 * blue
 
-    assert app.ansi_color is True
-    assert not re.search(r"#[0-9a-f]{3}(?:[0-9a-f]{3})?\\b", css)
-    assert "rgb(" not in css
-    assert "$primary" not in css
-    assert "$secondary" not in css
-    assert "$accent" not in css
+    high, low = sorted((light(first), light(second)), reverse=True)
+    return (high + 0.05) / (low + 0.05)
 
 
-def test_active_navigation_uses_plain_static_widget_and_ansi_text_only(tmp_path):
-    app = _app(tmp_path)
-    css = app.CSS.lower()
-    item_rule = css.split(
-        "#primary-navigation navigationitem {", 1
-    )[1].split("}", 1)[0]
-    active_rule = css.split(
-        "#primary-navigation navigationitem.-current:hover", 1
-    )[1].split("}", 1)[0]
+@pytest.mark.parametrize("colors", [DARK, LIGHT])
+def test_text_is_easy_to_read_on_every_layer(colors):
+    for text in ("ink", "faint", "tint", "good", "bad"):
+        for layer in ("ground", "block", "raised", "picked"):
+            assert _contrast(colors[text], colors[layer]) >= 4.5, (text, layer)
 
+
+def test_all_colours_come_from_the_palette(tmp_path):
+    css = _app(tmp_path).CSS.lower()
+
+    assert not re.search(r"#[0-9a-f]{3}(?:[0-9a-f]{3})?\s*[;%]", css)
+    assert "rgb(" not in css and "ansi_" not in css
+    assert not {"$primary", "$secondary", "$accent"} & set(re.findall(r"\$[a-z-]+", css))
+
+
+def test_navigation_is_plain_text_that_never_takes_the_focus():
     assert issubclass(NavigationItem, Static)
     assert not issubclass(NavigationItem, Button)
     assert NavigationItem.can_focus is False
-    assert "background: transparent" in item_rule
-    assert "border: none" in item_rule
-    assert "background" not in active_rule
-    assert "color: ansi_blue" in active_rule
-    assert "text-style: bold" in active_rule
-    assert "underline" not in css
-    assert "reverse" not in active_rule
-    assert "navigationitem:focus" not in css
-    assert "navigationitem:focus-within" not in css
-    assert "navigationitem.-selected" not in css
-    assert "navigationitem.-active" not in css

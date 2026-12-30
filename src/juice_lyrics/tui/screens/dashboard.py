@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Mapping, Callable, Iterable
 from typing import Any
 
 from rich.text import Text
@@ -11,6 +11,7 @@ from textual.widget import Widget
 from textual.widgets import Static
 from textual.worker import Worker, WorkerState
 
+from ..palette import DARK
 from ...services import LibraryStatus, QueueSnapshot
 from ...services.catalogue import CatalogueStats
 from .base import HubScreen
@@ -67,7 +68,7 @@ class DashboardScreen(HubScreen):
 
     def compose_content(self) -> Iterable[Widget]:
         with Horizontal(id="dashboard-hero"):
-            yield Static(Text("\n".join(_LOGO), style="bold magenta"), id="dashboard-logo")
+            yield Static(Text("\n".join(_LOGO), style=f"bold {self.app.theme_variables['tint']}"), id="dashboard-logo")
             with Vertical(id="dashboard-intro"):
                 yield Static(Text("Juice WRLD Music Hub", style="bold"), id="dashboard-tagline")
                 yield Static(self._actions_text(), id="dashboard-actions")
@@ -85,15 +86,14 @@ class DashboardScreen(HubScreen):
                 yield Static("Loading…", id="catalogue-data", markup=False)
                 yield Static("", id="catalogue-error", classes="panel-error", markup=False)
 
-    @staticmethod
-    def _actions_text() -> Text:
+    def _actions_text(self) -> Text:
         text = Text()
         for index, (key, name, description) in enumerate(_ACTIONS):
             if index:
                 text.append("\n")
-            text.append(f" {key} ", style="bold reverse")
+            text.append(f" {key} ", style=f"bold {self.app.theme_variables['tint']}")
             text.append(f" {name}", style="bold")
-            text.append(f"  {description}", style="dim")
+            text.append(f"  {description}", style=self.app.theme_variables["faint"])
         return text
 
     def on_mount(self) -> None:
@@ -195,14 +195,14 @@ class DashboardScreen(HubScreen):
         text.append(f"Path                 {status.library_path}\n")
         text.append(f"Audio tracks         {status.track_count}\n")
         text.append("Lyrics coverage      ")
-        style = "green" if status.track_count and with_lyrics >= status.track_count else "yellow"
+        style = self.app.theme_variables["tint"]
         text.append(meter(with_lyrics, status.track_count), style=style)
         text.append(f" {_percent(with_lyrics, status.track_count)}\n")
         text.append(f"Synced lyrics        {status.embedded_synced_count}\n")
         text.append(f"Plain lyrics         {status.embedded_plain_count}\n")
         text.append(
             f"Missing / invalid    {status.missing_or_invalid_count}\n",
-            style="yellow" if status.missing_or_invalid_count else "",
+            style=self.app.theme_variables["bad"] if status.missing_or_invalid_count else "",
         )
         text.append(f"New / changed        {status.new_or_changed_count}\n")
         text.append(f"Backups              {status.backup_count}\n")
@@ -248,10 +248,10 @@ class DashboardScreen(HubScreen):
             error.update(f"Warning: {failure or 'Unknown catalogue error'}")
             return
         error.update("")
-        data.update(catalogue_text(stats))
+        data.update(catalogue_text(stats, self.app.theme_variables))
 
 
-def catalogue_text(stats: CatalogueStats) -> Text:
+def catalogue_text(stats: CatalogueStats, colors: Mapping[str, str] = DARK) -> Text:
     """Render catalogue counts as labelled rows with small proportional bars."""
 
     text = Text(no_wrap=True, overflow="ellipsis")
@@ -271,11 +271,11 @@ def catalogue_text(stats: CatalogueStats) -> Text:
         whole = stats.total_songs if stats.total_songs else largest
         for name, count in group.counts[:_GROUP_ROWS]:
             text.append(f"{name[:18]:18} ")
-            text.append(meter(count, whole, 10), style="magenta")
+            text.append(meter(count, whole, 10), style=colors["tint"])
             text.append(f" {count:,}\n")
         hidden = len(group.counts) - _GROUP_ROWS
         if hidden > 0:
-            text.append(f"…and {hidden} more\n", style="dim")
+            text.append(f"…and {hidden} more\n", style=colors["faint"])
         rows += 1
     if not rows:
         text.append("No catalogue counts were returned.")

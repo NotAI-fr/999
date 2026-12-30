@@ -12,37 +12,63 @@ This opens the terminal interface. It does not download anything or rewrite
 rmpc configuration. If the default library is missing, Settings shows the
 configured path and the next action without a traceback.
 
-Press `?` from any section for the scrollable keyboard guide. The bottom lines
-show the most common actions for the current section. Use `1`–`5` to switch
-sections when not typing, `↑`/`↓` to move, `Enter` for details, `Esc` to return,
-and `q` to quit. Digits and `q` type normally in a focused search field; Enter
-submits the search and returns focus to the results.
-The Dashboard shows library lyric coverage, the download queue, and catalogue
-counts from the API's `/stats/` endpoint (cached like other catalogue data;
-`r` refreshes it).
+Press `?` in any section for its keys. The bottom line shows the most useful
+ones. These work everywhere:
+
+| Key | What it does |
+| --- | --- |
+| `1` to `4` | Home, Browse, Library, Downloads |
+| `/` | Search |
+| `Enter` | What you can do with the selected item |
+| `m` | More: next or previous song, refresh, settings, help, quit |
+| `p`, `←`, `→` | Pause the player, or skip 5 seconds |
+| `Esc` | Close a window or leave a search field |
+
+Letters type normally in a focused search field. `Enter` submits the search and
+returns to the results.
+
+Home shows library lyric coverage, the download queue, and catalogue counts from
+the API's `/stats/` endpoint, cached like other catalogue data.
+
+### Browse
+
 Browse searches titles by default, and the catalogue also matches alternate
-titles: when a result matched by another name, the row shows
-`Title (aka Other name)` and the details list every alternate title. Set
-**Search in** to **Lyrics** to find a song from a line you remember; each result
-then shows the first matching lyric line. Press `c` to view a song's cover art.
-Covers are fetched only when you ask and are cached; with the optional
-`Pillow` package installed (`pipx inject 999 Pillow`, or the
-`covers` extra) the cover is drawn in the terminal, otherwise `o` opens it in
-your image viewer.
-Press `l` in Browse to listen to the selected song before acquiring it, and `l`
-again to pause. A small player stays at the bottom while you keep browsing:
-`P` pauses or resumes in any section, `[` and `]` skip 5 seconds, and `X` closes
-it. `<` and `>` play the previous or next song on the page of results the song
-came from, and `+` adds the playing song to Downloads. The player shows the
-current line of the site's timed lyrics, so you can check them first. A song
-without main audio plays its session edit. You can also click the time line and
-the buttons. The song is streamed, so nothing is saved. This needs `mpv` from
-your system's packages.
-Browse uses `Space` to mark songs and `a` to add the current or marked songs
-directly to Downloads; adding does not start a download. In Downloads, `d`
-downloads one selected song, `t` retries a failed song, and `A` starts the
-whole queue after confirmation. Library Sync, local refresh, verification, and
-maintenance preview do not change audio or lyrics. Applying maintenance,
+titles: a song found by another name shows as `Title (aka Other name)`. Change
+**Titles** to **Lyrics** to find a song from a line you remember. Categories and
+eras can be chosen with or without a search. The list loads more songs by itself
+as you move down. A song that is already in your music folder says "Have it", and
+one the site has no file for says "No audio".
+
+- `l` listens to the selected song, and again pauses it.
+- `a` downloads it straight away. You can keep browsing or add more songs, which
+  download one after another. 999 only asks first above 500 MB.
+- `Space` ticks a song and moves to the next one. `a` then downloads every ticked
+  song.
+- `Enter` opens a menu with the rest: Song info, the session edit, the session
+  files, cover art, and ticking the whole list.
+
+**Song info** shows other names, era, category, length, artists, producers,
+lyrics, session files, and where your own file is.
+
+Covers are fetched only when you ask and are cached. With the optional `Pillow`
+package installed (`pipx inject 999 Pillow`, or the `covers` extra) the cover is
+drawn in the terminal, otherwise `o` opens it in your image viewer.
+
+### Player
+
+The player stays at the bottom of every section while a song plays, and shows the
+current line of the site's timed lyrics, so you can check them first. You can
+also click its time line and keys. `m` has the next and previous song of the
+list, downloading the playing song, and closing the player. A song without main
+audio plays its session edit. The song is streamed, so nothing is saved. This
+needs `mpv` from your system's packages.
+
+### Downloads and Library
+
+Songs from Browse start by themselves. In Downloads, `d` downloads one waiting
+song, `t` retries a failed song, `A` starts the whole queue after confirmation,
+and `s` stops after the current song. Library Sync, local refresh, verification,
+and maintenance preview do not change audio or lyrics. Applying maintenance,
 restoring, and changing rmpc setup remain cancel-first confirmations: `y`
 confirms immediately, `n`/`Esc` cancels, and initial `Enter` cancels.
 

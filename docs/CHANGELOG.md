@@ -6,8 +6,27 @@ published.
 
 ## [Unreleased]
 
+### Added
+
+- `Enter` on a song in Browse opens a menu with everything you can do with it,
+  including **Song info**: other names, era, length, artists, producers, lyrics,
+  session files and where your own file is.
+- Browse marks songs that are already in your music folder with "Have it".
+- `m` opens a menu with the things that are needed now and then.
+
 ### Changed
 
+- New look: softly tinted blocks with their own dark colours instead of boxes and
+  lines, and one line of keys at the bottom.
+- `a` in Browse downloads at once and you can keep browsing. Songs that were
+  already waiting in Downloads keep waiting. 999 asks first above 500 MB.
+- Browse is one long list that loads more songs by itself, with the search and
+  the filters on one line. Lyrics show up when you rest on a song.
+- Fewer keys. In Browse, `n`, `p`, `M`, `u`, `c`, `s` and `S` moved into the Enter
+  menu or are no longer needed. The player uses `p` to pause and `←` `→` to skip;
+  `P`, `[`, `]`, `<`, `>`, `+` and `X` are gone and their actions are in `m`. In
+  Library, player integration moved from `p` to the More menu (`x`).
+- `Esc` closes windows a little sooner.
 - Moving through a large Library is as quick as through a small one. Lists only
   draw the songs on screen.
 - While the queue downloads, Downloads shows the progress of each song and
