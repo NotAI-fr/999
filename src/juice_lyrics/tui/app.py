@@ -8,6 +8,7 @@ from textual import work
 from textual.app import App
 from textual.binding import Binding
 from textual.message import Message
+from textual.notifications import SeverityLevel
 from textual.screen import ModalScreen
 
 from ..api.client import get_cover_art
@@ -268,6 +269,7 @@ class JuiceLyricsApp(App[None]):
             ),
         )
         self._queueing_track: PreviewTrack | None = None
+        self._download_position = 0
         self._preview_news_waiting = False
         self._preview_track: PreviewTrack | None = None
 
@@ -296,6 +298,7 @@ class JuiceLyricsApp(App[None]):
             BrowseScreen(
                 self.settings,
                 search_provider=self.catalogue_search_provider,
+                downloads_provider=self.downloads_queue_provider,
                 details_provider=self.catalogue_details_provider,
                 filters_provider=self.catalogue_filters_provider,
                 queue_plan_provider=self.queue_plan_provider,
@@ -380,6 +383,11 @@ class JuiceLyricsApp(App[None]):
 
     def on_downloads_changed(self, event: DownloadsChanged) -> None:
         self._download_news_waiting = False
+        position = self.download_runner.activity.position
+        if position > self._download_position > 0:
+            # A song just finished, so its clock becomes a tick.
+            self._browse_screen.invalidate_owned()
+        self._download_position = position
         self._show_downloading()
         self._downloads_screen.downloads_changed()
 
@@ -392,8 +400,24 @@ class JuiceLyricsApp(App[None]):
         self._show_downloading()
         self._downloads_screen.download_finished(event.finished)
         if event.finished.message and self._hub_screen is not self._downloads_screen:
-            hint = "\nPress 4 to see why." if event.finished.failed else ""
+            hint = " · 4 to see why" if event.finished.failed else ""
             self.notify(event.finished.message + hint, severity="warning" if hint or not event.finished.ok else "information")
+
+    def notify(
+        self,
+        message: str,
+        *,
+        title: str = "",
+        severity: SeverityLevel = "information",
+        timeout: float | None = None,
+    ) -> None:
+        """Say it in the frame of the section instead of in a pop-up."""
+
+        screen = self._hub_screen
+        if screen is None:
+            super().notify(message, title=title, severity=severity, timeout=timeout)
+        else:
+            screen.say(message, bad=severity != "information", seconds=timeout or 4)
 
     def _show_downloading(self) -> None:
         if self._hub_screen is not None:
@@ -413,6 +437,12 @@ class JuiceLyricsApp(App[None]):
         self._show_downloading()
 
     @property
+    def _browse_screen(self) -> BrowseScreen:
+        screen = self.get_screen("browse")
+        assert isinstance(screen, BrowseScreen)
+        return screen
+
+    @property
     def _downloads_screen(self) -> DownloadsScreen:
         screen = self.get_screen("downloads")
         assert isinstance(screen, DownloadsScreen)
@@ -424,9 +454,7 @@ class JuiceLyricsApp(App[None]):
             invalidate = getattr(screen, "invalidate_snapshot", None)
             if callable(invalidate):
                 invalidate()
-        browse = self.get_screen("browse")
-        if isinstance(browse, BrowseScreen):
-            browse.invalidate_owned()
+        self._browse_screen.invalidate_owned()
 
     def action_refresh_active(self) -> None:
         refresh_library = getattr(self.screen, "action_refresh_library", None)

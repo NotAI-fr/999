@@ -253,7 +253,7 @@ class LyricsUpdatesDialog(ModalScreen[bool]):
             event.stop()
             return
         if key in {"escape", "q"} and self._apply_worker is not None and not self._apply_worker.is_finished:
-            self.app.notify("Still writing lyrics. You can close this when it finishes.")
+            self._set_summary("Still writing lyrics. You can close this when it finishes.")
         elif key in {"escape", "q"}:
             self.dismiss(self.changed_files)
         elif key == "question_mark":

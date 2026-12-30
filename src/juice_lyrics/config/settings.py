@@ -82,6 +82,8 @@ class Settings:
     # Word-for-word (karaoke) lyrics from the site: "line" writes them with
     # line timing only; "word" keeps the per-word timestamps.
     word_lyrics: str = "line"
+    # Signs in lists: "nerd" needs a Nerd Font in the terminal, "plain" does not.
+    icons: str = "nerd"
     # Deprecated compatibility field. New LRC output is always beside audio.
     lyrics_dir_explicit: bool = False
 

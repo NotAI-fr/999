@@ -41,6 +41,7 @@ from juice_lyrics.services.download_queue import (
 from juice_lyrics.acquisition.models import AcquisitionItem
 from juice_lyrics.tui import JuiceLyricsApp
 from juice_lyrics.tui.help import guide_text
+from juice_lyrics.tui.icons import NERD, PLAIN
 from juice_lyrics.tui.row_list import RowList
 
 
@@ -621,7 +622,8 @@ def test_details_say_what_lyrics_a_song_has(tmp_path):
             assert "Plain lyrics" in _text(app, "#browse-details")
             await pilot.press("down")
             assert "No lyrics" in _text(app, "#browse-details")
-            assert "No audio" in _text(app, "#browse-results").splitlines()[2]
+            assert NERD.no_audio in _text(app, "#browse-results").splitlines()[2]
+            assert "No audio on the site" in _text(app, "#browse-details")
             await _until(pilot, lambda: "the site is away" in _text(app, "#browse-details"))
 
     asyncio.run(scenario())
@@ -1192,12 +1194,12 @@ def test_space_ticks_songs_and_the_menu_ticks_or_unticks_all(tmp_path):
         async with app.run_test(size=(100, 30)) as pilot:
             browse = await _open_browse(app, pilot)
             await _submit(app, pilot, "songs")
-            assert "✓" not in _text(app, "#browse-results")
+            assert NERD.unticked not in _text(app, "#browse-results")
             assert "a Download" in _text(app, "#key-line")
             # Ticking moves on, so several songs are quick.
             await pilot.press("space", "space")
             assert set(browse.marked) == {"1", "2"} and _chosen(app) == "Unavailable"
-            assert [line[0] for line in _text(app, "#browse-results").splitlines()] == ["✓", "✓", " "]
+            assert [line[0] for line in _text(app, "#browse-results").splitlines()] == [NERD.ticked, NERD.ticked, NERD.unticked]
             assert "2 ticked" in _text(app, "#browse-status")
             assert "a Download 2" in _text(app, "#key-line")
             await pilot.press("up", "space")
@@ -1409,7 +1411,7 @@ def test_a_very_large_download_asks_first(tmp_path):
     asyncio.run(scenario())
 
 
-def test_songs_in_the_music_folder_say_have_it(tmp_path):
+def test_songs_in_the_music_folder_have_a_tick(tmp_path):
     songs = (_result(1, "First"), _result(2, "Second"))
     folder = tmp_path / "music" / "Sorted"
     folder.mkdir(parents=True)
@@ -1423,10 +1425,64 @@ def test_songs_in_the_music_folder_say_have_it(tmp_path):
             await _until(pilot, lambda: browse.owned)
             await pilot.pause()
             first, second = _text(app, "#browse-results").splitlines()
-            assert "Have it" in second and "Have it" not in first
+            assert f"Second {NERD.have}" in second and NERD.have not in first
             # A finished download shows up without searching again.
             (folder / "First.mp3").write_bytes(b"audio")
             app.invalidate_library_views()
             await _until(pilot, lambda: len(browse.owned) == 2)
+
+    asyncio.run(scenario())
+
+
+def test_a_song_in_downloads_has_a_clock_and_plain_icons_need_no_special_font(tmp_path):
+    songs = (_result(1, "First"), _result(2, "Second"))
+    statuses = {"1": DownloadQueueItemStatus.QUEUED, "2": DownloadQueueItemStatus.FAILED}
+
+    def downloads():
+        items = tuple(
+            DownloadQueueItem(
+                reference=f"{song_id}:0", song_id=song_id, title="", artist=None, category=None, era=None,
+                destination=tmp_path / "x.mp3", status=status, bytes_written=0, expected_bytes=None,
+                failure_stage=None, error=None, retryable=False, queued_at="2026-08-30T12:00:00+00:00",
+            )
+            for song_id, status in statuses.items()
+        )
+        return DownloadQueueSnapshot(items, 1, 0, 0, 1, 0)
+
+    async def scenario():
+        for name, icons in (("nerd", NERD), ("plain", PLAIN)):
+            app = _app(tmp_path, search=lambda *args, **kwargs: songs, downloads=downloads)
+            app.settings.icons = name
+            async with app.run_test(size=(120, 30)) as pilot:
+                browse = await _open_browse(app, pilot)
+                await _submit(app, pilot, "songs")
+                await _until(pilot, lambda: browse.waiting)
+                await pilot.pause()
+                first, second = _text(app, "#browse-results").splitlines()
+                assert f"First {icons.waiting}" in first and icons.waiting not in second
+                assert "In Downloads" in _text(app, "#browse-details")
+
+    asyncio.run(scenario())
+
+
+def test_messages_appear_in_the_frame_and_never_as_a_pop_up(tmp_path):
+    async def scenario():
+        app = _app(tmp_path, search=lambda *args, **kwargs: ())
+        async with app.run_test(size=(120, 30)) as pilot:
+            browse = await _open_browse(app, pilot)
+            app.notify("Downloaded 3 songs", timeout=0.2)
+            await pilot.pause()
+            assert _text(app, "#download-note") == "Downloaded 3 songs"
+            assert "Search" in _text(app, "#key-line")
+            await pilot.pause(0.3)
+            assert _text(app, "#download-note") == ""
+
+            # Too long for the top line, so it takes the place of the keys.
+            app.notify("A long message " * 6, severity="error", timeout=0.2)
+            await pilot.pause()
+            assert "A long message" in _text(app, "#key-line")
+            await pilot.pause(0.3)
+            assert "Search" in _text(app, "#key-line")
+            assert browse is app.screen and not app._notifications
 
     asyncio.run(scenario())

@@ -58,7 +58,7 @@ made up.
 **Browse:** search by title, alternate title or lyric, listen to a song, and
 download it while you keep browsing.
 
-![Browse with a title search, two ticked songs, the lyrics of the selected song and a song playing in the player bar](docs/assets/screenshots/browse.png)
+![Browse with a title search, ticks on songs that are in the library, a clock on one that is downloading, the lyrics of the selected song and a song playing in the player bar](docs/assets/screenshots/browse.png)
 
 **Lyric Updates:** see exactly which lines the site corrected before applying.
 
@@ -89,6 +89,10 @@ for more, and `?` for the keys.
 Listening is optional and uses [mpv](https://mpv.io), a small media player from
 your system's packages: `sudo pacman -S mpv`, `sudo apt install mpv` or
 `sudo dnf install mpv`. Everything else works without it.
+
+The icons beside songs need a [Nerd Font](https://www.nerdfonts.com) in your
+terminal. If you see boxes instead, set `icons = "plain"` in
+`~/.config/999/config.toml`.
 
 The same work can be done from the command line:
 

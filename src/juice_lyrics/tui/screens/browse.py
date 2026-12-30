@@ -27,6 +27,8 @@ from ...services.catalogue import (
     matched_alternate_title,
 )
 from ...services.download_queue import (
+    DownloadQueueItemStatus,
+    DownloadQueueSnapshot,
     QueueAddPlan,
     QueueAddResult,
     QueueAddStatus,
@@ -39,6 +41,7 @@ from ...services.owned_songs import OwnedSongs
 from ...services.preview import PreviewTrack, preview_track, session_edit_track
 from ...services.queue_additions import plan_media_or_session_edit, was_added
 from ...services.session_media import SessionAssetKind, SongSessionMedia, format_size
+from ..icons import icon_set
 from ..dialogs import ConfirmDialog, MenuDialog, SongInfoDialog
 from ..player_bar import fit
 from ..row_list import RowList
@@ -55,6 +58,11 @@ QueueAddProvider = Callable[[QueuePlan], QueuePlanResult]
 SessionMediaProvider = Callable[[Any, CatalogueSearchResult], SongSessionMedia]
 SessionPlanProvider = Callable[..., QueueBatchAddResult]
 OwnedProvider = Callable[[Any], OwnedSongs]
+_UNFINISHED = {
+    DownloadQueueItemStatus.QUEUED,
+    DownloadQueueItemStatus.DOWNLOADING,
+    DownloadQueueItemStatus.PROCESSING,
+}
 _PAGE_SIZE = 50
 # Load the next songs when fewer than this many are left below the screen.
 _READ_AHEAD = 20
@@ -141,6 +149,7 @@ class DetailsOutcome:
 class OwnedOutcome:
     songs: OwnedSongs | None
     files: dict[str, Path]
+    waiting: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -184,6 +193,7 @@ class BrowseScreen(HubScreen):
         session_plan_provider: SessionPlanProvider | None = None,
         cover_art_provider: CoverArtProvider | None = None,
         owned_provider: OwnedProvider = OwnedSongs,
+        downloads_provider: Callable[[], DownloadQueueSnapshot] | None = None,
     ) -> None:
         super().__init__("browse", "Browse")
         self._cover_art_provider = cover_art_provider
@@ -196,6 +206,8 @@ class BrowseScreen(HubScreen):
         self._session_media_provider = session_media_provider
         self._session_plan_provider = session_plan_provider
         self._owned_provider = owned_provider
+        self._downloads_provider = downloads_provider
+        self._icons = icon_set(settings.icons)
         # Every song loaded so far; current_page is the last page of them.
         self.results: tuple[CatalogueSearchResult, ...] = ()
         self.current_page: CataloguePage | None = None
@@ -210,6 +222,8 @@ class BrowseScreen(HubScreen):
         self._owned_worker: Worker[OwnedOutcome] | None = None
         self._owned_songs: OwnedSongs | None = None
         self.owned: dict[str, Path] = {}
+        # Songs in Downloads that are waiting or being downloaded.
+        self.waiting: frozenset[str] = frozenset()
         self._filters_worker: Worker[FiltersOutcome] | None = None
         self._queue_plan_worker: Worker[QueuePlanOutcome] | None = None
         self._queue_add_worker: Worker[QueuePlanResult] | None = None
@@ -421,7 +435,8 @@ class BrowseScreen(HubScreen):
                 self._apply_more(event.worker.result)
         elif event.worker is self._owned_worker:
             if event.state is WorkerState.SUCCESS:
-                self._owned_songs, self.owned = event.worker.result.songs, event.worker.result.files
+                found = event.worker.result
+                self._owned_songs, self.owned, self.waiting = found.songs, found.files, found.waiting
                 self._render_results()
                 self._render_details()
         elif event.worker is self._details_worker:
@@ -490,6 +505,7 @@ class BrowseScreen(HubScreen):
             self._set_status(result.message)
             self.app.start_downloads(result)
             self._render_results()
+            self._find_owned()
             self.show_keys()
         else:
             self._set_status(result.message, error=True)
@@ -576,7 +592,12 @@ class BrowseScreen(HubScreen):
     @work(thread=True, exclusive=True, group="owned-songs", exit_on_error=False)
     def _run_owned(self, results: tuple[CatalogueSearchResult, ...], songs: OwnedSongs | None) -> OwnedOutcome:
         songs = songs or self._owned_provider(self.settings)
-        return OwnedOutcome(songs, songs.find(results))
+        waiting: frozenset[str] = frozenset()
+        if self._downloads_provider is not None:
+            waiting = frozenset(
+                item.song_id for item in self._downloads_provider().items if item.song_id and item.status in _UNFINISHED
+            )
+        return OwnedOutcome(songs, songs.find(results), waiting)
 
     def invalidate_owned(self) -> None:
         """The music folder changed, so look again."""
@@ -876,22 +897,42 @@ class BrowseScreen(HubScreen):
         faint = colors["ink"] if index == self.selected_index else colors["faint"]
         key = self._song_key(result)
         era_width = 8 if width >= 42 else 0
-        title_width = max(8, width - era_width - 6 - 8 - (2 if self.marked else 0))
+        title_width = max(8, width - era_width - 6 - (3 if self.marked else 0))
         title, sign = self._display_title(result), ""
         playing = self.app.preview.snapshot.track
         if playing is not None and playing.is_for(result):
             sign = " ▶"
-        shown = fit(title, min(cell_len(title), title_width - 1 - len(sign)))
+        icon = self._icon(result)
+        icon = f" {icon}" if icon else ""
+        # One free cell more after the icon: some fonts draw icons wider.
+        shown = fit(title, min(cell_len(title), title_width - 2 - len(sign) - len(icon)))
         text = Text(no_wrap=True)
         if self.marked:
-            text.append("✓ " if key in self.marked else "  ", colors["tint"])
-        text.append(shown).append(sign, colors["tint"])
-        text.append(" " * (title_width - cell_len(shown) - len(sign)))
+            ticked = key in self.marked
+            text.append(
+                f"{self._icons.ticked if ticked else self._icons.unticked}  ", colors["tint"] if ticked else faint
+            )
+        text.append(shown).append(sign, colors["tint"]).append(icon, faint)
+        text.append(" " * (title_width - cell_len(shown) - len(sign) - len(icon)))
         if era_width:
             text.append(fit(result.era or "", era_width - 1) + " ", faint)
-        text.append(f"{result.length or '':6}", faint)
-        note = "Have it" if key in self.owned else "" if result.downloadable else "No audio"
-        return text.append(note, faint)
+        return text.append(f"{result.length or '':6}", faint)
+
+    def _icon(self, song: CatalogueSearchResult) -> str:
+        key = self._song_key(song)
+        if key in self.owned:
+            return self._icons.have
+        if key in self.waiting:
+            return self._icons.waiting
+        return "" if song.downloadable else self._icons.no_audio
+
+    def _icon_meaning(self, song: CatalogueSearchResult) -> str:
+        key = self._song_key(song)
+        if key in self.owned:
+            return "In your library"
+        if key in self.waiting:
+            return "In Downloads"
+        return "" if song.downloadable else "No audio on the site"
 
     def _display_title(self, result: CatalogueSearchResult) -> str:
         title = result.title or "Unknown title"
@@ -919,6 +960,8 @@ class BrowseScreen(HubScreen):
         if session is not None and session.files:
             have.append("session files")
         text.append("\n" + " · ".join(have), faint)
+        if meaning := self._icon_meaning(song):
+            text.append(f"\n{self._icon(song)}  {meaning}", faint)
         if song.alternate_titles:
             text.append("\nAlso called " + ", ".join(song.alternate_titles), faint)
         if song.lyric_match:

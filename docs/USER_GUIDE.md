@@ -36,8 +36,11 @@ Browse searches titles by default, and the catalogue also matches alternate
 titles: a song found by another name shows as `Title (aka Other name)`. Change
 **Titles** to **Lyrics** to find a song from a line you remember. Categories and
 eras can be chosen with or without a search. The list loads more songs by itself
-as you move down. A song that is already in your music folder says "Have it", and
-one the site has no file for says "No audio".
+as you move down. The icon beside a title says what you have: a tick is in your
+music folder, a clock is waiting or downloading, and a crossed circle has no
+audio on the site. The panel on the right says the same in words. The icons need
+a [Nerd Font](https://www.nerdfonts.com) in your terminal. If you see boxes
+instead, set `icons = "plain"` in `config.toml`.
 
 - `l` listens to the selected song, and again pauses it.
 - `a` downloads it straight away. You can keep browsing or add more songs, which
@@ -93,6 +96,7 @@ overwritten. `999 config init --print` shows the current defaults, and
 | --- | --- | --- |
 | `music_dir` | `~/Music/Juice WRLD/Unreleased` | Your music folder; downloads go here |
 | `word_lyrics` | `"line"` | `"word"` keeps word-for-word timing |
+| `icons` | `"nerd"` | `"plain"` shows icons that work without a Nerd Font |
 | `duration_tolerance` | `3.0` | Seconds of length difference still treated as the same recording |
 | `api_base` | `https://juicewrldapi.com/juicewrld` | Catalogue API address |
 | `timeout` | `20` | Seconds to wait for one API request |

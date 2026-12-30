@@ -11,7 +11,9 @@ published.
 - `Enter` on a song in Browse opens a menu with everything you can do with it,
   including **Song info**: other names, era, length, artists, producers, lyrics,
   session files and where your own file is.
-- Browse marks songs that are already in your music folder with "Have it".
+- Icons beside the title in Browse: a tick for songs already in your music
+  folder, a clock for songs in Downloads, and a sign when the site has no audio.
+  They need a Nerd Font; `icons = "plain"` in `config.toml` works with any font.
 - `m` opens a menu with the things that are needed now and then.
 
 ### Changed
@@ -26,6 +28,8 @@ published.
   menu or are no longer needed. The player uses `p` to pause and `←` `→` to skip;
   `P`, `[`, `]`, `<`, `>`, `+` and `X` are gone and their actions are in `m`. In
   Library, player integration moved from `p` to the More menu (`x`).
+- Short messages, such as "Downloaded 3 songs", appear in the top line instead of a
+  pop-up in the corner.
 - `Esc` closes windows a little sooner.
 - Moving through a large Library is as quick as through a small one. Lists only
   draw the songs on screen.

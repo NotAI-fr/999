@@ -268,7 +268,7 @@ folder, by the same rules that make Downloads skip them.
 Shared parts of the screens: `tui/row_list.py` draws only the visible rows of a
 list, `tui/dialogs.py` has the confirmation, menu and song info windows,
 `tui/screens/base.py` the frame with tabs, player and key line, `tui/palette.py`
-the colours and `tui/app.tcss` the stylesheet.
+the colours, `tui/icons.py` the signs and `tui/app.tcss` the stylesheet.
 
 ## CLI layer
 

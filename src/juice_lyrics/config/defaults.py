@@ -40,6 +40,12 @@ OPTIONS: tuple[tuple[str, object, str], ...] = (
         'line timing only (works in every player); "word" keeps per-word timing.',
     ),
     (
+        "icons",
+        "nerd",
+        'Icons beside song titles: "nerd" needs a Nerd Font in your terminal;\n'
+        '"plain" works with any font. Use it when you see boxes instead of icons.',
+    ),
+    (
         "duration_tolerance",
         DEFAULT_DURATION_TOLERANCE,
         "Seconds a local file's length may differ from the catalogue copy and\n"

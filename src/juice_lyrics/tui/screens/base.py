@@ -2,12 +2,14 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 
+from rich.cells import cell_len
 from rich.text import Text
 from textual.app import ComposeResult
 from textual.containers import Container, Horizontal
 from textual.events import Click, Resize, ScreenResume
 from textual.message import Message
 from textual.screen import Screen
+from textual.timer import Timer
 from textual.widget import Widget
 from textual.widgets import Static
 
@@ -47,15 +49,27 @@ class KeyLine(Static):
     def __init__(self) -> None:
         super().__init__("", id="key-line")
         self._keys: Keys = ()
+        self._message = ""
+        self._bad = False
 
     def show(self, keys: Keys) -> None:
         self._keys = keys
+        self._draw()
+
+    def say(self, message: str, *, bad: bool = False) -> None:
+        """Show a message instead of the keys, until it is cleared with ""."""
+
+        self._message, self._bad = message, bad
         self._draw()
 
     def on_resize(self, event: Resize) -> None:
         self._draw()
 
     def _draw(self) -> None:
+        if self._message:
+            color = self.app.theme_variables["bad" if self._bad else "ink"]
+            self.update(Text(self._message, color, no_wrap=True, overflow="ellipsis"))
+            return
         faint = self.app.theme_variables["faint"]
         help_key = ("?", "Help")
         shown: list[tuple[str, str]] = []
@@ -83,6 +97,8 @@ class HubScreen(Screen[None]):
         super().__init__(id=f"screen-{section}")
         self.section = section
         self.title = title
+        self._message = ""
+        self._message_timer: Timer | None = None
 
     def compose_content(self) -> Iterable[Widget]:
         return ()
@@ -123,10 +139,10 @@ class HubScreen(Screen[None]):
                 bar.show(preview.snapshot)
 
     def show_downloading(self) -> None:
-        """Say in the corner how far the downloads are, wherever the user is."""
+        """Say in the top line how far the downloads are, wherever the user is."""
 
         runner = getattr(self.app, "download_runner", None)
-        if runner is None or not self.is_mounted:
+        if runner is None or not self.is_mounted or self._message:
             return
         activity = runner.activity
         note = ""
@@ -136,6 +152,27 @@ class HubScreen(Screen[None]):
             if getattr(self, "_download_note", "") != note:
                 self._download_note = note
                 widget.update(note)
+
+    def say(self, message: str, *, bad: bool = False, seconds: float = 4) -> None:
+        """Show a short message in the top line, or in the key line when it is long."""
+
+        self._clear_message()
+        note = self.query_one("#download-note", Static)
+        self._message = message
+        if cell_len(message) <= note.size.width:
+            self._download_note = message
+            note.update(Text(message, self.app.theme_variables["bad" if bad else "ink"]))
+        else:
+            self.query_one(KeyLine).say(message, bad=bad)
+        self._message_timer = self.set_timer(seconds, self._clear_message)
+
+    def _clear_message(self) -> None:
+        if self._message_timer is not None:
+            self._message_timer.stop()
+            self._message_timer = None
+        self._message = ""
+        self.query_one(KeyLine).say("")
+        self.show_downloading()
 
     def on_screen_resume(self, event: ScreenResume) -> None:
         self.set_focus(None)

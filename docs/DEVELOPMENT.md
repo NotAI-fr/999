@@ -109,6 +109,8 @@ Rules for the screens:
 - Colours come from `tui/palette.py`, by name (`$block`, `$faint`). Text must keep
   a contrast of 4.5 on every layer, which a test checks. There is a light set,
   which nothing selects yet.
+- `app.notify` writes in the top line, or in the key line when the message is long.
+  There are no pop-up notices.
 - Lists use `RowList`, which draws only visible rows. Keep a key press under
   16 ms.
 
