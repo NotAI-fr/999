@@ -7,7 +7,7 @@ import os
 import tempfile
 import unicodedata
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..config.settings import LYRICS_SEARCH_INDEX, Settings
@@ -55,6 +55,11 @@ class LyricsIndexEntry:
     audio_fingerprint: Fingerprint
     sidecar_fingerprint: Fingerprint | None
     lines: tuple[LocalLyricLine, ...]
+    # Made once, so searching can follow every letter that is typed.
+    search_text: tuple[str, ...] = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "search_text", tuple(normalize_lyric_text(line.text) for line in self.lines))
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,8 +92,7 @@ class LyricsSearchIndex:
         results: list[LyricsSearchResult] = []
         for entry in self.entries:
             hit_indexes = [
-                index for index, line in enumerate(entry.lines)
-                if needle in normalize_lyric_text(line.text)
+                index for index, text in enumerate(entry.search_text) if needle in text
             ]
             if not hit_indexes:
                 continue

@@ -1,12 +1,13 @@
+"""The New lyrics list in Library."""
+
 from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from threading import Event
 
-from textual.app import App
-from textual.widgets import Static
+from test_tui_library import _app, _finish, _keys, _open_library, _panel, _snapshot, _text, _track, _views
 
-from juice_lyrics.services.library_status import LibrarySnapshot
 from juice_lyrics.services.lyrics_updates import (
     LyricsApplyItem,
     LyricsApplyResult,
@@ -14,153 +15,150 @@ from juice_lyrics.services.lyrics_updates import (
     LyricsUpdateKind,
     LyricsUpdateReport,
 )
-from juice_lyrics.tui.screens.lyrics_updates import LyricsUpdatesDialog
+from juice_lyrics.tui.screens.new_lyrics import changes, label
 
 
-def _update(name: str, kind=LyricsUpdateKind.CHANGED) -> LyricsUpdate:
-    return LyricsUpdate(
-        path=Path(f"/music/{name}.mp3"),
-        reference=f"{name}.mp3",
-        title=name,
-        song_id="1",
-        kind=kind,
-        embedded_changed=True,
-        lrc_changed=True,
-        diff=("-old words", "+new words"),
-        lines_added=1,
-        lines_removed=1,
-    )
+def _update(track, kind=LyricsUpdateKind.CHANGED, **values) -> LyricsUpdate:
+    return LyricsUpdate(track.path, track.reference, track.title, "1", kind, **{
+        "embedded_changed": True, "lrc_changed": True, "diff": ("@@ -1 +1 @@", "-old words", "+new words"),
+        "lines_added": 1, "lines_removed": 1, **values,
+    })
 
 
-def _text(app: App, selector: str) -> str:
-    return str(app.screen.query_one(selector, Static).render())
+def _report(*updates) -> LyricsUpdateReport:
+    return LyricsUpdateReport(tuple(updates), len(updates), 0, 1, "per-song")
 
 
-def test_dialog_lists_updates_shows_diff_and_applies_only_selected():
-    report = LyricsUpdateReport(
-        (_update("Alpha"), _update("Beta"), _update("Gamma", LyricsUpdateKind.CURRENT)),
-        identified_tracks=3,
-        unidentified_tracks=2,
-        requests=3,
-        strategy="per-song",
-    )
-    applied: list[tuple[LyricsUpdate, ...]] = []
-    closed: list[bool] = []
+def _written(chosen, *, failed=()) -> LyricsApplyResult:
+    return LyricsApplyResult(tuple(
+        LyricsApplyItem(update.path, update.title not in failed, "changed since the check") for update in chosen
+    ), Path("/backups/x"))
+
+
+def test_updates_all_after_asking_but_never_word_for_word_on_its_own(tmp_path):
+    root = tmp_path / "music"
+    alpha, beta, words = (_track(root, f"{name}.mp3") for name in ("Alpha", "Beta", "Words"))
+    applied, scans = [], []
 
     def apply(settings, chosen, progress=None):
-        applied.append(chosen)
-        return LyricsApplyResult(tuple(LyricsApplyItem(u.path, True, "ok") for u in chosen), Path("/backups/x"))
-
-    class Host(App):
-        def on_mount(self) -> None:
-            self.push_screen(
-                LyricsUpdatesDialog(
-                    object(),
-                    LibrarySnapshot(Path("/music"), True, ()),
-                    check_provider=lambda settings, snapshot, progress: report,
-                    apply_provider=apply,
-                ),
-                closed.append,
-            )
+        applied.append([update.title for update in chosen])
+        progress("Updating lyrics", 1, len(chosen))
+        return _written(chosen)
 
     async def scenario():
-        app = Host()
+        app = _app(
+            tmp_path, lambda settings: scans.append(1) or _snapshot(root, alpha, beta, words),
+            lyrics_check_provider=lambda settings, snapshot, progress: _report(
+                _update(alpha), _update(beta, LyricsUpdateKind.TIMING, diff=(), timing_changes=3),
+                _update(words, LyricsUpdateKind.WORD_TIMED, diff=()),
+            ),
+            lyrics_apply_provider=apply,
+        )
         async with app.run_test(size=(140, 40)) as pilot:
-            await app.screen._check_worker.wait()
-            await pilot.pause()
-            assert "2 updates available" in _text(app, "#lyrics-updates-summary")
-            listing = _text(app, "#lyrics-updates-list")
-            assert "[x] Alpha" in listing and "[x] Beta" in listing and "Gamma" not in listing
-            assert "+new words" in _text(app, "#lyrics-updates-detail")
+            screen = await _open_library(app, pilot)
+            await pilot.press("tab")
+            await _finish(screen, pilot)
+            assert _views(app) == ["All 3", "New lyrics 3"]
+            assert "u Update all 2" in _keys(app)
+            assert "Yours old words On the site new words" in _panel(app)
+            await pilot.press("down")
+            assert "3 lines moved in time" in _panel(app)
 
-            await pilot.press("space")  # deselect Alpha
-            assert "[ ] Alpha" in _text(app, "#lyrics-updates-list")
-            await pilot.press("y")
-            assert "Apply 1 update(s)?" in _text(app, "#lyrics-updates-summary")
-            await pilot.press("y")
-            await app.screen._apply_worker.wait()
-            await pilot.pause()
-            assert [u.title for u in applied[0]] == ["Beta"]
-            assert "Updated 1" in _text(app, "#lyrics-updates-summary")
-            assert "Beta" not in _text(app, "#lyrics-updates-list")
-            await pilot.press("escape")
-            await pilot.pause()
-            assert closed == [True]
+            await pilot.press("u", "enter")
+            assert not applied and app.screen is screen
+            await pilot.press("u", "y")
+            await _finish(screen, pilot)
+            assert applied == [["Alpha", "Beta"]]
+            assert "Updated the lyrics of 2 songs" in _text(app, "#library-status")
+            assert [update.title for update in screen.rows] == ["Words"] and len(scans) == 2
+
+            await pilot.press("u")
+            assert app.screen is screen and "Tick the songs" in _text(app, "#library-status")
+            await pilot.press("space")
+            assert "u Update 1" in _keys(app)
+            await pilot.press("u", "y")
+            await _finish(screen, pilot)
+            assert applied[1:] == [["Words"]]
 
     asyncio.run(scenario())
 
 
-def test_s_shows_skipped_songs_with_reasons():
-    from juice_lyrics.services.lyrics_updates import SkippedTrack
+def test_ticked_songs_one_song_and_a_song_that_fails(tmp_path):
+    root = tmp_path / "music"
+    tracks = [_track(root, f"{name}.mp3") for name in ("Alpha", "Beta", "Gamma")]
+    applied = []
 
-    report = LyricsUpdateReport(
-        (), identified_tracks=0, unidentified_tracks=1, requests=1, strategy="full catalogue",
-        skipped=(SkippedTrack(Path("/music/Purple Potion.mp3"), "Purple Potion.mp3", "no site song has this file name"),),
-    )
-
-    class Host(App):
-        def on_mount(self) -> None:
-            self.push_screen(LyricsUpdatesDialog(
-                object(), LibrarySnapshot(Path("/music"), True, ()),
-                check_provider=lambda settings, snapshot, progress: report,
-            ))
+    def apply(settings, chosen, progress=None):
+        applied.append([update.title for update in chosen])
+        return _written(chosen, failed={"Beta"})
 
     async def scenario():
-        app = Host()
+        app = _app(
+            tmp_path, lambda settings: _snapshot(root, *tracks),
+            lyrics_check_provider=lambda settings, snapshot, progress: _report(*map(_update, tracks)),
+            lyrics_apply_provider=apply,
+        )
         async with app.run_test(size=(140, 40)) as pilot:
-            await app.screen._check_worker.wait()
-            await pilot.pause()
-            assert "s Skipped songs" in _text(app, "#lyrics-updates-help")
-            await pilot.press("s")
-            await pilot.pause()
-            detail = _text(app, "#lyrics-updates-detail")
-            assert "Purple Potion.mp3" in detail and "no site song has this file name" in detail
+            screen = await _open_library(app, pilot)
+            await pilot.press("tab")
+            await _finish(screen, pilot)
+            await pilot.press("space", "space")
+            assert _text(app, "#library-status") == "2 ticked"
+            await pilot.press("u", "y")
+            await _finish(screen, pilot)
+            assert applied == [["Alpha", "Beta"]]
+            assert "1 not updated, Beta: changed since the check" in _text(app, "#library-status")
+            assert [update.title for update in screen.rows] == ["Beta", "Gamma"]
+            await pilot.press("space", "end", "enter", "u", "y")
+            await _finish(screen, pilot)
+            assert applied[1:] == [["Gamma"]]
 
     asyncio.run(scenario())
 
 
-def test_dialog_stays_open_while_lyrics_are_being_written():
-    from threading import Event
-
+def test_999_stays_open_while_lyrics_are_being_written(tmp_path):
+    root = tmp_path / "music"
+    track = _track(root, "Alpha.mp3")
     release = Event()
-    closed: list[bool] = []
-    report = LyricsUpdateReport((_update("Alpha"),), 1, 0, 1, "per-song")
 
     def apply(settings, chosen, progress=None):
         release.wait(5)
-        return LyricsApplyResult(tuple(LyricsApplyItem(u.path, True, "ok") for u in chosen), None)
-
-    class Host(App):
-        def on_mount(self) -> None:
-            self.push_screen(
-                LyricsUpdatesDialog(
-                    object(),
-                    LibrarySnapshot(Path("/music"), True, ()),
-                    check_provider=lambda settings, snapshot, progress: report,
-                    apply_provider=apply,
-                ),
-                closed.append,
-            )
+        return _written(chosen)
 
     async def scenario():
-        app = Host()
+        app = _app(
+            tmp_path, lambda settings: _snapshot(root, track),
+            lyrics_check_provider=lambda settings, snapshot, progress: _report(_update(track)),
+            lyrics_apply_provider=apply,
+        )
         async with app.run_test(size=(140, 40)) as pilot:
-            await app.screen._check_worker.wait()
+            screen = await _open_library(app, pilot)
+            await pilot.press("tab")
+            await _finish(screen, pilot)
+            await pilot.press("u", "y")
             await pilot.pause()
-            await pilot.press("y", "y")
+            assert screen.writing
+            await pilot.press("4", "q")
             await pilot.pause()
-            worker = app.screen._apply_worker
-            await pilot.press("escape", "q")
-            await pilot.pause()
-            assert closed == []
+            assert app.is_running
             release.set()
-            await worker.wait()
-            await pilot.pause()
-            await pilot.press("escape")
-            await pilot.pause()
-            assert closed == [True]
+            await _finish(screen, pilot)
+            await pilot.press("q")
+            assert not app.is_running
 
     try:
         asyncio.run(scenario())
     finally:
         release.set()
+
+
+def test_changes_pair_old_lines_with_new_ones():
+    diff = ("@@ -1,3 +1,3 @@", " same", "-a", "-b", "+c", " same", "+d", "@@ -9 +9 @@", "-e")
+    assert changes(diff) == [(["a", "b"], ["c"]), ([], ["d"]), (["e"], [])]
+
+
+def test_labels_are_plain_words(tmp_path):
+    track = _track(tmp_path, "Alpha.mp3")
+    assert label(_update(track)) == "1 line corrected"
+    assert label(_update(track, LyricsUpdateKind.SYNCED)) == "Now synced"
+    assert label(_update(track, LyricsUpdateKind.ADDED)) == "Lyrics added"

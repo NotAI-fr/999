@@ -11,7 +11,7 @@ published.
 - `Enter` on a song in Browse opens a menu with everything you can do with it,
   including **Song info**: other names, era, length, artists, producers, lyrics,
   session files and where your own file is.
-- **Song info** in the `Enter` menu of Downloads too.
+- **Song info** in the `Enter` menu of Downloads and Library too.
 - Icons beside the title in Browse: a tick for songs already in your music
   folder, a clock for songs in Downloads, and a sign when the site has no audio.
   They need a Nerd Font; `icons = "plain"` in `config.toml` works with any font.
@@ -47,6 +47,13 @@ published.
 - Fewer keys in Downloads. `d` downloads everything that waits, or pauses. `a`
   downloads or retries the selected song. `A`, `s`, `t`, `c` and `H` are gone;
   clearing the lists is in `m`.
+- Library is redrawn. Its lists are tabs: all songs, New lyrics, and the songs that
+  miss lyrics, timing or a match. A row only says something when something is missing.
+- Corrected lyrics are a list in Library instead of a window over it, with your line
+  and the site's line. `u` updates all of them, or the ticked ones, after asking once.
+- One search in Library for titles and lyrics, with results as you type.
+- Fewer keys in Library. `f`, `x`, `n`, `g`, `v`, `b`, `l` and `c` are gone; their
+  actions are in the Enter menu or `m`. `y` opens the lyrics of your file.
 
 ## [2.0.0b5] - 2026-12-30
 

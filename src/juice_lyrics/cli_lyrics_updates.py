@@ -163,7 +163,7 @@ def command_lyrics_updates(args: argparse.Namespace, settings: Settings, use_col
     print(f"\nUpdated {result.updated}, not updated {result.failed}.")
     if result.backup_path:
         print(f"Originals backed up in: {_home(result.backup_path)}")
-        print("(999 keeps the newest 10 backups; restore one from Library → x More → b Backups.)")
+        print("(999 keeps the newest 10 backups; restore one from Library → m → Go back to a backup.)")
     for warning in result.warnings:
         print(f"Warning: {warning}")
     return 0 if not result.failed else 1

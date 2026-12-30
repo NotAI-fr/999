@@ -231,4 +231,4 @@ cache, state, queue records, and backups are never duplicated: a legacy
 `juice-lyrics` symlink left so recorded paths still resolve. If the rename
 fails, the legacy folder keeps being used. Normal
 startup never rewrites rmpc configuration. Only explicit `999 rmpc setup` or
-the cancel-first **Library → Player → Set up rmpc** action may do that.
+the cancel-first **Library → `m` → Lyrics in rmpc** action may do that.

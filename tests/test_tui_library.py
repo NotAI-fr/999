@@ -1,21 +1,22 @@
 import asyncio
 from dataclasses import replace
 from datetime import datetime, timezone
+from io import StringIO
 from pathlib import Path
 import struct
 import sys
 from threading import Event, get_ident
 from types import SimpleNamespace
 
-import pytest
 from mutagen.flac import FLAC
 from mutagen.id3 import ID3, USLT
 from mutagen.mp4 import MP4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from rich.console import Console
 from textual.containers import VerticalScroll
-from textual.widgets import Input, Select
+from textual.widgets import Input
 
 from juice_lyrics.config.settings import Settings
 from juice_lyrics.services import (
@@ -29,13 +30,11 @@ from juice_lyrics.services import (
     LibraryStateStatus,
     LibraryStatus,
     LibraryTrack,
-    IdentityBackfillResult,
     LyricAvailability,
     ManualIdentityResult,
     QueueSnapshot,
     SongDetails,
 )
-from juice_lyrics.library.media import AudioMetadata
 from juice_lyrics.services.missing_library import CatalogueCoverage, MissingLibraryReport
 from juice_lyrics.services.library_sync import (
     LibrarySyncResult,
@@ -51,9 +50,9 @@ from juice_lyrics.services.library_sync import (
 from juice_lyrics.backup.manager import BackupRecord
 from juice_lyrics.services.library_index_sync import LibraryIndexSyncResult
 from juice_lyrics.lyrics.engine import LocalLyricLine
-from juice_lyrics.lyrics.engine import DESCRIPTION, read_local_lyrics
+from juice_lyrics.lyrics.engine import DESCRIPTION
 from juice_lyrics.services.lyrics_search import (
-    LyricsIndexEntry, LyricsSearchIndex, build_lyrics_search_index,
+    LyricsIndexEntry, LyricsSearchIndex,
 )
 from juice_lyrics.services.download_queue import QueueBatchAddResult, QueueBatchAddStatus
 from juice_lyrics.services.settings_snapshot import (
@@ -63,70 +62,47 @@ from juice_lyrics.services.settings_snapshot import (
 )
 from juice_lyrics.tui import JuiceLyricsApp
 from juice_lyrics.tui.help import guide_text
+from juice_lyrics.tui.screens.library import View, ViewTab
 
 
-def test_help_documents_offline_lyrics_search_key():
+def test_help_shows_the_library_keys():
     text = guide_text("library")
-    assert "Search local lyrics offline" in text
-    assert "More / Advanced tools" in text
-    assert "Search Lyrics" in text
+    assert "Search titles, albums and the lyrics on your disk" in text
+    assert "New lyrics" in text and "Update all songs" in text
 
 
-def test_lyrics_search_updates_navigates_selects_and_cancels(tmp_path):
+def test_one_search_finds_titles_first_and_then_lyrics(tmp_path):
     root = tmp_path / "music"
-    root.mkdir()
-    first_path = root / "Lucid Dreams.mp3"
-    second_path = root / "Shadows Again.mp3"
-    first_path.write_bytes(b"first")
-    second_path.write_bytes(b"second")
-    first = _track(root, first_path.name)
-    second = _track(root, second_path.name)
+    lyric = _track(root, "Lucid Dreams.mp3")
+    title = _track(root, "My Shadows.mp3")
+    other = _track(root, "Other.mp3")
     fingerprint = (1, 2, 3, 4, 5)
-    index = LyricsSearchIndex(
-        root,
-        (
-            LyricsIndexEntry(
-                first.reference, first.path, first.title, fingerprint, None,
-                (LocalLyricLine("I still see your shadows in my room", 102000, "lrc"),),
-            ),
-            LyricsIndexEntry(
-                second.reference, second.path, second.title, fingerprint, None,
-                (LocalLyricLine("Your shadows follow me", None, "embedded"),),
-            ),
-        ),
-        reused_count=2,
-    )
+    index = LyricsSearchIndex(root, tuple(
+        LyricsIndexEntry(track.reference, track.path, track.title, fingerprint, None, (LocalLyricLine(line, 1, "lrc"),))
+        for track, line in ((lyric, "I still see your shadows in my room"), (title, "Shadows"), (other, "Nothing"))
+    ))
+    built = []
 
     async def scenario():
         app = _app(
             tmp_path,
-            lambda settings: _snapshot(root, first, second),
-            lyrics_search_provider=lambda settings, snapshot: index,
+            lambda settings: _snapshot(root, lyric, other, title),
+            lyrics_search_provider=lambda settings, snapshot: built.append(snapshot) or index,
         )
-        async with app.run_test() as pilot:
+        async with app.run_test(size=(140, 40)) as pilot:
             screen = await _open_library(app, pilot)
-            assert "f Search Lyrics" in _text(app, "#library-position")
-            await pilot.press("f")
-            dialog = app.screen
-            await dialog._worker.wait()
+            assert not built
+            await pilot.press("slash", *"shadow")
+            await _finish(screen, pilot)
+            assert [track.title for track in screen.rows] == ["My Shadows", "Lucid Dreams"]
+            assert len(built) == 1
+            assert "I still see your shadows" in _text(app, "#library-tracks")
+            assert _text(app, "#library-status") == "2 songs"
+            assert screen.selected_track is title
+            await pilot.press("down", "down")  # out of the field, then to the second song
+            assert screen.selected_track is lyric
             await pilot.press("escape")
-            await pilot.pause()
-            assert app.screen is screen
-            assert "No files were changed" in _text(app, "#library-status")
-
-            await pilot.press("f")
-            dialog = app.screen
-            await dialog._worker.wait()
-            dialog.query_one("#lyrics-search-query", Input).value = "SHADOWS"
-            await pilot.pause()
-            assert "01:42" in _text(app, "#lyrics-search-results")
-            assert "I still see your shadows" in _text(app, "#lyrics-search-detail")
-            await pilot.press("down", "enter")
-            await pilot.pause()
-            assert app.screen is screen
-            assert screen.selected_track.reference == second.reference
-            assert screen._details_mode is True
-            assert "Opened Shadows Again" in _text(app, "#library-status")
+            assert len(screen.rows) == 3 and screen.selected_track is lyric
 
     asyncio.run(scenario())
 
@@ -152,8 +128,7 @@ def test_sync_library_is_immediate_single_worker_and_navigation_stays_live(tmp_p
         )
         async with app.run_test() as pilot:
             screen = await _open_library(app, pilot)
-            assert "r Refresh Library" in _text(app, "#library-position")
-            await pilot.press("s", "s")
+            await pilot.press("r", "r")
             assert await asyncio.to_thread(started.wait, 2)
             assert len(calls) == 1 and calls[0][1] != ui_thread
             assert app.screen.id == "screen-library"
@@ -162,9 +137,8 @@ def test_sync_library_is_immediate_single_worker_and_navigation_stays_live(tmp_p
             await pilot.press("escape", "4", "3")
             assert app.screen.id == "screen-library"
             release.set()
-            await screen._index_sync_worker.wait()
-            await pilot.pause()
-            assert "1 newly matched" in _text(app, "#library-status")
+            await _finish(screen, pilot)
+            assert "1 new · 1 recognised" in _text(app, "#library-status")
 
     try:
         asyncio.run(scenario())
@@ -277,12 +251,6 @@ def _app(tmp_path: Path, snapshot_provider, preview_provider=None, **providers) 
         queue_snapshot_provider=lambda: QueueSnapshot((), 0, 0, 0, 0, 0),
         catalogue_filters_provider=lambda *args, **kwargs: CatalogueFilterMetadata((), ()),
         library_snapshot_provider=snapshot_provider,
-        library_identity_provider=providers.pop(
-            "library_identity_provider",
-            lambda settings, tracks: IdentityBackfillResult(
-                len(tracks), 0, 0, len(tracks), 0
-            ),
-        ),
         library_preview_provider=preview_provider or (lambda settings, **kwargs: _plan(settings, ())),
         **providers,
     )
@@ -301,11 +269,32 @@ def _text(app: JuiceLyricsApp, selector: str) -> str:
 async def _open_library(app: JuiceLyricsApp, pilot):
     await pilot.press("3")
     await pilot.pause()
-    worker = app.screen._snapshot_worker
-    if worker is not None:
-        await worker.wait()
-        await pilot.pause()
+    await _finish(app.screen, pilot)
     return app.screen
+
+
+async def _finish(screen, pilot):
+    """Wait for everything the Library does in the background."""
+
+    while screen.jobs:
+        for worker, _done in list(screen.jobs.values()):
+            await worker.wait()
+        await pilot.pause()
+    await pilot.pause()
+
+
+def _views(app: JuiceLyricsApp) -> list[str]:
+    return [str(tab.renderable) for tab in app.screen.query(ViewTab) if tab.display]
+
+
+def _panel(app: JuiceLyricsApp) -> str:
+    console = Console(width=70, file=StringIO())
+    console.print(app.screen.query_one("#library-details").renderable)
+    return " ".join(console.file.getvalue().split())
+
+
+def _keys(app: JuiceLyricsApp) -> str:
+    return "   ".join(f"{key} {label}" for key, label in app.screen.keys())
 
 
 def test_manual_match_search_navigation_and_lock_are_state_only(tmp_path):
@@ -361,14 +350,14 @@ def test_manual_match_search_navigation_and_lock_are_state_only(tmp_path):
         )
         async with app.run_test() as pilot:
             screen = await _open_library(app, pilot)
-            await pilot.press("c")
+            await pilot.press("enter", "c")
             await pilot.pause()
             dialog = app.screen
             worker = dialog._search_worker
             if worker is not None:
                 await worker.wait()
                 await pilot.pause()
-            assert "recording for this local file" in _text(app, "#manual-match-context")
+            assert "Unknown.flac" in _text(app, "#manual-match-context")
             assert "Unknown (v1)" in _text(app, "#manual-match-results")
             assert "released" in _text(app, "#manual-match-results")
 
@@ -385,18 +374,12 @@ def test_manual_match_search_navigation_and_lock_are_state_only(tmp_path):
 
             await pilot.press("down", "enter")
             await pilot.pause()
-            worker = screen._manual_identity_worker
-            if worker is not None:
-                await worker.wait()
-                await pilot.pause()
-            if screen._snapshot_worker is not None:
-                await screen._snapshot_worker.wait()
-                await pilot.pause()
+            await _finish(screen, pilot)
             assert selected == [(20, "Unknown")]
-            assert "✓ Matched" in _text(app, "#library-details")
-            assert "saved and locked" in _text(app, "#library-status")
+            assert "chosen by you" in str(screen._info_fields(screen.selected_track))
+            assert "Saved: this file is Unknown" in _text(app, "#library-status")
 
-            await pilot.press("c")
+            await pilot.press("enter", "c")
             await pilot.pause()
             await pilot.press("escape")
             await pilot.pause()
@@ -420,7 +403,7 @@ def test_manual_match_empty_or_offline_search_leaves_identity_unchanged(tmp_path
         )
         async with app.run_test() as pilot:
             screen = await _open_library(app, pilot)
-            await pilot.press("c")
+            await pilot.press("enter", "c")
             await pilot.pause()
             dialog = app.screen
             worker = dialog._search_worker
@@ -428,7 +411,7 @@ def test_manual_match_empty_or_offline_search_leaves_identity_unchanged(tmp_path
                 await worker.wait()
                 await pilot.pause()
             text = _text(app, "#manual-match-results")
-            assert "No usable catalogue candidates" in text or "unavailable" in text
+            assert "No songs found" in text or "could not be searched: offline" in text
             await pilot.press("enter", "escape")
             await pilot.pause()
             assert app.screen is screen
@@ -488,32 +471,32 @@ def test_missing_library_loads_in_worker_filters_and_adds_to_existing_queue(tmp_
         )
         async with app.run_test(size=(120, 40)) as pilot:
             screen = await _open_library(app, pilot)
-            assert "x More" in _text(app, "#library-position")
-            await pilot.press("g")
+            await pilot.press("m", "f")
             assert await asyncio.to_thread(loaded.wait, 2)
             await pilot.pause()
             assert app.screen.__class__.__name__ == "MissingLibraryDialog"
             assert calls[0][1] != get_ident()
-            assert "Loading catalogue" in _text(app, "#missing-library-summary")
+            assert "Comparing" in _text(app, "#missing-library-summary")
             release.set()
             await app.screen._load_worker.wait()
             await pilot.pause()
             summary = _text(app, "#missing-library-summary")
-            assert "1 confirmed missing" in summary
-            assert "1 local Unknown" in summary
-            assert "Complete catalogue coverage" in summary
+            assert "1 songs" not in summary and "1 song" in summary
+            assert "1 of your files is not recognised" in summary
+            assert "only a part" not in summary
             assert "Missing (Live)" in _text(app, "#missing-library-list")
             await pilot.press("/"); await pilot.pause()
             await pilot.press("l", "i", "v", "e", "enter")
             assert "Missing (Live)" in _text(app, "#missing-library-list")
             await pilot.press("a")
-            await app.screen._queue_worker.wait()
+            if app.screen._queue_worker is not None:
+                await app.screen._queue_worker.wait()
             await pilot.pause()
             assert queue_calls == [("plan", (missing,)), ("add", planned.plan)]
             assert "Added 1 song" in _text(app, "#missing-library-summary")
             await pilot.press("question_mark")
             assert app.screen.__class__.__name__ == "HelpScreen"
-            await pilot.press("escape"); await pilot.pause(); await pilot.press("escape", "escape")
+            await pilot.press("escape"); await pilot.pause(); await pilot.press("escape")
             assert app.screen is screen
 
     try:
@@ -537,63 +520,53 @@ def test_missing_library_partial_and_offline_states_do_not_claim_completeness(tm
         )
         async with app.run_test() as pilot:
             screen = await _open_library(app, pilot)
-            await pilot.press("g")
+            await pilot.press("m", "f")
             await app.screen._load_worker.wait(); await pilot.pause()
-            assert "Partial catalogue coverage" in _text(app, "#missing-library-summary")
-            assert "No missing recordings can be confirmed" in _text(app, "#missing-library-list")
-            await pilot.press("escape", "g")
+            assert "only a part of the site could be read" in _text(app, "#missing-library-summary")
+            assert "Nothing to show" in _text(app, "#missing-library-list")
+            await pilot.press("escape", "m", "f")
             await app.screen._load_worker.wait(); await pilot.pause()
-            assert "Catalogue unavailable" in _text(app, "#missing-library-summary")
+            assert "The site could not be read" in _text(app, "#missing-library-summary")
             await pilot.press("escape")
             assert app.screen is screen
 
     asyncio.run(scenario())
 
 
-def test_library_replaces_placeholder_and_renders_summary_details_and_states(tmp_path):
+def test_rows_only_name_what_is_not_fine_and_the_panel_explains_it(tmp_path):
     root = tmp_path / "music"
-    synced = _track(root, "A Synced.mp3")
-    plain = _track(
-        root,
-        "B Plain.mp3",
-        lyric=LibraryLyricStatus.PLAIN,
-        lrc=LibraryLrcStatus.NONE,
-        state=LibraryStateStatus.CHANGED,
-    )
-    unmatched = _track(
-        root,
-        "C Unknown.mp3",
-        matched=False,
-        lyric=LibraryLyricStatus.NONE,
-        lrc=LibraryLrcStatus.MISSING,
-        state=LibraryStateStatus.NEW,
-        warning="Recorded LRC is missing.",
-    )
+    fine = _track(root, "A Fine.mp3")
+    plain = _track(root, "B Plain.mp3", lyric=LibraryLyricStatus.PLAIN, lrc=LibraryLrcStatus.NONE)
+    none = _track(root, "C None.mp3", lyric=LibraryLyricStatus.NONE, lrc=LibraryLrcStatus.NONE)
+    unknown = _track(root, "D Unknown.mp3", matched=False)
+    no_lrc = _track(root, "E No file.mp3", lrc=LibraryLrcStatus.MISSING)
+    broken = _track(root, "F Broken.mp3", state=LibraryStateStatus.INVALID, warning="Could not hash file")
 
     async def scenario():
-        app = _app(tmp_path, lambda settings: _snapshot(root, synced, plain, unmatched))
-        async with app.run_test(size=(120, 40)) as pilot:
+        app = _app(tmp_path, lambda settings: _snapshot(root, fine, plain, none, unknown, no_lrc, broken))
+        async with app.run_test(size=(140, 40)) as pilot:
             screen = await _open_library(app, pilot)
-            assert screen.__class__.__name__ == "LibraryScreen"
-            summary = _text(app, "#library-summary")
-            assert "3 songs" in summary and "1 ready" in summary
-            assert "2 need attention" in summary and "0 errors" in summary
-            assert "MP3 3" in summary and "FLAC 0" in summary and "M4A 0" in summary
-            rows = _text(app, "#library-tracks")
-            assert "~" in rows and "!" not in rows
-            assert rows.index("A Synced") < rows.index("B Plain") < rows.index("C Unknown")
-            assert "Synced lyrics" in rows and "Plain lyrics" in rows and "Missing lyrics" in rows
-            assert "LRC Present" in rows and "LRC Missing" in rows
-
-            await pilot.press("down", "j")
-            assert screen.selected_track.reference == unmatched.reference
-            details = _text(app, "#library-details")
-            assert "? Needs your choice" in details and "✗ Missing lyrics" in details
-            assert "Metadata" not in details
-            assert "Recorded LRC is missing" in details
-            assert "[Add Lyrics]" in details and "[Change Match]" in details
-            await pilot.press("up", "k", "end", "home")
-            assert screen.selected_track.reference == synced.reference
+            rows = _text(app, "#library-tracks").splitlines()
+            assert [row.split("  ")[0].strip() for row in rows] == [
+                "A Fine", "B Plain", "C None", "D Unknown", "E No file", "F Broken",
+            ]
+            for row, words in zip(rows, ("", "Without timing", "No lyrics", "Not recognised", "No .lrc file", "Problem")):
+                assert words in row
+            assert "3:03" in rows[0] and "Synced" not in rows[0]
+            assert _views(app) == [
+                "All 6", "New lyrics", "No lyrics 1", "Without timing 1", "Not recognised 1", "Problems 2",
+            ]
+            panels = []
+            for _ in rows:
+                panels.append(_panel(app))
+                await pilot.press("down")
+            assert "Synced" in panels[0] and "Press Enter" not in panels[0]
+            assert "Plain, without timing" in panels[1]
+            assert "then u" in panels[2]
+            assert "then c" in panels[3]
+            assert ".lrc file is missing" in panels[4]
+            assert "Could not hash file" in panels[5]
+            assert screen.selected_track is broken
 
     asyncio.run(scenario())
 
@@ -612,7 +585,7 @@ def test_loading_empty_missing_and_provider_error_states(tmp_path):
         async with app.run_test() as pilot:
             await pilot.press("3")
             await asyncio.to_thread(started.wait, 2)
-            assert "Loading tracks" in _text(app, "#library-tracks")
+            assert "Loading your songs" in _text(app, "#library-tracks")
             await pilot.press("4")
             assert app.screen.id == "screen-downloads"
             release.set()
@@ -630,8 +603,7 @@ def test_loading_empty_missing_and_provider_error_states(tmp_path):
         async with app.run_test() as pilot:
             await pilot.press("3")
             await asyncio.to_thread(quit_started.wait, 2)
-            # Search input keeps normal typing keys; leave it before quitting.
-            await pilot.press("escape", "q")
+            await pilot.press("q")
             assert not app.is_running
             quit_release.set()
 
@@ -644,16 +616,15 @@ def test_loading_empty_missing_and_provider_error_states(tmp_path):
         app = _app(tmp_path, lambda settings: responses.pop(0))
         async with app.run_test() as pilot:
             await _open_library(app, pilot)
-            assert "No supported audio tracks found" in _text(app, "#library-tracks")
-            app.screen.refresh_snapshot(identify=False)
-            await app.screen._snapshot_worker.wait()
-            await pilot.pause()
+            assert "No songs here yet" in _text(app, "#library-tracks")
+            app.screen.refresh_snapshot()
+            await _finish(app.screen, pilot)
             assert "does not exist" in _text(app, "#library-status")
 
         broken = _app(tmp_path, lambda settings: (_ for _ in ()).throw(OSError("permission denied")))
         async with broken.run_test() as pilot:
             await _open_library(broken, pilot)
-            assert "Library unavailable: permission denied" in _text(broken, "#library-status")
+            assert "could not be read: permission denied" in _text(broken, "#library-status")
             assert broken.screen.id == "screen-library"
 
     try:
@@ -664,50 +635,41 @@ def test_loading_empty_missing_and_provider_error_states(tmp_path):
         release.set()
 
 
-def test_local_search_and_all_status_filters_do_not_rescan(tmp_path):
+def test_search_and_lists_do_not_read_the_folder_again(tmp_path):
     root = tmp_path / "music"
     tracks = (
         _track(root, "Alpha Synced.mp3"),
         _track(root, "Beta Plain.mp3", lyric=LibraryLyricStatus.PLAIN, lrc=LibraryLrcStatus.NONE),
         _track(root, "Gamma None.mp3", matched=False, lyric=LibraryLyricStatus.NONE, lrc=LibraryLrcStatus.NONE),
     )
-    calls = 0
-
-    def provider(settings):
-        nonlocal calls
-        calls += 1
-        return _snapshot(root, *tracks)
+    calls = []
 
     async def scenario():
-        app = _app(tmp_path, provider)
+        app = _app(tmp_path, lambda settings: calls.append(1) or _snapshot(root, *tracks))
         async with app.run_test() as pilot:
             screen = await _open_library(app, pilot)
-            await pilot.press("/")
+            await pilot.press("slash")
             assert app.focused is app.query_one("#library-query", Input)
-            app.query_one("#library-query", Input).value = "beta"
-            await pilot.press("enter")
-            assert screen.filtered_tracks == (tracks[1],)
-            app.query_one("#library-query", Input).value = ""
-
-            expected = {
-                "matched": 2,
-                "unmatched": 1,
-                "synced": 1,
-                "plain": 1,
-                "no_lyrics": 1,
-                "attention": 1,
-                "all": 3,
-            }
-            for value, count in expected.items():
-                app.query_one("#library-filter", Select).value = value
-                await pilot.pause()
-                assert len(screen.filtered_tracks) == count
-            assert calls == 1
+            await pilot.press("b", "e")
+            assert screen.rows == (tracks[1],)
+            await pilot.press("enter", "escape")
+            assert screen.rows == tracks
+            for view, expected in (
+                (View.NO_LYRICS, tracks[2:]), (View.PLAIN, tracks[1:2]), (View.UNKNOWN, tracks[2:]),
+                (View.PROBLEM, ()), (View.ALL, tracks),
+            ):
+                screen.show_view(view)
+                assert screen.rows == expected
+            await pilot.press("shift+tab")
+            assert screen.view is View.UNKNOWN
+            await pilot.press("tab")
+            assert screen.view is View.ALL
+            assert len(calls) == 1
 
     asyncio.run(scenario())
 
 
-def test_many_tracks_scroll_and_narrow_details_mode(tmp_path):
+def test_many_tracks_scroll_in_a_small_window(tmp_path):
     root = tmp_path / "music"
     tracks = tuple(_track(root, f"Track {index:02}.mp3") for index in range(1, 31))
 
@@ -718,71 +680,51 @@ def test_many_tracks_scroll_and_narrow_details_mode(tmp_path):
             scroll = app.query_one("#library-tracks-scroll", VerticalScroll)
             assert screen.has_class("-library-narrow")
             assert scroll.size.height >= 5
-            assert len(screen.filtered_tracks) == 30 and scroll.max_scroll_y > 0
+            assert len(screen.rows) == 30 and scroll.max_scroll_y > 0
             await pilot.press("end")
             await pilot.pause()
             assert screen.selected_track.reference == "Track 30.mp3"
             assert scroll.scroll_y > 0
-            assert "Track 30 of 30" in _text(app, "#library-position")
             await pilot.press("home", "pagedown")
             assert 0 < screen.selected_index < 29
             await pilot.press("pageup")
             assert screen.selected_index == 0
-            await pilot.press("enter")
-            assert screen.has_class("-details-mode")
-            await pilot.press("escape")
-            assert not screen.has_class("-details-mode")
+            assert not app.query_one("#library-details-scroll").display
 
     asyncio.run(scenario())
 
 
-def test_refresh_selection_stale_result_and_preview_invalidation(tmp_path):
+def test_refresh_keeps_the_selection_and_ignores_an_older_answer(tmp_path):
     root = tmp_path / "music"
-    first = _track(root, "First.mp3")
-    keep = _track(root, "Keep.mp3")
-    replacement = _track(root, "Replacement.mp3")
-    stale_started = Event()
-    release_stale = Event()
+    first, keep, replacement = (_track(root, f"{name}.mp3") for name in ("First", "Keep", "Replacement"))
+    stale_started, release_stale = Event(), Event()
     calls = 0
 
     def provider(settings):
         nonlocal calls
         calls += 1
-        if calls == 1:
-            return _snapshot(root, first, keep)
         if calls == 2:
             stale_started.set()
             release_stale.wait(timeout=5)
             return _snapshot(root, first)
-        if calls == 3:
-            return _snapshot(root, keep, replacement)
-        return _snapshot(root, replacement)
+        return {1: _snapshot(root, first, keep), 3: _snapshot(root, keep, replacement)}.get(calls, _snapshot(root, replacement))
 
     async def scenario():
         app = _app(tmp_path, provider)
         async with app.run_test() as pilot:
             screen = await _open_library(app, pilot)
             await pilot.press("down")
-            assert screen.selected_track.reference == keep.reference
-            screen.preview = _plan(app.settings, ())
-            app.query_one("#library-preview").update("old preview")
-
-            screen.refresh_snapshot(identify=False)
+            screen.refresh_snapshot()
             await asyncio.to_thread(stale_started.wait, 2)
-            screen.refresh_snapshot(identify=False)
-            current = screen._snapshot_worker
-            await current.wait()
-            await pilot.pause()
-            assert screen.selected_track.reference == keep.reference
-            assert "Sync Library" in _text(app, "#library-preview")
+            screen.refresh_snapshot()
+            await _finish(screen, pilot)
+            assert screen.selected_track is keep
             release_stale.set()
-            await pilot.pause()
-            assert "First.mp3" not in _text(app, "#library-tracks")
-
-            screen.refresh_snapshot(identify=False)
-            await screen._snapshot_worker.wait()
-            await pilot.pause()
-            assert screen.selected_track.reference == replacement.reference
+            await pilot.pause(0.05)
+            assert "First" not in _text(app, "#library-tracks")
+            screen.refresh_snapshot()
+            await _finish(screen, pilot)
+            assert screen.selected_track is replacement
 
     try:
         asyncio.run(scenario())
@@ -790,188 +732,68 @@ def test_refresh_selection_stale_result_and_preview_invalidation(tmp_path):
         release_stale.set()
 
 
-def test_refresh_backfills_unknown_identity_off_event_loop_and_updates_display(tmp_path):
+def test_a_finished_download_shows_up_while_library_is_open(tmp_path):
     root = tmp_path / "music"
-    unknown = _track(root, "Bandit.flac", matched=False, lyric=LibraryLyricStatus.PLAIN, media_format="FLAC")
-    matched = _track(root, "Bandit.flac", matched=True, lyric=LibraryLyricStatus.PLAIN, media_format="FLAC")
-    started = Event()
-    release = Event()
-    snapshot_calls = 0
-
-    def snapshot(settings):
-        nonlocal snapshot_calls
-        snapshot_calls += 1
-        return _snapshot(root, matched if snapshot_calls >= 3 else unknown)
-
-    def identify(settings, tracks):
-        assert tracks == (unknown,)
-        started.set()
-        release.wait(timeout=5)
-        return IdentityBackfillResult(1, 0, 1, 0, 0)
+    snapshots = [_snapshot(root, _track(root, "Old.mp3")), _snapshot(root, _track(root, "Old.mp3"), _track(root, "New.mp3"))]
 
     async def scenario():
-        app = _app(
-            tmp_path,
-            snapshot,
-            library_identity_provider=identify,
-        )
+        app = _app(tmp_path, lambda settings: snapshots.pop(0))
         async with app.run_test() as pilot:
             screen = await _open_library(app, pilot)
-            screen.refresh_snapshot(identify=True)
-            await screen._snapshot_worker.wait(); await pilot.pause()
-            await asyncio.to_thread(started.wait, 2)
-            assert "Identifying 1 catalogue entry" in _text(app, "#library-status")
-            await pilot.press("4")
-            assert app.screen.id == "screen-downloads"
-            release.set()
-            await screen._identity_worker.wait(); await pilot.pause()
-            await pilot.press("3"); await pilot.pause()
-            if screen._snapshot_worker is not None:
-                await screen._snapshot_worker.wait(); await pilot.pause()
-            assert screen.selected_track.match_status is LibraryMatchStatus.MATCHED
-            assert "Catalogue identification complete · 1 song identified" in _text(app, "#library-status")
-
-    try:
-        asyncio.run(scenario())
-    finally:
-        release.set()
-
-
-def test_refresh_catalogue_failure_keeps_healthy_local_coverage_visible(tmp_path):
-    root = tmp_path / "music"
-    track = _track(
-        root,
-        "Bandit.flac",
-        matched=False,
-        lyric=LibraryLyricStatus.PLAIN,
-        media_format="FLAC",
-    )
-
-    async def scenario():
-        app = _app(
-            tmp_path,
-            lambda settings: _snapshot(root, track),
-            library_identity_provider=lambda settings, tracks: IdentityBackfillResult(
-                1, 0, 0, 0, 1, ("offline",)
-            ),
-        )
-        async with app.run_test() as pilot:
-            screen = await _open_library(app, pilot)
-            screen.refresh_snapshot(identify=True)
-            await screen._snapshot_worker.wait(); await pilot.pause()
-            identity_worker = screen._identity_worker
-            if identity_worker is not None:
-                await identity_worker.wait()
-            await pilot.pause()
-            assert "Catalogue identification unavailable" in _text(app, "#library-status")
-            assert "1 need attention" in _text(app, "#library-summary")
-            assert "? Needs your choice" in _text(app, "#library-details")
+            app.invalidate_library_views()
+            await _finish(screen, pilot)
+            assert "New" in _text(app, "#library-tracks")
 
     asyncio.run(scenario())
 
 
-def test_sync_preview_is_explicit_nonblocking_structured_and_handles_errors(tmp_path):
+def test_looking_for_lyrics_waits_for_the_user_to_come_back_before_asking(tmp_path):
     root = tmp_path / "music"
-    tracks = (
-        _track(root, "Current.mp3"),
-        _track(root, "Synced.mp3", state=LibraryStateStatus.NEW),
-        _track(root, "Plain.mp3", lyric=LibraryLyricStatus.NONE, lrc=LibraryLrcStatus.NONE),
-        _track(root, "Unknown.mp3", matched=False, lyric=LibraryLyricStatus.NONE, lrc=LibraryLrcStatus.NONE),
-    )
-    started = Event()
-    release = Event()
-    calls = 0
+    current, synced, plain, unknown = (_track(root, f"{name}.mp3") for name in ("Current", "Synced", "Plain", "Unknown"))
+    started, release = Event(), Event()
 
-    def preview(settings):
-        nonlocal calls
-        calls += 1
+    def preview(settings, **kwargs):
         started.set()
         release.wait(timeout=5)
         return _plan(settings, (
-            TrackSyncPlan(tracks[0].path, MatchOutcome.UNCHANGED, SyncLyricType.NONE),
-            TrackSyncPlan(tracks[1].path, MatchOutcome.MATCHED, SyncLyricType.SYNCED, {"name": "Synced API"}),
-            TrackSyncPlan(tracks[2].path, MatchOutcome.MATCHED, SyncLyricType.PLAIN, {"name": "Plain API"}),
-            TrackSyncPlan(tracks[3].path, MatchOutcome.UNRESOLVED, SyncLyricType.NONE),
+            TrackSyncPlan(current.path, MatchOutcome.UNCHANGED, SyncLyricType.NONE),
+            TrackSyncPlan(synced.path, MatchOutcome.MATCHED, SyncLyricType.SYNCED, {"name": "Synced API"}),
+            TrackSyncPlan(plain.path, MatchOutcome.MATCHED, SyncLyricType.PLAIN, {"name": "Plain API"}),
+            TrackSyncPlan(unknown.path, MatchOutcome.UNRESOLVED, SyncLyricType.NONE),
         ))
 
     async def scenario():
-        app = _app(tmp_path, lambda settings: _snapshot(root, *tracks), preview)
+        app = _app(tmp_path, lambda settings: _snapshot(root, current, synced, plain, unknown), preview)
         async with app.run_test() as pilot:
             screen = await _open_library(app, pilot)
-            assert calls == 0
-            screen.generate_preview()
+            await pilot.press("m", "u")
             await asyncio.to_thread(started.wait, 2)
-            assert "Checking library needs" in _text(app, "#library-preview")
+            assert "Looking for lyrics" in _text(app, "#library-status")
             await pilot.press("4")
+            release.set()
+            await _finish(screen, pilot)
             assert app.screen.id == "screen-downloads"
             await pilot.press("3")
-            release.set()
-            await screen._preview_worker.wait()
             await pilot.pause()
-            preview_text = _text(app, "#library-preview")
-            assert "Preview only — no files changed" in preview_text
-            assert "Current 1" in preview_text and "Update 2" in preview_text
-            assert "Synced 1" in preview_text and "Plain 1" in preview_text and "LRC 1" in preview_text
-            assert "LRC beside each song" in preview_text
-            await pilot.press("down")
-            assert "Would update lyrics · Synced lyrics · Synced API" in _text(app, "#library-details")
+            assert app.screen.__class__.__name__ == "MaintenanceDialog"
+            body = _text(app, "#dialog-body")
+            assert "lyrics for 2 songs: 1 with timing, 1 without timing" in body
+            assert "Skipped: 1 not recognised" in body and "backed up first" in body
 
-        broken = _app(
-            tmp_path,
-            lambda settings: _snapshot(root, *tracks),
-            lambda settings: (_ for _ in ()).throw(RuntimeError("API unavailable")),
-        )
+        def broken_preview(settings, **kwargs):
+            raise RuntimeError("API unavailable")
+
+        broken = _app(tmp_path, lambda settings: _snapshot(root, current), broken_preview)
         async with broken.run_test() as pilot:
-            await _open_library(broken, pilot)
-            broken.screen.generate_preview()
-            await broken.screen._preview_worker.wait()
-            await pilot.pause()
-            assert "Preview failed: API unavailable" in _text(broken, "#library-preview")
-            assert broken.screen.id == "screen-library"
+            screen = await _open_library(broken, pilot)
+            await pilot.press("m", "u")
+            await _finish(screen, pilot)
+            assert "API unavailable" in _text(broken, "#library-status")
 
     try:
         asyncio.run(scenario())
     finally:
         release.set()
-
-
-def test_newer_preview_supersedes_stale_and_empty_preview_is_clear(tmp_path):
-    root = tmp_path / "music"
-    track = _track(root, "Track.mp3")
-    stale_started = Event()
-    release_stale = Event()
-    calls = 0
-
-    def provider(settings):
-        nonlocal calls
-        calls += 1
-        if calls == 1:
-            stale_started.set()
-            release_stale.wait(timeout=5)
-            return _plan(settings, (TrackSyncPlan(track.path, MatchOutcome.FAILED, SyncLyricType.NONE, error="stale"),))
-        return _plan(settings, ())
-
-    async def scenario():
-        app = _app(tmp_path, lambda settings: _snapshot(root, track), provider)
-        async with app.run_test() as pilot:
-            screen = await _open_library(app, pilot)
-            screen.generate_preview()
-            await asyncio.to_thread(stale_started.wait, 2)
-            screen.generate_preview()
-            current = screen._preview_worker
-            await current.wait()
-            await pilot.pause()
-            text = _text(app, "#library-preview")
-            assert "Current 0 · Update 0" in text
-            assert "Preview only — no files changed" in text
-            release_stale.set()
-            await pilot.pause()
-            assert "stale" not in _text(app, "#library-preview")
-
-    try:
-        asyncio.run(scenario())
-    finally:
-        release_stale.set()
 
 
 def test_library_screen_never_calls_mutating_systems(tmp_path, monkeypatch):
@@ -996,16 +818,15 @@ def test_library_screen_never_calls_mutating_systems(tmp_path, monkeypatch):
         app = _app(
             tmp_path,
             lambda settings: _snapshot(root, track),
-            lambda settings: _plan(settings, (TrackSyncPlan(track.path, MatchOutcome.UNCHANGED, SyncLyricType.NONE),)),
+            lambda settings, **kwargs: _plan(settings, (TrackSyncPlan(track.path, MatchOutcome.UNCHANGED, SyncLyricType.NONE),)),
         )
         async with app.run_test() as pilot:
-            await _open_library(app, pilot)
-            await pilot.press("/", "enter", "down", "up")
-            app.screen.generate_preview()
-            await app.screen._preview_worker.wait()
-            await pilot.pause()
-            app.screen.refresh_snapshot(identify=False)
-            await app.screen._snapshot_worker.wait()
+            screen = await _open_library(app, pilot)
+            await pilot.press("slash", "enter", "down", "up", "y", "escape", "enter", "i", "escape", "m", "u")
+            await _finish(screen, pilot)
+            assert "Every song has its lyrics" in _text(app, "#library-status")
+            screen.refresh_snapshot(verify=True)
+            await _finish(screen, pilot)
 
     asyncio.run(scenario())
     assert not list(tmp_path.rglob("*.mp3"))
@@ -1013,61 +834,25 @@ def test_library_screen_never_calls_mutating_systems(tmp_path, monkeypatch):
     assert not list(tmp_path.rglob("*.json"))
 
 
-def test_library_summary_is_format_aware_and_flac_m4a_can_be_fully_covered(tmp_path):
+def test_a_flac_with_an_lrc_file_counts_as_synced_and_is_protected(tmp_path):
     root = tmp_path / "music"
-    tracks = (
-        _track(root, "One.mp3", synchronized_source=True),
-        _track(root, "Two.flac", lyric=LibraryLyricStatus.PLAIN, media_format="FLAC", synchronized_source=True),
-        _track(root, "Three.m4a", lyric=LibraryLyricStatus.PLAIN, media_format="M4A", synchronized_source=True),
-    )
-
-    async def scenario():
-        app = _app(tmp_path, lambda settings: _snapshot(root, *tracks))
-        async with app.run_test() as pilot:
-            screen = await _open_library(app, pilot)
-            summary = _text(app, "#library-summary")
-            assert "3 ready" in summary
-            assert "0 need attention" in summary and "0 errors" in summary
-            assert "MP3 1" in summary and "FLAC 1" in summary and "M4A 1" in summary
-            await pilot.press("down")
-            assert "Coverage       Fully covered" in _text(app, "#library-details")
-            assert screen.selected_track.media_format == "FLAC"
-
-    asyncio.run(scenario())
-
-
-def test_healthy_unmatched_flac_is_covered_without_lyric_attention(tmp_path):
-    root = tmp_path / "music"
-    track = _track(
-        root,
-        "Bandit (with YoungBoy Never Broke Again).flac",
-        matched=False,
-        lyric=LibraryLyricStatus.PLAIN,
-        media_format="FLAC",
-        state=LibraryStateStatus.CURRENT,
-    )
-    preview_calls = []
+    track = _track(root, "Bandit.flac", matched=False, lyric=LibraryLyricStatus.PLAIN, media_format="FLAC")
+    calls = []
 
     def preview(settings, **kwargs):
-        preview_calls.append(kwargs)
+        calls.append(kwargs)
         return _plan(settings, (TrackSyncPlan(track.path, MatchOutcome.UNCHANGED, SyncLyricType.NONE),))
 
     async def scenario():
         app = _app(tmp_path, lambda settings: _snapshot(root, track), preview)
         async with app.run_test(size=(120, 40)) as pilot:
             screen = await _open_library(app, pilot)
-            summary = _text(app, "#library-summary")
-            assert "1 need attention" in summary
-            details = _text(app, "#library-details")
-            assert "? Needs your choice" in details
-            assert "✓ Plain" in details
-            assert "Coverage       Fully covered" in details
-            assert "Change Match" in details
-
-            await pilot.press("x", "l")
-            await screen._preview_worker.wait(); await pilot.pause()
-            assert preview_calls == [{"protected_paths": (track.path,)}]
-            assert "up to date" in _text(app, "#library-status")
+            assert "Lyrics Synced" in _panel(app) and "then c" in _panel(app)
+            assert _views(app) == ["All 1", "New lyrics", "Not recognised 1"]
+            await pilot.press("m", "u")
+            await _finish(screen, pilot)
+            assert calls == [{"protected_paths": (track.path,)}]
+            assert "Every song has its lyrics" in _text(app, "#library-status")
 
     asyncio.run(scenario())
 
@@ -1099,67 +884,53 @@ def test_maintenance_preview_is_cancel_first_then_uses_shared_executor_with_prog
         )
         async with app.run_test() as pilot:
             screen = await _open_library(app, pilot)
-            await pilot.press("l")
-            await screen._preview_worker.wait(); await pilot.pause()
+            await pilot.press("enter", "u")
+            await _finish(screen, pilot)
             assert app.screen.__class__.__name__ == "MaintenanceDialog"
-            assert "No changes have been made" in _text(app, "#dialog-body")
+            assert "backed up first" in _text(app, "#dialog-body")
             await pilot.press("enter")
             assert not executions
-            assert "cancelled" in _text(app, "#library-status")
 
-            await pilot.press("l")
-            await screen._preview_worker.wait(); await pilot.pause()
+            await pilot.press("enter", "u")
+            await _finish(screen, pilot)
             await pilot.press("y")
-            await pilot.pause()
+            await _finish(screen, pilot)
             assert executions == [plan]
-            if screen._snapshot_worker is not None:
-                await screen._snapshot_worker.wait(); await pilot.pause()
-            assert "Library updated · 1 song updated" in _text(app, "#library-status")
+            assert "Updated the lyrics of 1 song" in _text(app, "#library-status")
 
     asyncio.run(scenario())
 
 
-def test_more_advanced_supports_arrow_and_enter_navigation(tmp_path):
-    root = tmp_path / "music"
-    track = _track(root, "Song.mp3")
-
-    async def scenario():
-        app = _app(tmp_path, lambda settings: _snapshot(root, track))
-        async with app.run_test() as pilot:
-            await _open_library(app, pilot)
-            await pilot.press("x")
-            options = _text(app, "#menu-options")
-            assert app.screen.chosen == "Lyric updates"
-            assert "Lyric updates" in options and "Missing Library" in options
-            for removed in ("Issues", "Duplicates", "Metadata Repair", "Rebuild catalogue", "Unlock"):
-                assert removed not in options
-            await pilot.press("down", "down")
-            assert app.screen.chosen == "Verify Library"
-            await pilot.press("down", "enter")
-            assert app.screen.__class__.__name__ != "MenuDialog"
-
-    asyncio.run(scenario())
-
-
-def test_song_details_supports_contextual_arrow_and_enter_actions(tmp_path):
-    root = tmp_path / "music"
-    track = _track(
-        root, "Song.mp3", lyric=LibraryLyricStatus.NONE,
-        lrc=LibraryLrcStatus.NONE,
+def test_song_menu_lyrics_and_song_info(tmp_path):
+    root, *_ = tmp_path / "music", _real_media_set(tmp_path / "music")
+    track = _track(root, "Embedded.mp3", catalogue_id=7)
+    details = SongDetails(
+        1, 7, "Embedded", "unreleased", "GBGR", "3:03", ("Juice WRLD",), ("Nick Mira",), "x.mp3",
+        LyricAvailability.SYNCED, None, None, True, alternate_titles=("Other Name",),
     )
 
     async def scenario():
-        app = _app(tmp_path, lambda settings: _snapshot(root, track))
-        async with app.run_test() as pilot:
-            await _open_library(app, pilot)
+        app = _app(
+            tmp_path, lambda settings: _snapshot(root, track),
+            catalogue_details_provider=lambda settings, song_id, **kwargs: details,
+        )
+        async with app.run_test(size=(120, 40)) as pilot:
+            screen = await _open_library(app, pilot)
             await pilot.press("enter")
-            assert "> [Change Match]" in _text(app, "#library-details")
-            assert "↑↓ Choose · Enter Open" in _text(app, "#library-position")
-            await pilot.press("down")
-            assert "> [Add Lyrics]" in _text(app, "#library-details")
-            assert "Metadata" not in _text(app, "#library-details")
-            await pilot.press("down", "enter")
-            assert app.screen.__class__.__name__ == "MenuDialog"
+            menu = _text(app, "#menu-options")
+            for option in ("Lyrics", "Song info", "Get the lyrics from the site", "Choose which song this is"):
+                assert option in menu
+            await pilot.press("y")
+            await _finish(screen, pilot)
+            # The .lrc file wins, and its lyrics are not shown twice.
+            assert _text(app, "#lyrics-window-text") == "timed sidecar line"
+            await pilot.press("escape", "enter", "i")
+            await _finish(screen, pilot)
+            info = dict(field for field in app.screen._fields if field[1])
+            assert info["Also called"] == "Other Name" and info["Producers"] == "Nick Mira"
+            assert info["Your file"] == str(track.path) and info["Site ID"] == "7"
+            await pilot.press("escape")
+            assert "Nick Mira" in _panel(app)
 
     asyncio.run(scenario())
 
@@ -1177,20 +948,20 @@ def test_selected_lyric_refresh_scopes_preview_and_cancel_changes_nothing(tmp_pa
         app = _app(tmp_path, lambda settings: _snapshot(root, track), preview)
         async with app.run_test() as pilot:
             screen = await _open_library(app, pilot)
-            await pilot.press("l")
-            await screen._preview_worker.wait(); await pilot.pause()
+            await pilot.press("enter", "u")
+            await _finish(screen, pilot)
             assert calls == [{"refresh": True, "selected_paths": (track.path,)}]
             assert app.screen.__class__.__name__ == "MaintenanceDialog"
             await pilot.press("escape")
-            assert "cancelled" in _text(app, "#library-status")
+            assert app.screen is screen and not screen.jobs
 
     asyncio.run(scenario())
 
 
-def test_verify_is_read_only_and_populates_attention_filter(tmp_path):
+def test_checking_every_file_is_read_only_and_shows_the_problems(tmp_path):
     root = tmp_path / "music"
     healthy = _track(root, "Healthy.mp3", synchronized_source=True)
-    problem = _track(root, "Problem.m4a", matched=False, lyric=LibraryLyricStatus.NONE, lrc=LibraryLrcStatus.NONE, media_format="M4A")
+    problem = _track(root, "Problem.m4a", lrc=LibraryLrcStatus.INVALID, media_format="M4A")
     calls = 0
 
     def snapshot(settings):
@@ -1202,11 +973,11 @@ def test_verify_is_read_only_and_populates_attention_filter(tmp_path):
         app = _app(tmp_path, snapshot)
         async with app.run_test() as pilot:
             screen = await _open_library(app, pilot)
-            await pilot.press("v")
-            await screen._snapshot_worker.wait(); await pilot.pause()
+            await pilot.press("m", "v")
+            await _finish(screen, pilot)
             assert calls == 2
-            assert "Verification complete" in _text(app, "#library-status")
-            assert screen.filtered_tracks == (problem,)
+            assert "Checked every file. 1 song with a problem." in _text(app, "#library-status")
+            assert screen.rows == (problem,)
             assert not list(tmp_path.rglob("*.lrc"))
 
     asyncio.run(scenario())
@@ -1235,17 +1006,17 @@ def test_backup_browser_orders_valid_records_and_restore_is_cancel_first(tmp_pat
         )
         async with app.run_test() as pilot:
             screen = await _open_library(app, pilot)
-            await pilot.press("b"); await pilot.pause(0.1)
-            body = _text(app, "#dialog-body")
+            await pilot.press("m", "o"); await pilot.pause(0.1)
+            body = _text(app, "#backup-list")
             assert body.index("2026-02-01") < body.index("2026-01-01")
-            await pilot.press("r"); await pilot.pause()
+            await pilot.press("enter"); await pilot.pause()
             assert app.screen.__class__.__name__ == "RestoreDialog"
             await pilot.press("enter"); await pilot.pause(0.2)
             assert not restores
-            assert screen._backup_worker is None
-            await pilot.press("b"); await pilot.pause(0.1)
+            assert not screen.jobs
+            await pilot.press("m", "o"); await pilot.pause(0.1)
             assert app.screen.__class__.__name__ == "BackupBrowser"
-            await pilot.press("r"); await pilot.pause()
+            await pilot.press("enter"); await pilot.pause()
             assert app.screen.__class__.__name__ == "RestoreDialog"
             await pilot.press("y")
             await pilot.pause(0.1)
@@ -1281,12 +1052,12 @@ def test_rmpc_check_is_read_only_and_setup_requires_explicit_confirmation(tmp_pa
         )
         async with app.run_test() as pilot:
             screen = await _open_library(app, pilot)
-            await pilot.press("x", "p"); await pilot.pause(0.1)
+            await pilot.press("m", "e"); await pilot.pause(0.1)
             assert "may update its configuration" in _text(app, "#dialog-body")
             await pilot.press("enter"); await pilot.pause(0.2)
             assert not setups
-            assert screen._rmpc_worker is None
-            await pilot.press("x", "p"); await pilot.pause(0.1)
+            assert not screen.jobs
+            await pilot.press("m", "e"); await pilot.pause(0.1)
             assert app.screen.__class__.__name__ == "RmpcDialog"
             await pilot.press("y")
             await pilot.pause(0.1)
@@ -1321,17 +1092,17 @@ def test_restore_failure_is_reported_safely_without_refreshing_library(tmp_path)
         )
         async with app.run_test() as pilot:
             screen = await _open_library(app, pilot)
-            await pilot.press("b"); await pilot.pause(0.1)
-            await pilot.press("r"); await pilot.pause()
+            await pilot.press("m", "o"); await pilot.pause(0.1)
+            await pilot.press("enter"); await pilot.pause()
             await pilot.press("y"); await pilot.pause(0.1)
-            assert "Restore failed safely: destination is read-only" in _text(app, "#library-status")
+            assert "could not be put back: destination is read-only" in _text(app, "#library-status")
             assert scans == 1
             assert screen.snapshot is not None
 
     asyncio.run(scenario())
 
 
-def test_n_opens_lyric_updates_and_skips_songs_the_catalogue_cannot_recognise(tmp_path, monkeypatch):
+def test_new_lyrics_leaves_songs_alone_that_the_site_cannot_recognise(tmp_path, monkeypatch):
     root = tmp_path / "music"
     from juice_lyrics.api import client as api_client
 
@@ -1346,21 +1117,17 @@ def test_n_opens_lyric_updates_and_skips_songs_the_catalogue_cannot_recognise(tm
     monkeypatch.setattr(api_client, "_cached_get", fake_cached_get)
 
     async def scenario():
-        app = _app(
-            tmp_path,
-            lambda settings: _snapshot(root, _track(root, "Unknown.mp3", matched=False)),
-        )
+        app = _app(tmp_path, lambda settings: _snapshot(root, _track(root, "Unknown.mp3", matched=False)))
         async with app.run_test(size=(120, 40)) as pilot:
             screen = await _open_library(app, pilot)
-            await pilot.press("n")
-            await pilot.pause()
-            assert app.screen.__class__.__name__ == "LyricsUpdatesDialog"
-            await app.screen._check_worker.wait(); await pilot.pause()
-            summary = _text(app, "#lyrics-updates-summary")
-            assert "0 updates available" in summary and "1 skipped: not recognised in the catalogue" in summary
+            assert not pages
+            await pilot.press("tab")
+            await _finish(screen, pilot)
+            assert "same as on the site" in _text(app, "#library-tracks")
+            assert "1 song could not be compared" in _text(app, "#library-status")
             assert len([url for url in pages if "/songs/" in url]) == 1
-            await pilot.press("escape"); await pilot.pause()
-            assert app.screen is screen
-            assert "No files were changed" in _text(app, "#library-status")
+            await pilot.press("m", "c")
+            await pilot.pause()
+            assert "Unknown.mp3" in _text(app, "#lyrics-window-text")
 
     asyncio.run(scenario())

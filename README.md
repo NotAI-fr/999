@@ -65,13 +65,14 @@ again.
 
 ![Downloads with one song in progress, one that failed, one that comes next, one that waits and two that are done](docs/assets/screenshots/downloads.png)
 
-**Lyric Updates:** see exactly which lines the site corrected before applying.
+**Library:** your songs, with search in titles and lyrics, and lists of the ones
+that miss something.
 
-![Lyric Updates showing old and new lines for one song](docs/assets/screenshots/lyric-updates.png)
+![Library with the list of songs, tabs for new lyrics, songs without lyrics and songs without timing, and the details of the selected song](docs/assets/screenshots/library.png)
 
-**Search Lyrics:** find a song in your library from a few words.
+**New lyrics:** see exactly which lines the site corrected before updating.
 
-![Search Lyrics showing a matching line with its timestamp](docs/assets/screenshots/lyrics-search.png)
+![The New lyrics list in Library showing your line and the line on the site for one song](docs/assets/screenshots/lyric-updates.png)
 
 ## Using it
 
@@ -82,14 +83,14 @@ for more, and `?` for the keys.
 | --- | --- |
 | Listen to a song before downloading it | Browse → select the song → `l` (needs `mpv`, see below) |
 | Download songs | `2` Browse → `/` search → `a`, or tick several with `Space` first |
-| See everything about a song | Browse → select the song → `Enter` → Song info |
+| See everything about a song | Select it in any list → `Enter` → Song info |
 | Get a session edit or session files | Browse → select the song → `Enter` |
 | Pick up songs I added or changed myself | `3` Library → `r` |
-| Check for corrected lyrics | Library → `n` |
-| Find a song from a line I remember | Library → `f` |
-| Fix a wrong or unknown match | Library → select the song → `c` |
-| See which songs I am missing | Library → `x` → `g` |
-| Restore a backup | Library → `x` → `b` |
+| Check for corrected lyrics | Library → `Tab` to New lyrics, then `u` updates them |
+| Find a song from a line I remember | Library → `/` |
+| Fix a wrong or unknown match | Library → select the song → `Enter` → Choose which song this is |
+| See which songs I am missing | Library → `m` → Find songs you don't have |
+| Restore a backup | Library → `m` → Go back to a backup |
 
 Listening is optional and uses [mpv](https://mpv.io), a small media player from
 your system's packages: `sudo pacman -S mpv`, `sudo apt install mpv` or

@@ -99,25 +99,7 @@ Screen.-narrow #key-line {
     background: $raised;
 }
 
-#library-controls {
-    height: 4;
-    layout: grid;
-    grid-size: 2 1;
-    grid-columns: 2fr 1fr;
-    grid-gutter: 0 1;
-}
-
-.library-filter {
-    height: 4;
-}
-
-.filter-label {
-    height: 1;
-    color: $faint;
-}
-
-#browse-controls Input,
-#library-controls Input {
+#browse-controls Input {
     width: 1fr;
     border: none;
     padding: 0 1;
@@ -126,18 +108,8 @@ Screen.-narrow #key-line {
     color: $ink;
 }
 
-#library-controls Input {
-    height: 3;
-    padding: 1 2;
-}
-
 #browse-controls Input {
     height: 1;
-}
-
-#library-controls Input:focus {
-    background: $picked;
-    background-tint: transparent;
 }
 
 #browse-controls Input:focus {
@@ -173,8 +145,7 @@ Input > .input--cursor {
     width: 12;
 }
 
-#browse-controls SelectCurrent,
-#library-controls SelectCurrent {
+#browse-controls SelectCurrent {
     border: none;
     background: $raised;
     background-tint: transparent;
@@ -184,11 +155,6 @@ Input > .input--cursor {
 
 #browse-controls SelectCurrent {
     height: 1;
-}
-
-#library-controls SelectCurrent {
-    height: 3;
-    padding: 1 2;
 }
 
 SelectCurrent Static#label,
@@ -204,12 +170,6 @@ SelectCurrent .arrow {
 Select:focus > SelectCurrent Static#label {
     color: $ink;
     text-style: bold;
-}
-
-#library-controls Select:focus > SelectCurrent {
-    background: $picked;
-    background-tint: transparent;
-    border: none;
 }
 
 #browse-controls Select:focus > SelectCurrent {
@@ -323,7 +283,8 @@ Screen.-short #browse-controls {
 
 /* Windows */
 
-#song-info, #lyrics-window {
+#song-info,
+#lyrics-window {
     width: 80;
     max-width: 94%;
     height: auto;
@@ -332,7 +293,8 @@ Screen.-short #browse-controls {
     background: $raised;
 }
 
-#song-info-scroll, #lyrics-window-scroll {
+#song-info-scroll,
+#lyrics-window-scroll {
     height: auto;
     max-height: 100%;
     scrollbar-size-vertical: 1;
@@ -527,10 +489,8 @@ CoverArtDialog {
 
 ConfirmDialog,
 MenuDialog,
-ChangeMatchConfirmation,
 BackupBrowser,
 ManualMatchDialog,
-LyricsSearchDialog,
 MissingLibraryDialog {
     align: center middle;
     background: transparent;
@@ -543,143 +503,6 @@ MissingLibraryDialog {
     height: auto;
     padding: 1 2;
     background: $raised;
-}
-
-#lyrics-search-dialog {
-    width: 96;
-    max-width: 96%;
-    height: 84%;
-    padding: 1 2;
-    background: $raised;
-}
-
-#lyrics-search-title {
-    height: 2;
-    text-style: bold;
-    color: $tint;
-}
-
-#lyrics-search-status,
-#lyrics-search-help {
-    height: 2;
-    color: $faint;
-}
-
-#lyrics-search-query {
-    height: 3;
-    background: $block;
-    border: none;
-    padding: 1 2;
-}
-
-#lyrics-search-query:focus {
-    background: $picked;
-}
-
-#lyrics-search-main {
-    height: 1fr;
-    layout: grid;
-    grid-size: 2 1;
-    grid-columns: 3fr 2fr;
-    grid-gutter: 0 1;
-}
-
-#lyrics-search-results-scroll,
-#lyrics-search-detail-scroll {
-    height: 1fr;
-    background: $block;
-    padding: 1 2;
-    scrollbar-color: $picked;
-    scrollbar-background: $block;
-}
-
-#lyrics-search-results,
-#lyrics-search-detail {
-    height: auto;
-    background: transparent;
-}
-
-#manual-match-dialog {
-    width: 82;
-    max-width: 94%;
-    height: 80%;
-    padding: 1 2;
-    background: $raised;
-}
-
-#manual-match-context {
-    height: 3;
-}
-
-#manual-match-query {
-    height: 3;
-    background: $block;
-    border: none;
-    padding: 1 2;
-}
-
-#manual-match-query:focus {
-    background: $picked;
-}
-
-#manual-match-scroll {
-    height: 1fr;
-    background: transparent;
-    scrollbar-color: $picked;
-    scrollbar-background: $block;
-}
-
-#manual-match-results {
-    height: auto;
-    background: transparent;
-}
-
-#missing-library-dialog {
-    width: 96;
-    max-width: 96%;
-    height: 84%;
-    padding: 1 2;
-    background: $raised;
-}
-
-#missing-library-summary,
-#missing-library-help {
-    height: 2;
-    text-style: bold;
-}
-
-#missing-library-query {
-    height: 3;
-    background: $block;
-    border: none;
-    padding: 1 2;
-}
-
-#missing-library-query:focus {
-    background: $picked;
-}
-
-#missing-library-main {
-    height: 1fr;
-    layout: grid;
-    grid-size: 2 1;
-    grid-columns: 3fr 2fr;
-    grid-gutter: 0 1;
-}
-
-#missing-library-list-scroll,
-#missing-library-detail-scroll {
-    height: 1fr;
-    background: $block;
-    padding: 1 2;
-    scrollbar-color: $picked;
-    scrollbar-background: $block;
-}
-
-#missing-library-list,
-#missing-library-detail {
-    height: auto;
-    background: transparent;
 }
 
 #dialog-title {
@@ -729,55 +552,6 @@ MissingLibraryDialog {
 
 #downloads-list {
     padding: 0 3;
-}
-
-#library-summary {
-    height: 2;
-    padding: 0 1;
-    text-style: bold;
-}
-
-#library-status,
-#library-preview,
-#library-position {
-    height: 2;
-    padding: 0 1;
-}
-
-#library-status.-error {
-    color: $bad;
-}
-
-#library-main {
-    height: 1fr;
-    layout: grid;
-    grid-size: 2 1;
-    grid-columns: 3fr 2fr;
-    grid-gutter: 0 1;
-}
-
-.library-panel {
-    height: 1fr;
-    background: $block;
-    padding: 1 2;
-}
-
-#library-tracks-scroll,
-#library-details-scroll {
-    height: 1fr;
-    overflow-y: scroll;
-    overflow-x: hidden;
-    background: transparent;
-    scrollbar-size-vertical: 1;
-    scrollbar-color: $picked;
-    scrollbar-background: $block;
-    scrollbar-corner-color: transparent;
-}
-
-#library-tracks,
-#library-details {
-    height: auto;
-    background: transparent;
 }
 
 #settings-warning {
@@ -852,40 +626,6 @@ Screen.-narrow #screen-content {
     margin: 0 1;
 }
 
-Screen.-library-narrow #library-main {
-    grid-size: 1 1;
-    grid-columns: 1fr;
-    grid-rows: 1fr;
-}
-
-Screen.-library-narrow #library-details-panel {
-    display: none;
-}
-
-Screen.-library-narrow.-details-mode #library-tracks-panel {
-    display: none;
-}
-
-Screen.-library-narrow.-details-mode #library-details-panel {
-    display: block;
-}
-
-Screen.-short #library-summary,
-Screen.-short #library-status,
-Screen.-short #library-preview,
-Screen.-short #library-position,
-Screen.-short .library-panel .panel-title {
-    height: 1;
-}
-
-Screen.-library-compact #library-summary,
-Screen.-library-compact #library-status,
-Screen.-library-compact #library-preview,
-Screen.-library-compact #library-position,
-Screen.-library-compact .library-panel .panel-title {
-    height: 1;
-}
-
 Screen.-settings-narrow #settings-main {
     grid-size: 1 4;
     grid-columns: 1fr;
@@ -898,40 +638,186 @@ Screen.-settings-compact .settings-panel .panel-title {
     height: 1;
 }
 
-LyricsUpdatesDialog {
-    align: center middle;
-}
+/* Library */
 
-#lyrics-updates-dialog {
-    width: 110;
-    max-width: 96%;
-    height: 86%;
+#library-search {
+    height: 3;
+    margin-bottom: 1;
     padding: 1 2;
     background: $raised;
 }
 
-#lyrics-updates-title, #lyrics-updates-summary, #lyrics-updates-help {
-    height: auto;
+#library-search:focus-within,
+#library-search:focus-within Input {
+    background: $picked;
+}
+
+#library-search Input,
+.list-dialog Input {
+    height: 1;
+    border: none;
+    padding: 0 1;
+    background: $raised;
+    background-tint: transparent;
+    color: $ink;
+}
+
+#library-views {
+    height: 1;
+    overflow: hidden hidden;
+}
+
+ViewTab {
+    width: auto;
+    margin-right: 1;
+    padding: 0 1;
+    background: $block;
+    color: $faint;
+}
+
+ViewTab:hover {
+    color: $ink;
+}
+
+ViewTab.-current,
+ViewTab.-current:hover {
+    background: $picked;
+    color: $ink;
     text-style: bold;
 }
 
-#lyrics-updates-main {
-    height: 1fr;
-    layout: grid;
-    grid-size: 2 1;
-    grid-columns: 2fr 3fr;
-    grid-gutter: 0 1;
+#library-status {
+    height: 1;
+    padding: 0 3;
+    color: $faint;
 }
 
-#lyrics-updates-list-scroll, #lyrics-updates-detail-scroll {
+#library-status.-error {
+    color: $bad;
+}
+
+#library-main {
     height: 1fr;
+}
+
+#library-tracks-scroll {
+    width: 1fr;
+    height: 1fr;
+    scrollbar-size-vertical: 1;
+    scrollbar-color: $raised;
+    scrollbar-background: $ground;
+}
+
+#library-tracks {
+    padding: 0 2 0 3;
+}
+
+#library-details-scroll {
+    width: 46%;
+    height: 1fr;
+    margin-left: 2;
+    padding: 1 3;
     background: $block;
-    padding: 1 2;
-    scrollbar-color: $picked;
+    scrollbar-size-vertical: 1;
+    scrollbar-color: $raised;
     scrollbar-background: $block;
 }
 
-#lyrics-updates-list, #lyrics-updates-detail {
+#library-details-scroll.-empty {
+    visibility: hidden;
+}
+
+#library-details {
     height: auto;
-    background: transparent;
+}
+
+Screen.-library-narrow #library-details-scroll {
+    display: none;
+}
+
+Screen.-short #library-search {
+    height: 1;
+    padding: 0 2;
+}
+
+/* Windows with a list */
+
+.list-dialog {
+    /* Covers the section below the top line, so it reads as a page of its own. */
+    width: 100%;
+    height: 1fr;
+    margin: 3;
+    padding: 1 0;
+    background: $raised;
+}
+
+Screen.-short .list-dialog {
+    margin: 2 3;
+}
+
+Screen.-narrow .list-dialog {
+    margin: 2 1;
+}
+
+.list-dialog #dialog-title,
+.list-dialog #menu-help,
+.list-dialog #manual-match-context,
+.list-dialog #missing-library-summary {
+    padding: 0 3;
+}
+
+.list-dialog #manual-match-context,
+.list-dialog #missing-library-summary {
+    height: auto;
+    margin-bottom: 1;
+    color: $faint;
+}
+
+.list-dialog Input {
+    height: 3;
+    margin: 0 3 1 3;
+    padding: 1 2;
+    background: $block;
+}
+
+.list-dialog Input:focus {
+    background: $picked;
+    background-tint: transparent;
+}
+
+#manual-match-scroll,
+#missing-library-main {
+    height: 1fr;
+}
+
+#missing-library-list-scroll,
+#missing-library-detail-scroll {
+    width: 1fr;
+    height: 1fr;
+}
+
+#manual-match-results,
+#missing-library-list,
+#missing-library-detail {
+    padding: 0 3;
+}
+
+#missing-library-detail,
+#backup-list {
+    height: auto;
+}
+
+#backup-scroll {
+    height: auto;
+    max-height: 14;
+    margin-top: 1;
+}
+
+#manual-match-scroll,
+#missing-library-list-scroll,
+#missing-library-detail-scroll,
+#backup-scroll {
+    scrollbar-size-vertical: 1;
+    scrollbar-color: $picked;
+    scrollbar-background: $raised;
 }

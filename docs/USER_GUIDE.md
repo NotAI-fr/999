@@ -79,7 +79,7 @@ list, downloading the playing song, and closing the player. `Esc` closes it too 
 audio plays its session edit. The song is streamed, so nothing is saved. This
 needs `mpv` from your system's packages.
 
-### Downloads and Library
+### Downloads
 
 Songs from Browse start by themselves. Downloads shows the running song at the top
 with its progress. Below it are the songs that failed (**Needs you**), the ones
@@ -96,10 +96,9 @@ finished.
 
 Taking songs off the list never deletes music or lyrics.
 
-Library Sync, local refresh, verification,
-and maintenance preview do not change audio or lyrics. Applying maintenance,
-restoring, and changing rmpc setup remain cancel-first confirmations: `y`
-confirms immediately, `n`/`Esc` cancels, and initial `Enter` cancels.
+Reading, searching and checking your library never changes audio or lyrics. 999
+asks first before it writes lyrics, puts back a backup or changes rmpc: `y`
+confirms, `n` or `Esc` cancels, and `Enter` cancels unless you choose otherwise.
 
 999 writes a default config on its first start. `999 config init` writes it
 again on demand (`--print` shows it without writing; `--force` replaces an
@@ -149,67 +148,69 @@ synchronized natively without conversion. FLAC embeds plain-text Vorbis
 `LYRICS`; M4A embeds standard MP4 `©lyr`; synchronized timing remains in the
 adjacent `.lrc`.
 
-## Manage your local library
+## Library
 
-The Library starts with four everyday actions: `/` searches song names, `f`
-searches local lyrics, `r` refreshes the Library, and Enter opens the selected
-song. Refresh checks for
-new, changed, unchanged, and removed MP3, FLAC, and M4A files and safely updates
-local catalogue knowledge. It does not rewrite music or silently replace a
-manual match.
+Library lists the MP3, FLAC and M4A files in your music folder. A row only says
+something when there is something to know, such as "No lyrics" or "Without
+timing". The panel on the right shows what the site and your file say about the
+selected song, and what you can do when something is missing.
 
-Song Details shows the selected track's catalogue match and lyrics. Use the
-arrow keys and Enter to choose Change Match, Add or Replace Lyrics, or More /
-Advanced. More holds occasional tools: Missing Library, verification, backups,
-player integration and Maintain lyrics (whole-library lyric preview, then
-confirm).
+- `/` searches titles, albums, file names and the lyrics on your disk.
+- `Tab` goes to the next list: all songs, **New lyrics**, songs without lyrics,
+  songs without timing, songs that are not recognised, and files with a problem.
+  Lists with nothing in them are left out.
+- `y` opens the lyrics that are in your file or `.lrc`.
+- `Enter` opens a menu with the lyrics, **Song info**, getting the lyrics of this song
+  from the site, and choosing which song it is.
+- `r` looks for songs you added, changed or removed yourself. It also tries to
+  recognise songs that were not recognised before. Only sure matches are saved.
+- `m` has the things that are needed now and then: finding lyrics for songs
+  without them, songs you don't have, checking every file, backups, and lyrics in
+  rmpc.
 
-Sync keeps unchanged tracks fast and checks eligible unknown tracks against
-the catalogue. Only confident identities are saved. A catalogue outage does
-not erase trusted choices or make local Library functions unavailable.
+The site being offline never removes a saved match, and your list keeps working.
 
-### Search local lyrics
+### New lyrics
 
-Press `f` in Library and type remembered words or a
-phrase. Results update as you type. Use ↑/↓ to choose a track, Enter to return
-to that track's Library details, or Escape to return without selecting.
+Opening this list compares your lyrics with the site. It shows which songs have
+corrected lines, better timing, or lyrics that were missing before. The panel shows
+your line and the line on the site. Nothing changes until you press `u`, which
+updates every song in the list after asking once. Tick songs with `Space` to update
+only those, or use the Enter menu for one song. Songs are backed up first.
 
-Search covers embedded MP3, FLAC, and M4A lyrics plus adjacent plain or timed
-`.lrc` text. It ignores case, repeated whitespace, apostrophe differences, and
-ordinary punctuation, then performs a predictable substring match. It does not
-guess similar wording. One row is shown per track even when a chorus matches
-several times. If embedded text duplicates an adjacent LRC line, the LRC form
-is shown so its real timestamp is retained.
+Songs whose site lyrics are timed word for word are listed too, but only updated
+when you choose them yourself. `m` shows which songs could not be compared and why.
+`r` compares again.
 
-The first search lazily refreshes a rebuildable cache. Later openings reuse
-unchanged tracks; changed audio or LRC files are re-read individually and
-removed tracks disappear. Typing never rescans media. Search makes no catalogue
-or API request and does not run Sync or modify audio, lyrics, state, backups,
-downloads, or rmpc configuration.
+### Search
 
-Missing Library loads cached/paginated catalogue data in the background. It
-uses stable catalogue IDs only: duplicate titles and live, remix, session,
-demo, extended, or numbered versions remain separate. Local Unknown tracks are
-shown as a separate count and never used as loose-title proof of ownership. If
-pages cannot be loaded, coverage is labelled partial or unavailable. `/`
-filters loaded results and `a` adds the selected recording to the normal
-Downloads queue without starting it.
+Songs whose title, album or file name matches come first, then songs with the words
+in their lyrics, with the matching line. Lyrics are searched from three letters. It
+ignores case, spacing, apostrophes and ordinary punctuation, but does not guess
+similar words. `Enter` or `↓` goes to the list, and `Esc` clears the search.
 
-To resolve an Unknown track—or correct a wrong automatic match—select it and
-press `c`. The **Match manually** chooser searches using the local title; press
-`/` to refine the search, use the arrow keys to choose a clearly identified
-candidate, and press Enter to save it. This saves only catalogue identity state
-and marks the choice as manual and locked. It does not modify the audio,
-lyrics, sidecar, backups, downloads, or rmpc configuration.
+The first search reads your lyrics into a cache, and later ones only read files that
+changed. Searching works offline and changes nothing.
 
-A valid manual lock survives normal Sync, automatic backfill and restart. It is
-tied to the current audio content, so a changed or replaced file does not
-inherit it. To pick a different recording, press `c` again.
+### Songs you don't have
 
-Select a song and press `l` to refresh lyrics for only that song. The CLI
-`999 sync` command is the separate scriptable lyric-maintenance workflow; it
-may modify lyrics and should not be confused with the TUI's state-only Sync
-Library action.
+`m` → **Find songs you don't have** compares your library with the site's catalogue.
+A song only counts as yours when it is recognised with certainty, so live versions,
+remixes and demos stay separate songs, and files that are not recognised may appear
+in the list. If a part of the catalogue could not be read, it says so. `/` searches
+the list and `a` downloads the selected song.
+
+### Choose which song a file is
+
+When a song is not recognised, or recognised wrongly, select it and press `Enter`,
+then `c`. Search for the right song and press `Enter` on it. This only saves which
+song it is. It does not change your file.
+
+999 keeps your choice when it refreshes or restarts. It belongs to the contents of
+the file, so a replaced file does not inherit it. Press `c` in the menu again to pick
+another song.
+
+### Which songs count as complete
 
 **Fully covered** describes local lyric health, not catalogue identity. A FLAC
 or M4A file is fully covered when it has embedded plain lyrics and its adjacent
@@ -391,7 +392,7 @@ The newest 10 library backups are kept. Copies made while downloading new songs
 are kept separately (also the newest 10), so downloads never push out library
 backups.
 
-Backups can be browsed and restored from **Library → Backups**. For scripted or
+Backups can be browsed and restored from **Library → `m` → Go back to a backup**. For scripted or
 unusual recovery, restore the most recent library backup with:
 
 ```bash
