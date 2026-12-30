@@ -6,8 +6,8 @@ right. Older milestones are in `CHANGELOG.md` and the Git history.
 ## At a glance
 
 - Repository: `NotAI-fr/999`, public. `main` is the only active branch.
-- Current beta: `2.0.0b4`, tag `v2.0.0b4`. Fallbacks: `v2.0.0b3`,
-  `v2.0.0b2`, `v2.0.0b1`.
+- Current beta: `2.0.0b5`, tag `v2.0.0b5`. Fallbacks: `v2.0.0b4`,
+  `v2.0.0b3`, `v2.0.0b2`, `v2.0.0b1`.
 - The names (command, package, storage folders) are listed in `../AGENTS.md`.
 - In December 2026 the Library was slimmed down to acquisition plus lyrics.
   Guided Maintenance, Issues, Duplicates, Metadata Repair, identity rebuild and
@@ -20,7 +20,12 @@ right. Older milestones are in `CHANGELOG.md` and the Git history.
 Browse → Add → Downloads → Download queue → Done
 ```
 
-Adding never starts a download. Library is for the songs already on disk:
+Adding never starts a download. `l` in Browse streams a song before it is
+acquired, in a player bar that every section shows. It needs the optional `mpv`.
+As of 2.0.0b5 it was tested against the real site without sound only; nobody had
+listened to it yet.
+
+Library is for the songs already on disk:
 
 ```text
 /  Search songs

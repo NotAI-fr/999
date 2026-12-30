@@ -3,8 +3,8 @@
 ## Baseline
 
 The `main` branch contains the current product and moving development version.
-`v2.0.0b4` is the current recommended beta release; `v2.0.0b3`, `v2.0.0b2` and
-`v2.0.0b1` remain available as fallbacks.
+`v2.0.0b5` is the current recommended beta release; `v2.0.0b4`, `v2.0.0b3`,
+`v2.0.0b2` and `v2.0.0b1` remain available as fallbacks.
 `v1.4.0-backend-complete` is an older stable tag.
 
 Run:

@@ -33,7 +33,8 @@ from ...services.download_queue import (
     QueueBatchAddStatus,
 )
 from ...playback import PlayerUnavailable
-from ...services.preview import preview_track
+from ...services.preview import PreviewTrack, preview_track, session_edit_track
+from ...services.queue_additions import plan_media_or_session_edit
 from ...services.session_media import SessionAssetKind, SongSessionMedia
 from .base import HubScreen
 from .cover import CoverArtDialog, CoverArtProvider
@@ -166,6 +167,14 @@ class QueuePlanOutcome:
     session_kind: SessionAssetKind | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class SessionPreviewOutcome:
+    results: tuple[CatalogueSearchResult, ...]
+    index: int
+    track: PreviewTrack | None = None
+    error: str | None = None
+
+
 class BrowseScreen(HubScreen):
     """Interactive, read-only catalogue search and song-details screen."""
 
@@ -203,6 +212,7 @@ class BrowseScreen(HubScreen):
         self._filters_worker: Worker[FiltersOutcome] | None = None
         self._queue_plan_worker: Worker[QueuePlanOutcome] | None = None
         self._queue_add_worker: Worker[QueuePlanResult] | None = None
+        self._session_preview_worker: Worker[SessionPreviewOutcome] | None = None
         self._applying_filters = False
         self.marked: dict[str, CatalogueSearchResult] = {}
         self._marked_pages: dict[str, int] = {}
@@ -380,34 +390,15 @@ class BrowseScreen(HubScreen):
             if session_kind is not None and self._session_plan_provider is not None:
                 result = self._session_plan_provider(self.settings, selections, session_kind)
             else:
-                result = self._plan_media_or_session_edit(selections)
+                result = plan_media_or_session_edit(
+                    self.settings,
+                    selections,
+                    media_planner=self._queue_plan_provider,
+                    session_planner=self._session_plan_provider,
+                )
             return QueuePlanOutcome(selections, result, marked, session_kind=session_kind)
         except Exception as exc:
             return QueuePlanOutcome(selections, marked=marked, error=str(exc) or type(exc).__name__, session_kind=session_kind)
-
-    def _plan_media_or_session_edit(self, selections: tuple[CatalogueSearchResult, ...]) -> QueuePlanResult:
-        """Plan an ``a`` press: songs with media download normally, songs without
-        media fall back to their session edit so no extra key press is needed."""
-
-        if self._session_plan_provider is None:
-            return self._queue_plan_provider(self.settings, selections)
-        media = tuple(selection for selection in selections if selection.downloadable and selection.media_path)
-        sessions = tuple(selection for selection in selections if not (selection.downloadable and selection.media_path))
-        if not sessions:
-            return self._queue_plan_provider(self.settings, selections)
-        session_result = self._session_plan_provider(self.settings, sessions, SessionAssetKind.EDIT)
-        if not media:
-            return session_result
-        media_result = self._queue_plan_provider(self.settings, media)
-        if not isinstance(media_result, QueueBatchAddResult) or media_result.plan is None:
-            return media_result
-        if session_result.plan is None:
-            return media_result if media_result.plan.eligible else session_result
-        plan = QueueBatchAddPlan(media_result.plan.items + session_result.plan.items)
-        if plan.eligible:
-            return QueueBatchAddResult(QueueBatchAddStatus.READY, "Ready to add selected songs.", plan=plan)
-        reasons = sorted({item.message for item in plan.items}) or ["Nothing to add."]
-        return QueueBatchAddResult(QueueBatchAddStatus.NOTHING_TO_ADD, " · ".join(reasons), plan=plan)
 
     def on_worker_state_changed(self, event: Worker.StateChanged) -> None:
         if event.worker is self._filters_worker:
@@ -428,6 +419,10 @@ class BrowseScreen(HubScreen):
                 self._apply_details(event.worker.result)
             elif event.state is WorkerState.ERROR:
                 self.query_one("#browse-details", Static).update("Unable to load song details.")
+        elif event.worker is self._session_preview_worker:
+            if event.state is WorkerState.SUCCESS:
+                self._session_preview_worker = None
+                self._apply_session_preview(event.worker.result)
         elif event.worker is self._queue_plan_worker:
             if event.state is WorkerState.SUCCESS:
                 self._apply_queue_plan(event.worker.result)
@@ -655,18 +650,46 @@ class BrowseScreen(HubScreen):
         if not self.results:
             self._set_status("Select a song first to listen to it.", error=True)
             return
-        track = preview_track(self.settings, self.results[self.selected_index])
-        if track is None:
-            self._set_status("This song has no audio to listen to.", error=True)
-            return
-        preview = self.app.preview
-        if preview.snapshot.track == track:
+        # A session edit that is still being looked up must not start later.
+        self.workers.cancel_group(self, "session-preview")
+        self._session_preview_worker = None
+        results, index = self.results, self.selected_index
+        result, preview = results[index], self.app.preview
+        playing = preview.snapshot.track
+        if playing is not None and playing.is_for(result):
             preview.toggle()
             return
+        track = preview_track(self.settings, result)
+        if track is not None:
+            self._play(results, index, track)
+        elif self._session_media_provider is None:
+            self._set_status("This song has no audio to listen to.", error=True)
+        else:
+            self._set_status("No main audio for this song; looking up its session edit on the site…")
+            self._session_preview_worker = self._find_session_edit(results, index)
+
+    def _play(self, results: tuple[CatalogueSearchResult, ...], index: int, track: PreviewTrack) -> None:
         try:
-            preview.play(track)
+            self.app.preview.play_from(self.settings, results, index, track)
         except (PlayerUnavailable, ValueError) as exc:
             self._set_status(str(exc), error=True)
+
+    @work(thread=True, exclusive=True, group="session-preview", exit_on_error=False)
+    def _find_session_edit(self, results: tuple[CatalogueSearchResult, ...], index: int) -> SessionPreviewOutcome:
+        try:
+            track = session_edit_track(self.settings, results[index], media_lookup=self._session_media_provider)
+            return SessionPreviewOutcome(results, index, track)
+        except Exception as exc:
+            return SessionPreviewOutcome(results, index, error=str(exc) or type(exc).__name__)
+
+    def _apply_session_preview(self, outcome: SessionPreviewOutcome) -> None:
+        if outcome.error:
+            self._set_status(f"Unable to look up the session edit: {outcome.error}", error=True)
+        elif outcome.track is None:
+            self._set_status("This song has no audio to listen to.", error=True)
+        else:
+            self._set_status(f"Playing the session edit of {outcome.results[outcome.index].title}.")
+            self._play(outcome.results, outcome.index, outcome.track)
 
     def playing_changed(self) -> None:
         """Move the note that marks the playing song."""
@@ -811,7 +834,7 @@ class BrowseScreen(HubScreen):
         playing = self.app.preview.snapshot.track
         for index, result in enumerate(self.results):
             marker = ">" if index == self.selected_index else " "
-            if marker == " " and playing is not None and preview_track(self.settings, result) == playing:
+            if marker == " " and playing is not None and playing.is_for(result):
                 marker = "♪"
             song_key = self._song_key(result)
             marked = (
