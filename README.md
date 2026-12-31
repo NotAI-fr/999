@@ -70,7 +70,8 @@ that miss something.
 
 ![Library with the list of songs, tabs for new lyrics, songs without lyrics and songs without timing, and the details of the selected song](docs/assets/screenshots/library.png)
 
-**New lyrics:** see exactly which lines the site corrected before updating.
+**New lyrics:** see exactly which lines the site corrected before updating. Songs you
+cut, and `.lrc` files you edited, keep your version unless you pick them yourself.
 
 ![The New lyrics list in Library showing your line and the line on the site for one song](docs/assets/screenshots/lyric-updates.png)
 

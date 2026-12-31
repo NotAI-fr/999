@@ -143,6 +143,8 @@ def integrate_downloaded_mp3(
                     rmpc_notified = 0
                     rmpc_warning = str(exc)
 
+    from ..services.song_memory import LYRICS_FIELD, SOUND_FIELD, lyrics_hash, sound_note
+
     # Synchronize library state.json so future `sync` operations recognize this file
     try:
         current_state = load_state() if state is None else state
@@ -155,8 +157,11 @@ def integrate_downloaded_mp3(
         else:
             relative = str(path)
 
+        file_hash = sha256_file(path)
+        notes = {SOUND_FIELD: sound_note(path, song_id, file_hash), LYRICS_FIELD: lyrics_hash(path) if lrc_path else None}
         current_state.setdefault("files", {})[relative] = {
-            "sha256": sha256_file(path),
+            **{key: value for key, value in notes.items() if value},
+            "sha256": file_hash,
             "song_id": song_id,
             "api_name": song.get("name"),
             "lyric_type": lyric_type,

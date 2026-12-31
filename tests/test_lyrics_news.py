@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
 from juice_lyrics.config.settings import Settings
+from juice_lyrics.services.lyrics_updates import LyricsUpdateReport
 from juice_lyrics.services.lyrics_news import LyricsNews, check_is_due, read_news, run_check, save_news
 
 
@@ -31,6 +32,7 @@ def test_checks_follow_the_setting():
 
 def test_a_check_stops_at_the_next_step_when_999_closes():
     steps = []
+    report = LyricsUpdateReport((), 0, 0, 0, "per-song")
 
     def provider(settings, *, snapshot, progress):
         for page in range(100):
@@ -38,8 +40,8 @@ def test_a_check_stops_at_the_next_step_when_999_closes():
                 progress("Reading", page, 100)
             except Exception:  # The real check carries on after a failed page.
                 pass
-        return "report"
+        return report
 
     assert run_check(provider, Settings(), None, lambda *step: steps.append(step), lambda: len(steps) == 3) is None
     assert len(steps) == 3
-    assert run_check(provider, Settings(), None, lambda *step: None, lambda: False) == "report"
+    assert run_check(provider, Settings(), None, lambda *step: None, lambda: False) is report

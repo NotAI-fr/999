@@ -17,6 +17,7 @@ from .library_identity import (
     IdentityBackfillDependencies,
     backfill_catalogue_identities,
 )
+from .song_memory import Stopped, recognise_by_sound
 from .manual_identity import IDENTITY_LOCK_FIELD, IDENTITY_SOURCE_FIELD
 from .library_status import (
     LibraryMatchStatus,
@@ -97,7 +98,9 @@ def _current_hash(track: LibraryTrack, hasher: Callable[[Path], str]) -> str:
 CATALOGUE_CHECK_VERSION = 2
 
 
-def _unknown_check_due(entry: object, track: LibraryTrack, settings: Settings) -> bool:
+def unknown_check_due(entry: object, track: LibraryTrack, settings: Settings) -> bool:
+    """Whether to ask the site again which song this is."""
+
     if not isinstance(entry, dict) or entry.get("sha256") != track.content_sha256:
         return True
     checked = entry.get("catalogue_checked_at")
@@ -121,8 +124,13 @@ def sync_library_index(
     previous_snapshot: LibrarySnapshot | None = None,
     state_file: Path = STATE_FILE,
     dependencies: LibraryIndexSyncDependencies | None = None,
+    stopped: Callable[[], bool] = lambda: False,
 ) -> LibraryIndexSyncResult:
-    """Discover, identify, and retire only known active records; never edit media."""
+    """Discover, identify, and retire only known active records; never edit media.
+
+    Songs are first recognised by their sound, see ``song_memory``. Only the others
+    are looked up on the site. ``stopped`` lets 999 close without waiting for that.
+    """
 
     deps = dependencies or LibraryIndexSyncDependencies()
     state_path = Path(state_file)
@@ -147,6 +155,21 @@ def sync_library_index(
     )
     if not snapshot.directory_exists:
         return LibraryIndexSyncResult(snapshot, error="Music directory is unavailable")
+
+    def remember_sounds(current: LibrarySnapshot) -> tuple[int, LibrarySnapshot]:
+        count, noted = recognise_by_sound(
+            current, state_file=state_path, state_reader=deps.state_reader,
+            state_writer=deps.state_writer, hasher=deps.hasher, stopped=stopped,
+        )
+        return count, deps.snapshot_provider(
+            settings, state_file=state_path, previous_snapshot=current
+        ) if noted else current
+
+    scanned = snapshot
+    recognised, snapshot = remember_sounds(snapshot)
+    if snapshot is not scanned:
+        original_bytes = _source_bytes(state_path)
+        original = deps.state_reader(state_path)
     current = {str(track.relative_path): track for track in snapshot.tracks}
     prior = (
         {str(track.relative_path): track for track in previous_snapshot.tracks}
@@ -193,10 +216,18 @@ def sync_library_index(
         track for track in snapshot.tracks
         if track.match_status is LibraryMatchStatus.UNMATCHED
         and (track.media_format == "MP3" or (track.title and track.artist))
-        and _unknown_check_due(files.get(str(track.relative_path)), track, settings)
+        and unknown_check_due(files.get(str(track.relative_path)), track, settings)
     )
+    known = deps.identity or IdentityBackfillDependencies()
+
+    def search_title(path: Path) -> str:
+        if stopped():
+            raise Stopped
+        return known.search_title(path)
+
     identity_deps = replace(
-        deps.identity or IdentityBackfillDependencies(),
+        known,
+        search_title=search_title,
         state_reader=lambda path: candidate_state,
         state_writer=lambda path, state: None,
     )
@@ -210,7 +241,7 @@ def sync_library_index(
     attempted_paths = {str(track.relative_path) for track in targets}
     if identity is not None and identity.failed == len(targets) and not identity.identified:
         return LibraryIndexSyncResult(
-            snapshot, new, changed, len(removed_paths),
+            snapshot, new, changed, len(removed_paths), identified=recognised,
             unknown=snapshot.unmatched_count, failed=identity.failed,
             error="Catalogue identification unavailable; existing state was kept",
         )
@@ -291,6 +322,8 @@ def sync_library_index(
                 updated_track,
                 match_status=LibraryMatchStatus.MATCHED,
                 matched_title=str(entry["api_name"]),
+                catalogue_id=entry["song_id"],
+                identity_source=entry.get(IDENTITY_SOURCE_FIELD),
             )
         refreshed_tracks.append(updated_track)
     final_signature = (
@@ -300,9 +333,12 @@ def sync_library_index(
     final_snapshot = replace(
         snapshot, tracks=tuple(refreshed_tracks), state_signature=final_signature
     )
+    if identity is not None and identity.identified:
+        # So the songs that were just found are known by their sound from now on.
+        final_snapshot = remember_sounds(final_snapshot)[1]
     return LibraryIndexSyncResult(
         final_snapshot, new, changed, len(removed_paths),
-        identified=identity.identified if identity else 0,
+        identified=recognised + (identity.identified if identity else 0),
         unknown=final_snapshot.unmatched_count,
         failed=len(failed_paths),
     )

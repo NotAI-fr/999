@@ -15,7 +15,8 @@ from typing import Any
 
 from ..config.defaults import _write_atomic
 from ..config.settings import CACHE_DIR, Settings
-from .lyrics_updates import LyricsUpdateReport
+from .lyrics_updates import LyricsUpdateKind, LyricsUpdateReport
+from .song_memory import Stopped, remember_site_lyrics
 
 NEWS_FILE = CACHE_DIR / "lyrics-news-v1.json"
 _EVERY = {"daily": timedelta(days=1), "weekly": timedelta(days=7)}
@@ -66,10 +67,6 @@ def check_is_due(settings: Settings, news: LyricsNews | None) -> bool:
     return news is None or not timedelta(0) <= datetime.now(timezone.utc) - news.checked_at < every
 
 
-class _Stopped(BaseException):
-    """Passes the ``except Exception`` blocks that make a check carry on."""
-
-
 def run_check(
     provider: Callable[..., LyricsUpdateReport],
     settings: Settings,
@@ -84,10 +81,17 @@ def run_check(
 
     def tell(stage: str, index: int, total: int) -> None:
         if stopped():
-            raise _Stopped
+            raise Stopped
         progress(stage, index, total)
 
     try:
-        return provider(settings, snapshot=snapshot, progress=tell)
-    except _Stopped:
+        report = provider(settings, snapshot=snapshot, progress=tell)
+    except Stopped:
         return None
+    try:
+        remember_site_lyrics(settings, (
+            update.path for update in report.updates if update.kind is LyricsUpdateKind.CURRENT
+        ))
+    except OSError:
+        pass  # Only later edits of these .lrc files would go unnoticed.
+    return report

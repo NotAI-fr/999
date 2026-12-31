@@ -15,6 +15,10 @@ published.
 - Icons beside the title in Browse: a tick for songs already in your music
   folder, a clock for songs in Downloads, and a sign when the site has no audio.
   They need a Nerd Font; `icons = "plain"` in `config.toml` works with any font.
+- 999 remembers songs by their sound, so they stay recognised after you edit tags,
+  rename or move them. Library looks up new and edited songs by itself.
+- Your own lyrics are kept: a song you cut or an `.lrc` file you edited is marked
+  **Your version** in New lyrics and left out when you update all.
 - Settings can be changed in the app and are saved at once. New options: `colors`,
   `start_downloads`, `ask_above_mb` and `check_lyrics`.
 - 999 looks once a day for corrected lyrics and shows them on Home. It only looks;

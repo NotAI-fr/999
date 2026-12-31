@@ -297,6 +297,8 @@ def _run_library_sync(
         print(f"LRC ready:       {plan.synced_files}")
     print(f"Unresolved:      {plan.unresolved_files}")
     print(f"No lyrics:       {plan.no_lyrics_files}")
+    if plan.own_files:
+        print(f"Your own lyrics: {plan.own_files} kept")
     unresolved = [track for track in plan.tracks if track.outcome is MatchOutcome.UNRESOLVED]
     no_lyrics = [track for track in plan.tracks if track.outcome is MatchOutcome.NO_LYRICS]
     if unresolved:
@@ -642,6 +644,21 @@ def command_state(args: argparse.Namespace, settings: Settings, use_color: bool)
     raise RuntimeError("Unknown state action")
 
 
+def _keeps_own_lyrics(settings: Settings, path: Path, analysis: dict[str, Any]) -> bool:
+    """Whether the .lrc looks like the user's own version, which these commands never replace."""
+
+    from .services.song_memory import lyrics_hash, own_lyrics
+    from .state import resolve_state_entry
+
+    if lyrics_hash(path) is None:
+        return False
+    _, entry = resolve_state_entry(load_state().get("files") or {}, path.relative_to(settings.music_dir))
+    return own_lyrics(
+        path, analysis.get("candidate") or {}, entry,
+        duration=local_duration(path), tolerance=settings.duration_tolerance,
+    ) is not None
+
+
 def command_rmpc_setup(args: argparse.Namespace, settings: Settings, use_color: bool) -> int:
     config_path = Path(args.config).expanduser() if args.config else DEFAULT_RMPC_CONFIG
     music_root = Path(settings.music_dir).expanduser()
@@ -663,7 +680,7 @@ def command_rmpc_setup(args: argparse.Namespace, settings: Settings, use_color: 
     print("\r" + " " * 100 + "\r", end="")
     generated = []
     for a in analyses:
-        if not a.get("synced"): continue
+        if not a.get("synced") or _keeps_own_lyrics(settings, a["path"], a): continue
         generated.append(write_lrc(a["path"], a))
         print(colorize(f"✓ {a['path'].name}", GREEN, use_color) + " → LRC")
     backup = patch_rmpc_config(config_path, music_root)
@@ -678,7 +695,7 @@ def command_rmpc_sync(args: argparse.Namespace, settings: Settings, use_color: b
     generated = []
     for path in find_mp3s(settings):
         a = analyse(settings, path, args.refresh)
-        if not a.get("synced"): continue
+        if not a.get("synced") or _keeps_own_lyrics(settings, path, a): continue
         generated.append(write_lrc(path, a))
         print(colorize(f"✓ {path.name}", GREEN, use_color))
     print(f"Generated: {len(generated)}   Notified: {notify_rmpc_index(generated)}")

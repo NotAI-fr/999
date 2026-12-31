@@ -49,6 +49,7 @@ from ..state import (
 )
 from .catalogue_identity import CatalogueIndex, identify_session_edit, load_catalogue_records
 from .library_status import LibrarySnapshot, LibraryTrack, get_library_snapshot
+from .song_memory import LYRICS_FIELD, lyrics_hash, own_lyrics
 from .manual_identity import IDENTITY_LOCK_FIELD, IDENTITY_SOURCE_FIELD
 
 # Fetching one song costs one request; one catalogue page holds up to
@@ -118,6 +119,9 @@ class LyricsUpdate:
     identity_method: str | None = None
     # The .lrc on disk has word-for-word timing that this update replaces.
     replaces_word_timing: bool = False
+    # The lyrics on disk look like the user's own: "edited" or "length", see
+    # ``song_memory.own_lyrics``. Such a song is only updated when picked itself.
+    own_version: str | None = None
 
     @property
     def actionable(self) -> bool:
@@ -125,7 +129,7 @@ class LyricsUpdate:
 
     @property
     def preselected(self) -> bool:
-        return self.kind.preselected
+        return self.kind.preselected and self.own_version is None
 
     @property
     def summary(self) -> str:
@@ -620,6 +624,10 @@ def check_lyrics_updates(
         )
 
     checked = [track for track in tracks if track.path in song_ids]
+    state_files = read_state_file(state_file).get("files", {})
+    if not isinstance(state_files, Mapping):
+        state_files = {}
+    relative_paths = tuple(track.relative_path for track in snapshot.tracks)
     updates: list[LyricsUpdate] = []
     for index_position, track in enumerate(checked, start=1):
         if progress:
@@ -646,9 +654,17 @@ def check_lyrics_updates(
         except Exception as exc:
             updates.append(LyricsUpdate(kind=LyricsUpdateKind.FAILED, error=str(exc), **base))
             continue
+        own_version = None
+        if kind.actionable and kind is not LyricsUpdateKind.ADDED:
+            _, entry = resolve_state_entry(state_files, track.relative_path, relative_paths)
+            own_version = own_lyrics(
+                track.path, record, entry, duration=track.duration_seconds,
+                tolerance=float(getattr(settings, "duration_tolerance", 3.0) or 3.0),
+            )
         updates.append(
             LyricsUpdate(
                 kind=kind,
+                own_version=own_version,
                 record=dict(record),
                 content_fingerprint=content,
                 sidecar_fingerprint=sidecar_print,
@@ -658,7 +674,7 @@ def check_lyrics_updates(
         )
 
     order = {kind: position for position, kind in enumerate(LyricsUpdateKind)}
-    updates.sort(key=lambda update: (order[update.kind], update.title.casefold()))
+    updates.sort(key=lambda update: (update.own_version is not None, order[update.kind], update.title.casefold()))
     return LyricsUpdateReport(
         tuple(updates),
         len(checked),
@@ -772,6 +788,7 @@ def apply_lyrics_updates(
             new_entry["lyric_type"] = _state_lyric_type(path, bool(update.synced))
         if lrc_path is not None:
             new_entry["lrc"] = str(lrc_path)
+            new_entry[LYRICS_FIELD] = lyrics_hash(path)
         if update.record.get("name"):
             new_entry["api_name"] = update.record.get("name")
         state_files[state_key or str(relative)] = new_entry

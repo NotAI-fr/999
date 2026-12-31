@@ -189,6 +189,18 @@ An explicit manual catalogue choice is stored with `identity_source =
 Automatic operations preserve a valid lock. Changed/replaced audio invalidates
 it, and choosing a different match replaces it.
 
+Songs are remembered by their sound (`sound` in a state record: a checksum of the
+audio without tags, tied to one song ID). A file with the same sound is the same
+recording, so its song and a manual lock carry over after tag edits and renames.
+Other sound at the same path never inherits anything; it is looked up on the site
+with the normal safeguards. Tags are not used to store the ID, so no music file is
+changed for this.
+
+Lyrics the user changed are theirs. Bulk updates skip a song whose timed `.lrc`
+lines differ from what came from the site (`lyrics_sha256`), or whose length does
+not fit the site's. Only picking that song itself may replace them. An edit from
+before `lyrics_sha256` was recorded is only seen when the length differs too.
+
 Duration remains a primary matching safeguard. The configured tolerance is the
 normal trusted range. A small catalogue-duration discrepancy is eligible only
 for a normal released candidate with exact base title, no extra version or

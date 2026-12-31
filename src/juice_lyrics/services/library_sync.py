@@ -10,7 +10,7 @@ from typing import Any
 from ..api.client import search_song_names
 from ..backup.manager import backup_file, make_backup_root, restore_file, write_manifest
 from ..config.settings import STATE_FILE, Settings
-from ..library.matching import choose_candidate, search_title_for
+from ..library.matching import choose_candidate, local_duration, search_title_for
 from ..library.media import MediaMetadataError, is_flac, is_m4a
 from ..library.scanner import find_mp3s
 from ..lyrics.engine import embed_lyrics, parse_synced_lyrics, verify_file, write_lrc
@@ -19,6 +19,7 @@ from ..lyrics.sidecar import sidecar_lrc_path
 from ..rmpc.integration import notify_rmpc_index, patch_rmpc_config
 from ..state import load_state, resolve_state_entry, save_state, sha256_file
 from ..backup.manager import now_iso
+from .song_memory import LYRICS_FIELD, lyrics_hash, own_lyrics
 from .manual_identity import (
     IDENTITY_LOCK_FIELD,
     IDENTITY_SOURCE_FIELD,
@@ -125,6 +126,8 @@ class TrackSyncPlan:
     error: str | None = None
     lrc_path: Path | None = None
     identity_locked: bool = False
+    # The lyrics on disk look like the user's own, see ``song_memory.own_lyrics``.
+    own_version: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -177,6 +180,12 @@ class LibrarySyncPlan:
     @property
     def plain_files(self) -> int:
         return sum(track.outcome is MatchOutcome.MATCHED and track.lyric_type is SyncLyricType.PLAIN for track in self.tracks)
+
+    @property
+    def own_files(self) -> int:
+        """Songs left alone because their lyrics look like the user's own."""
+
+        return sum(track.outcome is MatchOutcome.UNCHANGED and track.own_version is not None for track in self.tracks)
 
     @property
     def analysis_failures(self) -> int:
@@ -383,6 +392,21 @@ def plan_library_sync(
                 )
                 _emit(progress, SyncEventKind.UNRESOLVED, path=path, message=error)
                 continue
+            own_version = None
+            if lyrics_hash(path) is not None:
+                _, entry = resolve_state_entry(
+                    state.get("files") or {}, path.relative_to(options.music_dir), relative_paths
+                )
+                own_version = own_lyrics(
+                    path, candidate, entry, duration=local_duration(path),
+                    tolerance=options.duration_tolerance,
+                )
+            if own_version is not None and not options.selected_paths:
+                # Only a song the user picks itself may lose its own lyrics.
+                tracks.append(TrackSyncPlan(
+                    path, MatchOutcome.UNCHANGED, SyncLyricType.NONE, candidate, own_version=own_version
+                ))
+                continue
             synced = site_synced_lines(
                 dependencies.lyric_parser(str(candidate.get("synced_lyrics") or "")),
                 getattr(options.settings, "word_lyrics", WORD_MODE_LINE),
@@ -409,6 +433,7 @@ def plan_library_sync(
                         else None
                     ),
                     identity_locked=locked_song_id is not None,
+                    own_version=own_version,
                 )
             )
             _emit(progress, SyncEventKind.MATCH_FOUND, path=path, message=lyric_type.value)
@@ -512,6 +537,8 @@ def _state_entry(
             "updated": now_iso(),
         }
     )
+    if lrc_path and (written := lyrics_hash(track.path)):
+        entry[LYRICS_FIELD] = written
     files[reference] = entry
 
 

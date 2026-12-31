@@ -162,3 +162,36 @@ def test_labels_are_plain_words(tmp_path):
     assert label(_update(track)) == "1 line corrected"
     assert label(_update(track, LyricsUpdateKind.SYNCED)) == "Now synced"
     assert label(_update(track, LyricsUpdateKind.ADDED)) == "Lyrics added"
+
+
+def test_your_own_version_is_only_updated_when_you_pick_that_song(tmp_path):
+    root = tmp_path / "music"
+    alpha, cut = _track(root, "Alpha.mp3"), _track(root, "Cut.mp3")
+    applied = []
+
+    async def scenario():
+        app = _app(
+            tmp_path, lambda settings: _snapshot(root, alpha, cut),
+            lyrics_check_provider=lambda settings, snapshot, progress: _report(
+                _update(alpha), _update(cut, own_version="length")),
+            lyrics_apply_provider=lambda settings, chosen, progress=None: applied.append(
+                [update.title for update in chosen]) or _written(chosen),
+        )
+        async with app.run_test(size=(140, 40)) as pilot:
+            screen = await _open_library(app, pilot)
+            await pilot.press("tab")
+            await _finish(screen, pilot)
+            assert "u Update all 1" in _keys(app)
+            await pilot.press("down")
+            assert "Your version" in _panel(app) and "not as long as the song on the site" in _panel(app)
+            await pilot.press("u", "y")
+            await _finish(screen, pilot)
+            assert applied == [["Alpha"]]
+            await pilot.press("enter", "u")
+            assert "You would lose those edits" in " ".join(
+                str(widget.render()) for widget in app.screen.query("Static"))
+            await pilot.press("y")
+            await _finish(screen, pilot)
+            assert applied == [["Alpha"], ["Cut"]]
+
+    asyncio.run(scenario())

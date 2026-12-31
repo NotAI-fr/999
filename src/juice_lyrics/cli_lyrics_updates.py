@@ -96,8 +96,11 @@ def command_lyrics_updates(args: argparse.Namespace, settings: Settings, use_col
 
     include_word = getattr(args, "word", False)
     offered = [update for update in report.actionable if _matches(update, args.only)]
-    updates = [update for update in offered if include_word or update.preselected]
-    word_only = [update for update in offered if not update.preselected and update not in updates]
+    # The user's own lyrics are only replaced when --only names the song.
+    own = [update for update in offered if update.own_version is not None and not args.only]
+    offered = [update for update in offered if update not in own]
+    updates = [update for update in offered if include_word or update.kind.preselected]
+    word_only = [update for update in offered if update not in updates]
     problems = [
         update
         for update in report.updates
@@ -123,6 +126,13 @@ def command_lyrics_updates(args: argparse.Namespace, settings: Settings, use_col
             " files are kept. Add --word to write word-for-word lyrics anyway:"
         )
         for update in word_only:
+            print(f"  - {update.title}")
+    if own:
+        print(
+            f"\n{len(own)} song(s) have lyrics that look like your own version, because the .lrc was edited"
+            " or the song has another length than on the site. They are kept. Use --only TEXT to update one anyway:"
+        )
+        for update in own:
             print(f"  - {update.title}")
     if problems:
         print(f"\n{len(problems)} track(s) could not be checked:")
