@@ -70,6 +70,14 @@ STATE_FILE = DATA_DIR / "state.json"
 ACQUISITION_JOBS_FILE = DATA_DIR / "acquisition_jobs.json"
 DEFAULT_RMPC_CONFIG = CONFIG_HOME / "rmpc" / "config.ron"
 
+# The options with a fixed set of values.
+CHOICES = {
+    "icons": ("nerd", "plain"),
+    "colors": ("terminal", "dark", "light"),
+    "check_lyrics": ("daily", "weekly", "never"),
+}
+
+
 @dataclass
 class Settings:
     music_dir: Path = DEFAULT_MUSIC_DIR
@@ -84,6 +92,14 @@ class Settings:
     word_lyrics: str = "line"
     # Signs in lists: "nerd" needs a Nerd Font in the terminal, "plain" does not.
     icons: str = "nerd"
+    # "terminal" follows the terminal's colours; "dark" and "light" are fixed.
+    colors: str = "terminal"
+    # Whether a in Browse downloads at once, or only puts songs in Downloads.
+    start_downloads: bool = True
+    # Ask before a download above this many megabytes. 0 never asks.
+    ask_above_mb: int = 500
+    # How often Home compares the lyrics with the site: "daily", "weekly", "never".
+    check_lyrics: str = "daily"
     # Deprecated compatibility field. New LRC output is always beside audio.
     lyrics_dir_explicit: bool = False
 

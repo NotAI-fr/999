@@ -20,10 +20,8 @@ from ..services.acquisition_queue import QueueSnapshot, get_queue_snapshot
 from ..services.catalogue import (
     CatalogueFilterMetadata,
     CataloguePage,
-    CatalogueStats,
     SongDetails,
     get_catalogue_filters,
-    get_catalogue_stats,
     get_song_details_by_id,
     search_catalogue_page,
 )
@@ -77,7 +75,9 @@ from .terminal_colors import ask_terminal
 from .player_bar import PlayerBar
 from .screens.base import HubScreen, NavigationItem
 from .screens.browse import BrowseScreen
-from .screens.dashboard import DashboardScreen
+from ..config.edit import save_option
+from ..services.lyrics_news import save_news
+from .screens.home import HomeScreen
 from .screens.downloads import DownloadsScreen
 from .screens.library import LibraryScreen
 from .screens.library_dialogs import MissingLibraryDialog
@@ -102,13 +102,7 @@ LibraryPreviewProvider = Callable[[Any], LibrarySyncPlan]
 LibraryExecutionProvider = Callable[..., LibrarySyncResult]
 SettingsSnapshotProvider = Callable[[Any], SettingsSnapshot]
 MissingLibraryProvider = Callable[..., MissingLibraryReport]
-CatalogueStatsProvider = Callable[..., CatalogueStats]
 CoverArtProvider = Callable[..., Any]
-
-
-def _default_catalogue_stats(settings: Any, *, refresh: bool = False) -> CatalogueStats:
-    # Looked up at call time so tests can swap the network-backed function out.
-    return get_catalogue_stats(settings, refresh=refresh)
 
 
 def _default_cover_art(settings: Any, media_path: str) -> Any:
@@ -156,7 +150,7 @@ class JuiceLyricsApp(App[None]):
     SUB_TITLE = "Juice WRLD Music Hub"
 
     BINDINGS = [
-        Binding("1", "show_section('dashboard')", "Dashboard", show=False),
+        Binding("1", "show_section('home')", "Home", show=False),
         Binding("2", "show_section('browse')", "Browse", show=False),
         Binding("3", "show_section('library')", "Library", show=False),
         Binding("4", "show_section('downloads')", "Downloads", show=False),
@@ -214,7 +208,7 @@ class JuiceLyricsApp(App[None]):
         restore_provider: Callable[[Any, Any], int] = restore_backup,
         rmpc_setup_provider: Callable[[Any, Any], Any] = patch_rmpc_config,
         settings_snapshot_provider: SettingsSnapshotProvider = get_settings_snapshot,
-        catalogue_stats_provider: CatalogueStatsProvider | None = _default_catalogue_stats,
+        settings_saver: Callable[[str, object], None] = save_option,
         cover_art_provider: CoverArtProvider | None = _default_cover_art,
         preview_player_factory: Callable[[], AudioPlayer] = _default_preview_player,
         terminal_colors: Mapping[str, str] | None = None,
@@ -222,8 +216,8 @@ class JuiceLyricsApp(App[None]):
         super().__init__()
         for fixed in THEMES:
             self.register_theme(fixed)
-        self.theme = THEMES[0].name
-        if (colors := from_terminal(terminal_colors or {})) is not None:
+        self.theme = "999-light" if settings.colors == "light" else "999-dark"
+        if settings.colors == "terminal" and (colors := from_terminal(terminal_colors or {})) is not None:
             dark = Color.parse(colors["on_tint"]).brightness < 0.5
             self.register_theme(theme("999-terminal", colors, dark=dark))
             self.theme = "999-terminal"
@@ -270,7 +264,8 @@ class JuiceLyricsApp(App[None]):
         self.restore_provider = restore_provider
         self.rmpc_setup_provider = rmpc_setup_provider
         self.settings_snapshot_provider = settings_snapshot_provider
-        self.catalogue_stats_provider = catalogue_stats_provider
+        self.settings_saver = settings_saver
+        self._previous_section = "home"
         self.cover_art_provider = cover_art_provider
         self._quit_after_download = False
         self.preview = PreviewPlayer(
@@ -300,13 +295,14 @@ class JuiceLyricsApp(App[None]):
             on_finished=lambda finished: self.post_message(DownloadsFinished(finished)),
         )
         self.install_screen(
-            DashboardScreen(
+            HomeScreen(
                 self.settings,
                 library_status_provider=self.library_status_provider,
-                queue_snapshot_provider=self.queue_snapshot_provider,
-                catalogue_stats_provider=self.catalogue_stats_provider,
+                library_snapshot_provider=self.library_snapshot_provider,
+                queue_provider=self.downloads_queue_provider,
+                lyrics_check_provider=self.lyrics_check_provider,
             ),
-            "dashboard",
+            "home",
         )
         self.install_screen(
             BrowseScreen(
@@ -363,23 +359,61 @@ class JuiceLyricsApp(App[None]):
             SettingsScreen(
                 self.settings,
                 snapshot_provider=self.settings_snapshot_provider,
+                saver=self.settings_saver,
             ),
             "settings",
         )
-        self.push_screen("dashboard")
+        self.push_screen("home")
 
     def action_show_section(self, section: str) -> None:
         if isinstance(self.screen, ModalScreen):
             return
         if self.screen.name == section:
             return
+        if self._hub_screen is not None:
+            self._previous_section = self._hub_screen.section
         self.switch_screen(section)
+
+    def action_back(self) -> None:
+        """Leave Settings for the section the user came from."""
+
+        self.action_show_section(self._previous_section)
+
+    def search_songs(self, query: str) -> None:
+        self.action_show_section("browse")
+        self._browse_screen.search_for(query)
+
+    def open_library(self, view: str) -> None:
+        self.action_show_section("library")
+        self._library_screen.open_view(view)
+
+    def lyrics_checked(self, report: LyricsUpdateReport) -> None:
+        """Home compared the lyrics with the site. Library can use the same answer."""
+
+        save_news(self.settings, sum(update.preselected for update in report.actionable))
+        self._library_screen.take_report(report)
+
+    def why_folder_must_stay(self) -> str:
+        """Why the music folder cannot change right now, or nothing."""
+
+        if self.download_runner.running:
+            return "Songs are downloading to this folder. Try again when they are done."
+        if self._library_screen.writing:
+            return "Lyrics are being written in this folder. Try again in a moment."
+        return ""
+
+    def setting_changed(self, key: str) -> None:
+        """Let the sections use a setting that was just changed."""
+
+        if key == "music_dir":
+            self.invalidate_library_views()
+        if key in {"music_dir", "word_lyrics"}:
+            self._library_screen.take_report(None)
 
     def action_quit(self) -> None:
         if isinstance(self.screen, ModalScreen):
             return
-        library = self.get_screen("library")
-        if isinstance(library, LibraryScreen) and library.writing:
+        if self._library_screen.writing:
             self.notify("Lyrics are being written. Press q again in a moment.")
             return
         # The download thread outlives the window, so quitting at once would
@@ -410,6 +444,7 @@ class JuiceLyricsApp(App[None]):
         self._download_position = position
         self._show_downloading()
         self._downloads_screen.downloads_changed()
+        self._home_screen.show_download()
 
     def on_downloads_finished(self, event: DownloadsFinished) -> None:
         if event.finished.library_changed:
@@ -419,6 +454,7 @@ class JuiceLyricsApp(App[None]):
             return
         self._show_downloading()
         self._downloads_screen.download_finished(event.finished)
+        self._home_screen.invalidate_queue()
         if event.finished.message and self._hub_screen is not self._downloads_screen:
             hint = " · 4 to see why" if event.finished.failed else ""
             self.notify(event.finished.message + hint, severity="warning" if hint or not event.finished.ok else "information")
@@ -450,9 +486,11 @@ class JuiceLyricsApp(App[None]):
         return next((screen for screen in self.screen_stack if isinstance(screen, HubScreen)), None)
 
     def start_downloads(self, added: QueueResult) -> None:
-        """Download songs that were just added to the queue."""
+        """Download songs that were just added to the queue, unless they should wait."""
 
         self._downloads_screen.invalidate_snapshot()
+        if not self.settings.start_downloads:
+            return
         self.download_runner.add(added.queue_references)
         self._show_downloading()
 
@@ -473,13 +511,25 @@ class JuiceLyricsApp(App[None]):
         return screen
 
     @property
+    def _library_screen(self) -> LibraryScreen:
+        screen = self.get_screen("library")
+        assert isinstance(screen, LibraryScreen)
+        return screen
+
+    @property
+    def _home_screen(self) -> HomeScreen:
+        screen = self.get_screen("home")
+        assert isinstance(screen, HomeScreen)
+        return screen
+
+    @property
     def _downloads_screen(self) -> DownloadsScreen:
         screen = self.get_screen("downloads")
         assert isinstance(screen, DownloadsScreen)
         return screen
 
     def invalidate_library_views(self) -> None:
-        for name in ("dashboard", "library"):
+        for name in ("home", "library"):
             screen = self.get_screen(name)
             invalidate = getattr(screen, "invalidate_snapshot", None)
             if callable(invalidate):
@@ -520,7 +570,10 @@ class JuiceLyricsApp(App[None]):
             if track.result is not None:
                 options.append(("a", "Download the playing song"))
             options.append(("x", "Close the player"))
-        options += [("r", "Refresh this page"), ("s", "Settings"), ("h", "Help"), ("q", "Quit")]
+        options.append(("r", "Refresh this page"))
+        if self._hub_screen is None or self._hub_screen.section != "settings":
+            options.append(("s", "Settings"))
+        options += [("h", "Help"), ("q", "Quit")]
         self.push_screen(MenuDialog("More", options), self._more_chosen)
 
     def _more_chosen(self, key: str | None) -> None:
@@ -584,7 +637,8 @@ class JuiceLyricsApp(App[None]):
             return
         if was_added(event.result):
             self.start_downloads(event.result)
-            self.notify(f"Downloading {event.track.title}")
+            started = self.settings.start_downloads
+            self.notify(f"Downloading {event.track.title}" if started else f"{event.track.title} waits in Downloads")
         else:
             self.notify(f"{event.track.title}: {event.result.message}", severity="warning")
 

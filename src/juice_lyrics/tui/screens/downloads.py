@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from datetime import datetime
 from typing import Any
 
 from rich.cells import cell_len
@@ -34,6 +33,7 @@ from ...services.download_queue import (
 )
 from ...services.download_runner import DownloadFinished, DownloadRunner
 from ...services.session_media import format_size
+from ..dates import day
 from ..dialogs import ConfirmDialog, MenuDialog, SongInfoDialog
 from ..player_bar import fit
 from ..row_list import RowList
@@ -254,7 +254,7 @@ class DownloadsScreen(HubScreen):
             return text.append(_problem(item), faint)
         text.append(fit(item.era or "", 10) + "  ", faint)
         if item.status is DownloadQueueItemStatus.COMPLETED:
-            return text.append(_day(item.finished_at), faint)
+            return text.append(day(item.finished_at), faint)
         return text.append(format_size(item.expected_bytes) if item.expected_bytes else "", faint)
 
     def _show_now(self) -> None:
@@ -546,8 +546,8 @@ def _info_fields(item: DownloadQueueItem, song: SongDetails | None = None) -> li
         *about,
         ("Size", format_size(item.expected_bytes) if item.expected_bytes else None),
         ("Your file" if done else "Goes to", str(item.destination) if item.destination else None),
-        ("Added", _day(item.queued_at)),
-        ("Finished", _day(item.finished_at)),
+        ("Added", day(item.queued_at)),
+        ("Finished", day(item.finished_at)),
         ("Site ID", item.song_id),
     ]
 
@@ -559,15 +559,3 @@ def _problem(item: DownloadQueueItem) -> str:
     if "urlopen error" in error or "timed out" in error:
         return "The site did not answer"
     return ": ".join(filter(None, (item.failure_stage, error))) or "Something went wrong"
-
-
-def _day(value: str | None) -> str:
-    if not value:
-        return ""
-    try:
-        moment = datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone()
-    except ValueError:
-        return value
-    if moment.date() == datetime.now().date():
-        return f"Today {moment:%H:%M}"
-    return f"{moment.day} {moment:%b %Y}"

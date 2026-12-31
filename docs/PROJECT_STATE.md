@@ -270,7 +270,7 @@ is published to PyPI. Release steps are in `BETA_RELEASE_CHECKLIST.md`.
 - A download cannot be cancelled part-way.
 - Downloads and their lyric step handle MP3; FLAC and M4A support is for files
   already in the library.
-- Settings are edited in `config.toml`, not in the app.
+- Rare settings, such as timeouts, are edited in `config.toml`, not in the app.
 - The old `lyrics_dir` setting is read but ignored.
 - Fish completion and live rmpc notification have not been tested on a real
   setup.
@@ -281,9 +281,9 @@ Collect beta feedback and fix demonstrated problems first. Keep normal Library
 use centred on search, refresh and lyrics.
 
 The owner chose a redesign of the terminal screens on 2026-12-30 (softly tinted
-blocks, about ten keys, `a` starting a download at once). It lands in five pull
-requests, and the app keeps working after each: (1) the download runner and
+blocks, about ten keys, `a` starting a download at once). It was built in five
+pull requests: (1) the download runner and
 shared screen parts, (2) Browse and the player, (3) Downloads, (4) Library and
-new lyrics, (5) Home and Settings. (1) to (4) are done. Song info belongs in the Enter menu of every list, and colours
+new lyrics, (5) Home and Settings. All five are done. Song info belongs in the Enter menu of every list, and colours
 follow the terminal (owner's request, 2026-12-30). Moving in a
 list should stay under 16 ms per key press at any library size.

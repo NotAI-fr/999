@@ -1,14 +1,17 @@
 import asyncio
+from datetime import datetime, timezone
 from pathlib import Path
 import re
 import sys
 from threading import Event
-from time import perf_counter
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from juice_lyrics.config.settings import Settings
-from juice_lyrics.services import CatalogueFilterMetadata, LibraryStatus, QueueSnapshot
+from juice_lyrics.services import CatalogueFilterMetadata, CataloguePage, LibrarySnapshot, LibraryStatus, QueueSnapshot
+from juice_lyrics.services.download_queue import DownloadQueueItem, DownloadQueueItemStatus, DownloadQueueSnapshot
+from juice_lyrics.services.lyrics_news import save_news
+from juice_lyrics.services.lyrics_updates import LyricsUpdate, LyricsUpdateKind, LyricsUpdateReport
 from juice_lyrics.tui import JuiceLyricsApp
 from juice_lyrics.tui.palette import DARK, LIGHT, contrast, from_terminal
 from juice_lyrics.tui.terminal_colors import parse_answers
@@ -34,6 +37,40 @@ def _library_status(tmp_path: Path, **changes) -> LibraryStatus:
     return LibraryStatus(**values)
 
 
+def _item(title: str, status=DownloadQueueItemStatus.QUEUED, **changes) -> DownloadQueueItem:
+    values = {
+        "reference": f"job-{title}:1", "song_id": title, "title": title, "artist": None, "category": None,
+        "era": "JW3", "destination": None, "status": status, "bytes_written": 0, "expected_bytes": 100,
+        "failure_stage": None, "error": None, "retryable": False, "queued_at": None,
+    }
+    return DownloadQueueItem(**{**values, **changes})
+
+
+def _downloads(*items: DownloadQueueItem, completed=()) -> DownloadQueueSnapshot:
+    count = lambda status: sum(item.status is status for item in items)
+    return DownloadQueueSnapshot(
+        items, count(DownloadQueueItemStatus.QUEUED), 0, 0, count(DownloadQueueItemStatus.FAILED),
+        len(completed), tuple(completed),
+    )
+
+
+async def _settled(app, pilot) -> None:
+    await app.workers.wait_for_complete()
+    await pilot.pause()
+
+
+async def _until(app, pilot, selector: str, words: str) -> None:
+    for _ in range(100):
+        if words in _rendered(app, selector):
+            return
+        await pilot.pause(0.02)
+    raise AssertionError(_rendered(app, selector))
+
+
+def _picked(app) -> str:
+    return app.screen.cards[app.screen.selected].heading
+
+
 def _queue_snapshot(**changes) -> QueueSnapshot:
     values = {
         "jobs": (),
@@ -53,7 +90,7 @@ def _app(tmp_path: Path, *, library=None, queue=None, **options) -> JuiceLyricsA
         library_status_provider=library or (lambda settings: _library_status(tmp_path)),
         queue_snapshot_provider=queue or _queue_snapshot,
         catalogue_filters_provider=lambda *args, **kwargs: CatalogueFilterMetadata((), ()),
-        **options,
+        **{"library_snapshot_provider": lambda settings: LibrarySnapshot(settings.music_dir, True, ()), **options},
     )
 
 
@@ -67,162 +104,188 @@ def _rendered(app: JuiceLyricsApp, selector: str) -> str:
     return str(content) if content is not None else str(widget.render())
 
 
-def test_app_starts_renders_injected_snapshots_and_exits(tmp_path):
+def test_home_says_what_needs_you_and_opens_it(tmp_path):
+    queue = _downloads(
+        _item("One"), _item("Two"),
+        completed=[_item("Newest", DownloadQueueItemStatus.COMPLETED, finished_at=datetime.now(timezone.utc).isoformat())],
+    )
+
     async def scenario():
-        app = _app(tmp_path)
-        async with app.run_test(size=(80, 24)) as pilot:
-            await pilot.pause()
-            assert app.screen.id == "screen-dashboard"
-            library = _rendered(app, "#library-data")
-            queue = _rendered(app, "#queue-data")
-            assert str(tmp_path / "music") in library
-            assert "Audio tracks         4" in library
-            assert "Synced lyrics        2" in library
-            assert "Plain lyrics         1" in library
-            assert "Missing / invalid    1" in library
-            assert "New / changed        1" in library
-            assert "Backups              3" in library
-            assert "rmpc LRC files       2" in library
-            assert "1 song ready to download" in queue
-            assert "Press 4 to Downloads" in queue
-            assert "jobs" not in queue.lower()
+        app = _app(tmp_path, downloads_queue_provider=lambda: queue)
+        async with app.run_test(size=(120, 40)) as pilot:
+            await _settled(app, pilot)
+            assert app.screen.id == "screen-home"
+            assert _rendered(app, "#home-library") == "Your library\n\n4 songs\n1 without lyrics"
+            assert "2 songs waiting" in _rendered(app, "#home-downloads")
+            assert "Not compared with the site yet" in _rendered(app, "#home-lyrics")
+            recent = _rendered(app, "#home-recent")
+            assert "Newest" in recent and "JW3" in recent and "Today" in recent
+            # The card that wants something is chosen until the user chooses.
+            assert _picked(app) == "Downloads"
+            await pilot.press("enter")
+            assert app.screen.id == "screen-downloads"
+            await pilot.press("1", "tab", "right")
+            assert _picked(app) == "Your library"
+            await pilot.press("shift+tab", "shift+tab", "shift+tab")
+            assert _picked(app) == "Your library"
+            await pilot.press("enter")
+            assert app.screen.id == "screen-library"
 
     asyncio.run(scenario())
 
 
-def test_slow_dashboard_library_does_not_delay_queue_summary(tmp_path):
-    library_started = Event()
-    release_library = Event()
-    queue_called = Event()
+def test_a_search_on_home_runs_in_browse(tmp_path):
+    asked = []
 
-    def slow_library(settings):
-        library_started.set()
-        assert release_library.wait(timeout=5)
-        return _library_status(tmp_path)
-
-    def quick_queue():
-        queue_called.set()
-        return _queue_snapshot()
+    def search(settings, query, **kwargs):
+        asked.append((query, kwargs.get("category"), kwargs.get("era")))
+        return CataloguePage((), 1, 50, 0, None, None)
 
     async def scenario():
-        app = _app(tmp_path, library=slow_library, queue=quick_queue)
+        app = _app(tmp_path, catalogue_search_provider=search)
+        async with app.run_test(size=(120, 40)) as pilot:
+            for words in ("neon", "rain"):
+                await pilot.press("1", "slash", *words, "enter")
+                await _settled(app, pilot)
+                assert app.screen.id == "screen-browse"
+                assert app.query_one("#browse-query").value == words
+                assert app.focused is None
+            assert asked == [("neon", None, None), ("rain", None, None)]
+
+    asyncio.run(scenario())
+
+
+def test_home_looks_for_corrected_lyrics_when_it_is_time(tmp_path, monkeypatch):
+    monkeypatch.setattr("juice_lyrics.tui.screens.home.check_is_due", lambda settings, news: news is None)
+    path = tmp_path / "music" / "Song.mp3"
+    kinds = (LyricsUpdateKind.CHANGED, LyricsUpdateKind.TIMING, LyricsUpdateKind.WORD_TIMED)
+    updates = tuple(
+        LyricsUpdate(path, f"Song {n}.mp3", f"Song {n}", str(n), kind, embedded_changed=True, lrc_changed=True)
+        for n, kind in enumerate(kinds)
+    )
+    checks = []
+
+    def check(settings, *, snapshot, progress):
+        checks.append(snapshot)
+        return LyricsUpdateReport(updates, len(updates), 0, 1, "per-song")
+
+    async def scenario():
+        for _start in range(2):  # The second time it was just checked.
+            app = _app(tmp_path, lyrics_check_provider=check)
+            async with app.run_test(size=(120, 40)) as pilot:
+                await _settled(app, pilot)
+                assert "2 songs were corrected on the site" in " ".join(_rendered(app, "#home-lyrics").split())
+                assert len(checks) == 1 and _picked(app) == "New lyrics"
+                if _start == 0:
+                    await pilot.press("enter")
+                    await _settled(app, pilot)
+                    # Library shows the same answer without asking again.
+                    assert app.screen.id == "screen-library" and len(app.screen.rows) == 3
+                    assert len(checks) == 1
+
+        def broken(settings, **kwargs):
+            raise RuntimeError("away")
+
+        save_news(Settings(music_dir=tmp_path / "music"), 0)
+        app = _app(tmp_path, lyrics_check_provider=broken)
+        async with app.run_test(size=(120, 40)) as pilot:
+            await _settled(app, pilot)
+            assert "Same as on the site" in _rendered(app, "#home-lyrics")
+            await pilot.press("r")
+            await _settled(app, pilot)
+            assert "could not be reached" in _rendered(app, "#home-lyrics")
+
+    asyncio.run(scenario())
+
+
+def test_failed_downloads_and_an_empty_library(tmp_path):
+    failed = _downloads(_item("Bad", DownloadQueueItemStatus.FAILED), _item("Next"))
+
+    async def scenario():
+        app = _app(
+            tmp_path, downloads_queue_provider=lambda: failed,
+            library=lambda settings: _library_status(tmp_path, track_count=0, missing_or_invalid_count=0),
+        )
+        async with app.run_test(size=(120, 40)) as pilot:
+            await _settled(app, pilot)
+            assert "1 song did not download\n1 waiting" in _rendered(app, "#home-downloads")
+            assert "No songs yet" in _rendered(app, "#home-library")
+
+    asyncio.run(scenario())
+
+
+def test_a_slow_library_does_not_hold_up_the_downloads(tmp_path):
+    release = Event()
+
+    def slow(settings):
+        release.wait(timeout=5)
+        return _library_status(tmp_path)
+
+    async def scenario():
+        app = _app(tmp_path, library=slow, downloads_queue_provider=lambda: _downloads(_item("One")))
         async with app.run_test() as pilot:
-            assert await asyncio.to_thread(library_started.wait, 2)
-            start = perf_counter()
-            ready = await asyncio.to_thread(queue_called.wait, 0.3)
-            print(f"dashboard queue-ready={perf_counter() - start:.4f}s ready={ready}")
-            assert ready
-            await pilot.pause()
-            assert "1 song ready to download" in _rendered(app, "#queue-data")
-            assert "Loading library status" in _rendered(app, "#library-data")
+            await _until(app, pilot, "#home-downloads", "1 song waiting")
+            assert "Loading" in _rendered(app, "#home-library")
+            release.set()
 
     try:
         asyncio.run(scenario())
     finally:
-        release_library.set()
+        release.set()
 
 
-def test_dashboard_shows_the_current_queue_when_you_come_back_to_it(tmp_path):
-    waiting = 1
+def test_home_shows_the_current_queue_when_you_come_back_to_it(tmp_path):
+    waiting = [_item("One")]
     library_loads = []
 
-    def library(settings):
-        library_loads.append(settings)
-        return _library_status(tmp_path)
-
     async def scenario():
-        nonlocal waiting
-        app = _app(tmp_path, library=library, queue=lambda: _queue_snapshot(pending_job_count=waiting))
+        app = _app(
+            tmp_path, library=lambda settings: library_loads.append(1) or _library_status(tmp_path),
+            downloads_queue_provider=lambda: _downloads(*waiting),
+        )
         async with app.run_test() as pilot:
-            await app.workers.wait_for_complete()
-            await pilot.pause()
-            assert "1 song ready to download" in _rendered(app, "#queue-data")
-
+            await _settled(app, pilot)
+            assert "1 song waiting" in _rendered(app, "#home-downloads")
             await pilot.press("4")
-            await pilot.pause()
-            waiting = 3
+            waiting.append(_item("Two"))
             await pilot.press("1")
-            await pilot.pause()
-            await app.workers.wait_for_complete()
-            await pilot.pause()
-            assert "3 songs ready to download" in _rendered(app, "#queue-data")
+            await _settled(app, pilot)
+            assert "2 songs waiting" in _rendered(app, "#home-downloads")
             assert len(library_loads) == 1
 
     asyncio.run(scenario())
 
 
-def test_dashboard_renders_empty_library_and_queue(tmp_path):
-    async def scenario():
-        app = _app(
-            tmp_path,
-            library=lambda settings: _library_status(
-                tmp_path,
-                track_count=0,
-                embedded_synced_count=0,
-                embedded_plain_count=0,
-                missing_or_invalid_count=0,
-                rmpc_lrc_count=0,
-                new_or_changed_count=0,
-                backup_count=0,
-            ),
-            queue=lambda: _queue_snapshot(
-                total_job_count=0,
-                active_job_count=0,
-                pending_job_count=0,
-                completed_job_count=0,
-                failed_job_count=0,
-            ),
-        )
-        async with app.run_test() as pilot:
-            await pilot.pause()
-            assert "Audio tracks         0" in _rendered(app, "#library-data")
-            assert "Search for songs in Browse" in _rendered(app, "#queue-data")
-            assert "Press 2 to Browse" in _rendered(app, "#queue-data")
-
-    asyncio.run(scenario())
-
-    async def failed_scenario():
-        app = _app(
-            tmp_path,
-            queue=lambda: _queue_snapshot(
-                total_job_count=1,
-                active_job_count=0,
-                pending_job_count=0,
-                completed_job_count=0,
-                failed_job_count=1,
-            ),
-        )
-        async with app.run_test() as pilot:
-            await pilot.pause()
-            assert "1 song needs attention" in _rendered(app, "#queue-data")
-            assert "Press 4 to Downloads" in _rendered(app, "#queue-data")
-
-    asyncio.run(failed_scenario())
-
-
-def test_refresh_calls_both_services_again(tmp_path):
-    calls = {"library": 0, "queue": 0}
+def test_refresh_reads_everything_again_and_keeps_the_newest_answer(tmp_path):
+    started, release = Event(), Event()
+    calls = 0
 
     def library(settings):
-        calls["library"] += 1
-        return _library_status(tmp_path, track_count=calls["library"])
-
-    def queue():
-        calls["queue"] += 1
-        return _queue_snapshot(total_job_count=calls["queue"])
+        nonlocal calls
+        calls += 1
+        number = calls
+        if number == 2:
+            started.set()
+            release.wait(timeout=5)
+        return _library_status(tmp_path, track_count=number)
 
     async def scenario():
-        app = _app(tmp_path, library=library, queue=queue)
+        app = _app(tmp_path, library=library)
         async with app.run_test() as pilot:
-            await pilot.pause()
-            assert calls == {"library": 1, "queue": 1}
+            await _settled(app, pilot)
+            assert "1 song\n" in _rendered(app, "#home-library")
             await pilot.press("r")
-            await pilot.pause()
-            assert calls == {"library": 2, "queue": 2}
-            assert "Audio tracks         2" in _rendered(app, "#library-data")
-            assert "1 song ready to download" in _rendered(app, "#queue-data")
+            await asyncio.to_thread(started.wait, 2)
+            await pilot.press("r")
+            await _until(app, pilot, "#home-library", "3 songs")
+            release.set()
+            await pilot.pause(0.05)
+            assert "3 songs" in _rendered(app, "#home-library")
 
-    asyncio.run(scenario())
+    try:
+        asyncio.run(scenario())
+    finally:
+        release.set()
 
 
 def test_keyboard_navigation_reaches_all_functional_screens(tmp_path):
@@ -241,14 +304,14 @@ def test_keyboard_navigation_reaches_all_functional_screens(tmp_path):
             await pilot.press("5")
             await pilot.pause()
             assert app.screen.id == "screen-settings"
-            assert app.query_one("#settings-configuration") is not None
+            assert app.query_one("#settings-downloads") is not None
             await pilot.press("4")
             await pilot.pause()
             assert app.screen.id == "screen-downloads"
             assert app.query_one("#downloads-list") is not None
             await pilot.press("1")
             await pilot.pause()
-            assert app.screen.id == "screen-dashboard"
+            assert app.screen.id == "screen-home"
 
     asyncio.run(scenario())
 
@@ -270,14 +333,14 @@ def test_click_navigation_switches_and_active_indicator_follows_screen(tmp_path)
         app = _app(tmp_path)
         async with app.run_test() as pilot:
             await pilot.pause()
-            assert app.query_one("#nav-dashboard").has_class("-current")
-            assert "1 Home" in _rendered(app, "#nav-dashboard")
+            assert app.query_one("#nav-home").has_class("-current")
+            assert "1 Home" in _rendered(app, "#nav-home")
             assert "2 Browse" in _rendered(app, "#nav-browse")
             await pilot.click("#nav-browse")
             await pilot.pause()
             assert app.screen.id == "screen-browse"
             assert app.query_one("#nav-browse").has_class("-current")
-            assert not app.query_one("#nav-dashboard").has_class("-current")
+            assert not app.query_one("#nav-home").has_class("-current")
             assert app.focused is None
             await pilot.press("slash")
             assert app.focused is app.query_one("#browse-query")
@@ -298,22 +361,22 @@ def test_initial_shell_and_navigation_are_responsive_during_slow_load(tmp_path):
         app = _app(tmp_path, library=slow_library)
         async with app.run_test() as pilot:
             await asyncio.to_thread(started.wait, 2)
-            assert "Loading library status" in _rendered(app, "#library-data")
-            assert app.screen.id == "screen-dashboard"
+            assert "Loading" in _rendered(app, "#home-library")
+            assert app.screen.id == "screen-home"
 
             await pilot.press("2")
             await pilot.pause()
             assert app.screen.id == "screen-browse"
             await pilot.press("1")
             await pilot.pause()
-            assert app.screen.id == "screen-dashboard"
+            assert app.screen.id == "screen-home"
 
-            worker = app.screen._refresh_worker
+            worker = app.screen._library_worker
             assert worker is not None and not worker.is_finished
             release.set()
             await worker.wait()
             await pilot.pause()
-            assert "Audio tracks         4" in _rendered(app, "#library-data")
+            assert "4 songs" in _rendered(app, "#home-library")
 
     try:
         asyncio.run(scenario())
@@ -321,48 +384,7 @@ def test_initial_shell_and_navigation_are_responsive_during_slow_load(tmp_path):
         release.set()
 
 
-def test_refresh_uses_background_worker_and_supersedes_loading_state(tmp_path):
-    refresh_started = Event()
-    release = Event()
-    calls = 0
-
-    def library(settings):
-        nonlocal calls
-        calls += 1
-        if calls == 2:
-            refresh_started.set()
-            assert release.wait(timeout=5)
-        return _library_status(tmp_path, track_count=calls)
-
-    async def scenario():
-        app = _app(tmp_path, library=library)
-        async with app.run_test() as pilot:
-            await pilot.pause()
-            assert "Audio tracks         1" in _rendered(app, "#library-data")
-            await pilot.press("r")
-            await asyncio.to_thread(refresh_started.wait, 2)
-            assert "Loading library status" in _rendered(app, "#library-data")
-            await pilot.press("r")
-            current_worker = app.screen._refresh_worker
-            assert current_worker is not None
-            await current_worker.wait()
-            await pilot.pause()
-            assert "Audio tracks         3" in _rendered(app, "#library-data")
-            await pilot.press("4")
-            await pilot.pause()
-            assert app.screen.id == "screen-downloads"
-            await pilot.press("1")
-            release.set()
-            await pilot.pause()
-            assert "Audio tracks         3" in _rendered(app, "#library-data")
-
-    try:
-        asyncio.run(scenario())
-    finally:
-        release.set()
-
-
-def test_q_exits_while_dashboard_provider_is_still_loading(tmp_path):
+def test_q_exits_while_home_provider_is_still_loading(tmp_path):
     started = Event()
     release = Event()
 
@@ -396,9 +418,10 @@ def test_service_exceptions_are_visible_and_navigation_survives(tmp_path):
         app = _app(tmp_path, library=broken_library, queue=broken_queue)
         async with app.run_test() as pilot:
             await pilot.pause()
-            assert "library directory is unavailable" in _rendered(app, "#library-error")
-            assert "Press 5 for Settings" in _rendered(app, "#library-data")
-            assert "queue data is malformed" in _rendered(app, "#queue-error")
+            await _settled(app, pilot)
+            library = _rendered(app, "#home-library")
+            assert "could not be read" in library and "library directory is unavailable" in library
+            assert "could not be read" in _rendered(app, "#home-downloads")
             await pilot.press("2")
             await pilot.pause()
             assert app.screen.id == "screen-browse"
@@ -456,13 +479,16 @@ def test_cli_parser_and_dispatch_accept_tui_without_changing_other_commands(monk
     assert called and called[0].music_dir == Path("/tmp/library")
 
 
-def test_narrow_terminal_uses_single_column_dashboard(tmp_path):
+def test_cards_are_stacked_in_a_narrow_terminal(tmp_path):
     async def scenario():
         app = _app(tmp_path)
         async with app.run_test(size=(50, 20)) as pilot:
             await pilot.pause()
             assert "-narrow" in app.screen.classes
-            assert "Audio tracks         4" in _rendered(app, "#library-data")
+            await _settled(app, pilot)
+            assert _rendered(app, "#home-library") == "Your library\n4 songs\n1 without lyrics"
+            assert len({card.region.x for card in app.screen.cards}) == 1
+            assert app.screen.cards[-1].region.bottom <= 18
             await pilot.press("5")
             await pilot.pause()
             assert app.screen.id == "screen-settings"

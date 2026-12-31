@@ -144,14 +144,18 @@ The scanner recursively supports MP3, FLAC, and M4A. FLAC and M4A matching reads
 native title, artist, album, and duration metadata and conservatively leaves
 tracks with missing title or artist metadata unmatched.
 
-In Settings, the Music folder, Download folder, sidecar lyric behavior, and rmpc status are
-shown before the Advanced configuration, provenance, cache, and state details.
-Arrows or `j`/`k` inspect values; Home/End and PageUp/PageDown navigate longer content.
-The view reports the active config file, reliable default/config/runtime source
-labels, that external lyrics live beside each song, path existence, and whether
-rmpc indexes the music tree containing those sidecars. Press `r`
-to refresh. The screen is strictly read-only: configuration changes and setup
-remain CLI-only, and no missing XDG paths are created.
+Home (`tui/screens/home.py`) has a search field that opens its results in
+Browse, and three cards: downloads, new lyrics and the library. It picks the
+card that needs the user until they move. `services/lyrics_news.py` remembers
+the last look for corrected lyrics and runs a new one when `check_lyrics` says
+it is due. That check only reads; updating stays in Library, with its question
+and backup.
+
+Settings (`tui/screens/settings.py`) lists the common options in `GROUPS`.
+A change is written at once by `config/edit.py`, which replaces only that
+option's line in `config.toml`, keeps comments and other tables, and checks the
+result before the atomic replace. Colours and icons apply at the next start.
+Everything else, with paths, is under Advanced in `m` and is only shown.
 
 External synchronized LRC files use the finalized audio path: `song.mp3`,
 `song.flac`, and `song.m4a` map to `song.lrc` in the same directory. Content is generated before an atomic replace,

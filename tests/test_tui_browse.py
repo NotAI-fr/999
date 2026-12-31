@@ -896,10 +896,10 @@ def test_help_opens_everywhere_and_traps_navigation(tmp_path):
     async def scenario():
         app = _app(tmp_path, search=lambda *args, **kwargs: ())
         async with app.run_test(size=(70, 22)) as pilot:
-            for section in ("dashboard", "browse", "library", "downloads", "settings"):
+            for section in ("home", "browse", "library", "downloads", "settings"):
                 if app.focused is not None and isinstance(app.focused, Input):
                     await pilot.press("escape")
-                await pilot.press(str(("dashboard", "browse", "library", "downloads", "settings").index(section) + 1))
+                await pilot.press(str(("home", "browse", "library", "downloads", "settings").index(section) + 1))
                 await pilot.press("question_mark")
                 assert app.screen.__class__.__name__ == "HelpScreen"
                 guide = _text(app, "#help-content")
@@ -937,7 +937,7 @@ def test_help_covers_every_section_and_browse_stays_small():
     for label in ("the lyrics on your disk", "Update all songs", "Next list"):
         assert label in library
     assert "Download everything that waits" in guide_text("downloads")
-    assert "Inspect setting" in guide_text("settings")
+    assert "It is saved at once" in guide_text("settings")
     letters = {binding.key for binding in JuiceLyricsApp.BINDINGS if len(binding.key) == 1 and binding.key.isalpha()}
     # Browse adds l and a. Everything else is in a menu.
     assert letters == {"m", "p", "r", "q"}

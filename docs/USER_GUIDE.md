@@ -27,8 +27,14 @@ ones. These work everywhere:
 Letters type normally in a focused search field. `Enter` submits the search and
 returns to the results.
 
-Home shows library lyric coverage, the download queue, and catalogue counts from
-the API's `/stats/` endpoint, cached like other catalogue data.
+### Home
+
+`/` searches all songs, and the results open in Browse. The cards show your
+downloads, songs whose lyrics were corrected on the site, and your library. `Tab`
+chooses a card and `Enter` opens it. The songs you added last are below.
+
+Once a day, 999 looks for corrected lyrics. It only looks: nothing changes until
+you update them in Library. `r` looks again now.
 
 999 takes its colours from your terminal when it starts, so it follows your theme,
 also a light or see-through one. After changing the theme, open 999 again.
@@ -112,8 +118,10 @@ rmpc configuration.
 The application configuration is `~/.config/999/config.toml`. 999 creates
 it on first start, listing every option with its default value and a short
 explanation, all commented out so the built-in defaults apply. To change an
-option, remove the leading `#` and edit the value; your edits are never
-overwritten. `999 config init --print` shows the current defaults, and
+option by hand, remove the leading `#` and edit the value; your edits are never
+overwritten. The common ones can be changed in the app: press `m`, then `s`. `Enter`
+changes a setting and saves it at once, in the same file, and leaves the rest of
+the file as it is. Colours and icons change the next time you open 999. `999 config init --print` shows the current defaults, and
 `999 config init --force` resets the file (the old one is saved as
 `config.toml.bak-<time>`).
 
@@ -122,6 +130,10 @@ overwritten. `999 config init --print` shows the current defaults, and
 | `music_dir` | `~/Music/Juice WRLD/Unreleased` | Your music folder; downloads go here |
 | `word_lyrics` | `"line"` | `"word"` keeps word-for-word timing |
 | `icons` | `"nerd"` | `"plain"` shows icons that work without a Nerd Font |
+| `colors` | `"terminal"` | Follow your terminal, or always `"dark"` or `"light"` |
+| `start_downloads` | `true` | `false` lets added songs wait in Downloads |
+| `ask_above_mb` | `500` | Ask before a bigger download; `0` never asks |
+| `check_lyrics` | `"daily"` | How often to look for corrected lyrics: `"daily"`, `"weekly"` or `"never"` |
 | `duration_tolerance` | `3.0` | Seconds of length difference still treated as the same recording |
 | `api_base` | `https://juicewrldapi.com/juicewrld` | Catalogue API address |
 | `timeout` | `20` | Seconds to wait for one API request |

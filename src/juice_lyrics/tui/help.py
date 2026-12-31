@@ -43,8 +43,12 @@ KEY_GUIDE: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
                    ("x", "Remove a waiting or failed song"),
                    ("Enter", "Song info and the keys above"),
                    ("m", "Also clears waiting, failed or finished songs"))),
-    ("Settings", (("↑/↓ or j/k", "Inspect setting"), ("r", "Refresh"),
-                  ("PgUp/PgDn", "Scroll settings"), ("Home/End", "First / last setting"))),
+    ("Home", (("/", "Search all songs. The results open in Browse"),
+              ("Tab", "Next card. The arrow keys work too when no song is playing"),
+              ("Enter", "Open the chosen card"),
+              ("r", "Look for corrected lyrics now"))),
+    ("Settings", (("↑ ↓", "Choose a setting"), ("Enter", "Change it. It is saved at once"),
+                  ("m", "Also shows the advanced settings and file paths"), ("Esc", "Back"))),
     ("Questions", (("y", "Confirm immediately"), ("n / Esc", "Cancel immediately"),
                       ("Enter", "Choose focused action (Cancel initially)"),
                       ("Tab / Shift+Tab / ←/→", "Move between actions"))),
@@ -52,6 +56,7 @@ KEY_GUIDE: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
 
 
 _PLACES = {
+    "home": ("Home",),
     "browse": ("Browse",),
     "library": ("Library", "New lyrics, in Library", "Songs you don't have"),
     "downloads": ("Downloads",),

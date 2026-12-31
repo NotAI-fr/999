@@ -18,7 +18,6 @@ from juice_lyrics.services.catalogue import (
     CatalogueFilterMetadata,
     CatalogueSearchResult,
     CatalogueStatGroup,
-    CatalogueStats,
     LyricAvailability,
     find_lyric_match,
     get_catalogue_stats,
@@ -27,7 +26,6 @@ from juice_lyrics.services.catalogue import (
 )
 from juice_lyrics.tui import JuiceLyricsApp
 from juice_lyrics.tui.screens.cover import CoverArtDialog, render_cover
-from juice_lyrics.tui.screens.dashboard import catalogue_text, meter
 
 PNG_1X1 = bytes.fromhex(
     "89504e470d0a1a0a0000000d4948445200000001000000010806000000"
@@ -117,16 +115,6 @@ def test_catalogue_stats_normalize_common_shapes():
         "Category stats", (("Unreleased", 1500), ("Released", 300), ("Unsurfaced", 200))
     )
     assert stats.groups[1].counts == (("DRFL", 400), ("JW3", 10))
-
-
-def test_catalogue_text_and_meter():
-    assert meter(0, 0, 4) == "░░░░"
-    assert meter(3, 4, 4) == "███░"
-    stats = CatalogueStats(10, (CatalogueStatGroup("Categories", (("Released", 5),)),))
-    rendered = catalogue_text(stats).plain
-    assert "Songs 10" in rendered
-    assert "Released" in rendered
-    assert "No catalogue counts" in catalogue_text(CatalogueStats(None, ())).plain
 
 
 # --- API client ------------------------------------------------------------
@@ -230,7 +218,7 @@ def _result(**changes):
     return CatalogueSearchResult(**values)
 
 
-def _app(tmp_path, *, search, stats=None, cover=None):
+def _app(tmp_path, *, search, cover=None):
     return JuiceLyricsApp(
         Settings(music_dir=tmp_path / "music"),
         library_status_provider=lambda settings: LibraryStatus(tmp_path / "music", 4, 2, 1, 1, 0, 0, 0),
@@ -238,7 +226,6 @@ def _app(tmp_path, *, search, stats=None, cover=None):
         catalogue_search_provider=search,
         catalogue_details_provider=lambda *args, **kwargs: None,
         catalogue_filters_provider=lambda *args, **kwargs: CatalogueFilterMetadata((), ()),
-        catalogue_stats_provider=stats,
         cover_art_provider=cover,
     )
 
@@ -349,52 +336,5 @@ def test_cover_art_failure_is_reported_in_the_dialog(tmp_path):
             await app.screen._worker.wait()
             await pilot.pause()
             assert "No cover art is embedded" in _text(app, "#cover-status")
-
-    asyncio.run(scenario())
-
-
-def test_dashboard_shows_catalogue_counts_and_lyric_coverage(tmp_path):
-    calls = []
-
-    def stats(settings, *, refresh):
-        calls.append(refresh)
-        return CatalogueStats(2000, (CatalogueStatGroup("Categories", (("Unreleased", 1500),)),))
-
-    async def scenario():
-        app = _app(tmp_path, search=lambda *args, **kwargs: (), stats=stats)
-        async with app.run_test(size=(140, 45)) as pilot:
-            await app.screen._stats_worker.wait()
-            await pilot.pause()
-            catalogue = _text(app, "#catalogue-data")
-            assert "Songs 2,000" in catalogue
-            assert "Unreleased" in catalogue
-            assert "Lyrics coverage" in _text(app, "#library-data")
-            assert "75%" in _text(app, "#library-data")
-            assert "Browse" in _text(app, "#dashboard-actions")
-            assert calls == [False]
-
-            await pilot.press("2", "1")
-            await pilot.pause()
-            assert calls == [False]
-            await pilot.press("r")
-            await app.screen._stats_worker.wait()
-            assert calls == [False, True]
-
-    asyncio.run(scenario())
-
-
-def test_dashboard_catalogue_failure_does_not_hide_library(tmp_path):
-    def stats(settings, *, refresh):
-        raise RuntimeError("Could not reach the Juice WRLD API")
-
-    async def scenario():
-        app = _app(tmp_path, search=lambda *args, **kwargs: (), stats=stats)
-        async with app.run_test(size=(80, 24)) as pilot:
-            await app.screen._stats_worker.wait()
-            await app.screen._refresh_worker.wait()
-            await pilot.pause()
-            assert "Catalogue counts unavailable" in _text(app, "#catalogue-data")
-            assert "Could not reach" in _text(app, "#catalogue-error")
-            assert "Audio tracks         4" in _text(app, "#library-data")
 
     asyncio.run(scenario())

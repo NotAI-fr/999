@@ -1,11 +1,13 @@
 import asyncio
 from pathlib import Path
 import sys
-from threading import Event
+import tomllib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from textual.containers import VerticalScroll
+from textual.widgets import Input
+
+from juice_lyrics.config.edit import save_option
 
 from juice_lyrics.config.settings import Settings
 from juice_lyrics.services import (
@@ -21,6 +23,8 @@ from juice_lyrics.services import (
     SettingsSource,
 )
 from juice_lyrics.tui import JuiceLyricsApp
+from juice_lyrics.tui.row_list import RowList
+from juice_lyrics.tui.screens.settings import OPTIONS
 
 
 def _snapshot(
@@ -74,241 +78,177 @@ def _snapshot(
         limitations=(
             "Local library scanning supports MP3, FLAC, and M4A files.",
             "FLAC and M4A timing use adjacent LRC; embedded lyrics are plain text.",
-            "Settings inspection remains read-only in the TUI.",
-            "Library sync execution remains CLI-only.",
-            "Configuration changes remain CLI-only.",
         ),
     )
 
 
-def _app(tmp_path: Path, provider) -> JuiceLyricsApp:
-    settings = Settings(music_dir=tmp_path / "music")
+def _app(tmp_path: Path, *, provider=None, saver=None, settings=None) -> JuiceLyricsApp:
+    config = tmp_path / "config.toml"
     return JuiceLyricsApp(
-        settings,
+        settings or Settings(music_dir=tmp_path / "music"),
         library_status_provider=lambda settings: LibraryStatus(settings.music_dir, 0, 0, 0, 0, 0, 0, 0, ()),
         queue_snapshot_provider=lambda: QueueSnapshot((), 0, 0, 0, 0, 0),
         catalogue_filters_provider=lambda *args, **kwargs: CatalogueFilterMetadata((), ()),
-        library_snapshot_provider=lambda settings: LibrarySnapshot(Path(settings.music_dir), False, ()),
-        settings_snapshot_provider=provider,
+        library_snapshot_provider=lambda settings: LibrarySnapshot(Path(settings.music_dir), True, ()),
+        settings_snapshot_provider=provider or (lambda settings: _snapshot(tmp_path)),
+        settings_saver=saver or (lambda key, value: save_option(key, value, config)),
     )
 
 
 def _text(app: JuiceLyricsApp, selector: str) -> str:
     widget = app.query_one(selector)
-    content = getattr(widget, "content", None)
-    if content is None:
-        content = getattr(widget, "renderable", None)
-    # Static.render() returns a RichVisual whose repr is truncated, so read the
-    # widget's content directly to get the full plain text.
-    return str(content) if content is not None else str(widget.render())
+    return str(getattr(widget, "content", None) or widget.renderable)
 
 
-async def _open_settings(app: JuiceLyricsApp, pilot):
-    await pilot.press("5")
-    await pilot.pause()
-    worker = app.screen._refresh_worker
-    if worker is not None:
-        await worker.wait()
-        await pilot.pause()
-    return app.screen
+def _config(tmp_path: Path) -> dict:
+    return tomllib.loads((tmp_path / "config.toml").read_text(encoding="utf-8"))
 
 
-def test_settings_replaces_placeholder_and_renders_configuration_paths_and_limitations(tmp_path):
+async def _choose(pilot, app, key: str) -> None:
+    names = [option.key for option in OPTIONS]
+    await pilot.press("home", *["down"] * names.index(key))
+    assert app.screen.selected.key == key
+
+
+def test_settings_change_in_place_and_are_saved(tmp_path):
     async def scenario():
-        app = _app(tmp_path, lambda settings: _snapshot(tmp_path))
-        async with app.run_test(size=(120, 40)) as pilot:
-            screen = await _open_settings(app, pilot)
-            assert screen.__class__.__name__ == "SettingsScreen"
-            assert "Read-only settings — configuration changes use the 999 CLI" in _text(app, "#settings-warning")
-            paths = _text(app, "#settings-paths")
-            assert "Music folder" in paths and "Download location" in paths
-            assert "External lyrics" in paths
-            assert "Beside each song" in paths
-            assert str(tmp_path / "music") in _text(app, "#settings-detail")
-            configuration = _text(app, "#settings-configuration")
-            assert "config.toml" in configuration
-            assert "Music directory" not in configuration
-            assert "Legacy lyrics_dir (deprecated)" in configuration
-            assert "API base URL" in configuration and "[Default]" in configuration
-            assert "Duration tolerance" in configuration and "[Runtime override]" in configuration
-            assert "Detected and configured" in _text(app, "#settings-integrations")
-            capabilities = _text(app, "#settings-capabilities")
-            assert "MP3, FLAC, and M4A" in capabilities
-            assert "Library sync execution remains CLI-only" in capabilities
-
-            await pilot.press("down", "j")
-            assert screen.selected_index == 2
-            assert "External lyrics" in _text(app, "#settings-detail")
-            await pilot.press("end")
-            assert screen.selected_index == len(screen.rows) - 1
-            await pilot.press("home")
-            assert screen.selected_index == 0
-
-    asyncio.run(scenario())
-
-
-def test_loading_is_responsive_and_quit_works(tmp_path):
-    started = Event()
-    release = Event()
-
-    def slow(settings):
-        started.set()
-        release.wait(timeout=5)
-        return _snapshot(tmp_path)
-
-    async def navigation_scenario():
-        app = _app(tmp_path, slow)
-        async with app.run_test() as pilot:
-            await pilot.press("5")
-            await asyncio.to_thread(started.wait, 2)
-            assert "Loading" in _text(app, "#settings-configuration")
-            await pilot.press("2")
-            assert app.screen.id == "screen-browse"
-            release.set()
-
-    async def quit_scenario():
-        quit_started = Event()
-        quit_release = Event()
-
-        def provider(settings):
-            quit_started.set()
-            quit_release.wait(timeout=5)
-            return _snapshot(tmp_path)
-
-        app = _app(tmp_path, provider)
-        async with app.run_test() as pilot:
-            await pilot.press("5")
-            await asyncio.to_thread(quit_started.wait, 2)
-            await pilot.press("q")
-            assert not app.is_running
-            quit_release.set()
-
-    try:
-        asyncio.run(navigation_scenario())
-        asyncio.run(quit_scenario())
-    finally:
-        release.set()
-
-
-def test_missing_config_integration_states_and_provider_errors(tmp_path):
-    async def missing_scenario():
-        app = _app(
-            tmp_path,
-            lambda settings: _snapshot(
-                tmp_path,
-                config_exists=False,
-                integration=IntegrationStatus.NOT_DETECTED,
-            ),
-        )
-        async with app.run_test() as pilot:
-            await _open_settings(app, pilot)
-            assert "No config file" in _text(app, "#settings-status")
-            await pilot.press("down", "down", "down", "down")
-            assert "Missing; defaults are in use" in _text(app, "#settings-detail")
-            assert "Not detected" in _text(app, "#settings-integrations")
-
-    async def state_scenario(status, label):
-        app = _app(tmp_path, lambda settings: _snapshot(tmp_path, integration=status))
-        async with app.run_test() as pilot:
-            await _open_settings(app, pilot)
-            assert label in _text(app, "#settings-integrations")
-
-    async def error_scenario(message):
-        app = _app(tmp_path, lambda settings: (_ for _ in ()).throw(RuntimeError(message)))
-        async with app.run_test() as pilot:
-            await _open_settings(app, pilot)
-            assert f"Settings unavailable: {message}" in _text(app, "#settings-status")
+        app = _app(tmp_path)
+        async with app.run_test(size=(100, 40)) as pilot:
+            await pilot.press("m", "s")
             assert app.screen.id == "screen-settings"
+            assert "Start downloads at once" in _text(app, "#settings-downloads")
+            assert not (tmp_path / "config.toml").exists()
 
-    asyncio.run(missing_scenario())
-    asyncio.run(state_scenario(IntegrationStatus.DETECTED_NOT_CONFIGURED, "Detected but not configured"))
-    asyncio.run(state_scenario(IntegrationStatus.UNABLE_TO_INSPECT, "Unable to inspect"))
-    asyncio.run(error_scenario("Could not read config: invalid TOML"))
-    asyncio.run(error_scenario("permission denied"))
+            await _choose(pilot, app, "start_downloads")
+            await pilot.press("enter")
+            assert app.settings.start_downloads is False and _config(tmp_path) == {"start_downloads": False}
+            assert _text(app, "#settings-downloads").splitlines()[1].endswith("Off")
 
-
-def test_refresh_supersedes_stale_snapshot_and_reloads_values(tmp_path):
-    stale_started = Event()
-    release_stale = Event()
-    calls = 0
-
-    def provider(settings):
-        nonlocal calls
-        calls += 1
-        if calls == 1:
-            return _snapshot(tmp_path)
-        if calls == 2:
-            stale_started.set()
-            release_stale.wait(timeout=5)
-            return _snapshot(tmp_path, suffix="-stale")
-        return _snapshot(tmp_path, suffix="-fresh")
-
-    async def scenario():
-        app = _app(tmp_path, provider)
-        async with app.run_test() as pilot:
-            screen = await _open_settings(app, pilot)
-            await pilot.press("r")
-            await asyncio.to_thread(stale_started.wait, 2)
-            await pilot.press("r")
-            current = screen._refresh_worker
-            await current.wait()
-            await pilot.pause()
-            assert "config-fresh.toml" in _text(app, "#settings-configuration")
-            release_stale.set()
-            await pilot.pause()
-            assert "config-stale.toml" not in _text(app, "#settings-configuration")
-
-    try:
-        asyncio.run(scenario())
-    finally:
-        release_stale.set()
-
-
-def test_long_settings_scroll_at_80x24_and_other_supported_sizes(tmp_path):
-    async def scenario(size):
-        app = _app(tmp_path, lambda settings: _snapshot(tmp_path))
-        async with app.run_test(size=size) as pilot:
-            screen = await _open_settings(app, pilot)
-            scroll = app.query_one("#settings-scroll", VerticalScroll)
-            assert scroll.size.height >= 5
-            assert scroll.max_scroll_y > 0
-            await pilot.press("end")
-            await pilot.pause()
-            assert screen.selected_index == len(screen.rows) - 1
-            if scroll.scroll_y == 0:
-                await pilot.press("pagedown")
-                await pilot.pause()
-            assert scroll.scroll_y > 0
-            await pilot.press("pageup")
-            assert screen.selected_index < len(screen.rows) - 1
-            assert "configuration changes use the 999 CLI" in _text(app, "#settings-warning")
-
-    for size in ((80, 24), (100, 30), (120, 40)):
-        asyncio.run(scenario(size))
-
-
-def test_settings_screen_does_not_call_mutating_or_network_systems(tmp_path, monkeypatch):
-    import juice_lyrics.api.client as api
-    import juice_lyrics.cli as cli
-    import juice_lyrics.rmpc.integration as rmpc
-
-    def mutation(*args, **kwargs):
-        raise AssertionError("mutation attempted")
-
-    monkeypatch.setattr(cli, "write_default_config", mutation)
-    monkeypatch.setattr(cli, "command_setup", mutation)
-    monkeypatch.setattr(rmpc, "patch_rmpc_config", mutation)
-    monkeypatch.setattr(api, "api_get", mutation)
-
-    async def scenario():
-        app = _app(tmp_path, lambda settings: _snapshot(tmp_path))
-        async with app.run_test() as pilot:
-            await _open_settings(app, pilot)
-            await pilot.press("down", "end", "home", "pagedown", "pageup", "r")
-            await app.screen._refresh_worker.wait()
-            await pilot.pause()
+            await _choose(pilot, app, "ask_above_mb")
+            await pilot.press("enter")
+            assert app.screen.index == 2  # What it is now.
+            await pilot.press("1")
+            assert app.settings.ask_above_mb == 100
+            await _choose(pilot, app, "word_lyrics")
+            await pilot.press("space")
+            assert app.settings.word_lyrics == "word"
+            # Closing the list without choosing changes nothing.
+            await _choose(pilot, app, "check_lyrics")
+            await pilot.press("enter", "escape")
+            assert _config(tmp_path) == {"start_downloads": False, "ask_above_mb": 100, "word_lyrics": "word"}
 
     asyncio.run(scenario())
-    assert not list(tmp_path.rglob("*.toml"))
-    assert not list(tmp_path.rglob("*.json"))
-    assert not list(tmp_path.rglob("*.lrc"))
+
+
+def test_colours_and_icons_wait_for_the_next_start(tmp_path):
+    async def scenario():
+        app = _app(tmp_path)
+        async with app.run_test(size=(100, 40)) as pilot:
+            await pilot.press("5")
+            await _choose(pilot, app, "icons")
+            await pilot.press("enter")
+            assert _config(tmp_path) == {"icons": "plain"} and app.settings.icons == "nerd"
+            assert "Plain" in _text(app, "#settings-look")
+            assert "next time" in _text(app, "#settings-about")
+            await pilot.press("enter")
+            assert _config(tmp_path) == {"icons": "nerd"}
+
+    asyncio.run(scenario())
+    assert _app(tmp_path, settings=Settings(colors="light")).theme == "999-light"
+
+
+def test_the_music_folder_must_exist_and_library_follows_it(tmp_path):
+    other = tmp_path / "other"
+    other.mkdir()
+
+    async def scenario():
+        app = _app(tmp_path)
+        async with app.run_test(size=(100, 40)) as pilot:
+            await pilot.press("3", "5", "home", "enter")
+            field = app.screen.query_one(Input)
+            for wrong in ("", "relative", str(tmp_path / "missing")):
+                field.value = wrong
+                await pilot.press("enter")
+                assert app.screen.query_one("#folder-note").has_class("-error")
+            field.value = str(other)
+            await pilot.press("enter")
+            assert app.screen.id == "screen-settings"
+            assert app.settings.music_dir == other and _config(tmp_path) == {"music_dir": str(other)}
+            await pilot.press("3")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert app.screen.snapshot.library_path == other
+
+    asyncio.run(scenario())
+
+
+def test_the_music_folder_stays_while_files_are_written(tmp_path, monkeypatch):
+    monkeypatch.setattr(JuiceLyricsApp, "why_folder_must_stay", lambda app: "Songs are downloading.")
+
+    async def scenario():
+        app = _app(tmp_path)
+        async with app.run_test(size=(100, 40)) as pilot:
+            await pilot.press("5", "home", "enter")
+            assert app.screen.id == "screen-settings"
+            assert _text(app, "#settings-about") == "Songs are downloading."
+
+    asyncio.run(scenario())
+
+
+def test_a_setting_that_cannot_be_saved_stays_as_it_was(tmp_path):
+    def broken(key, value):
+        raise RuntimeError("Could not write config.toml")
+
+    async def scenario():
+        app = _app(tmp_path, saver=broken)
+        async with app.run_test(size=(100, 40)) as pilot:
+            await pilot.press("5")
+            await _choose(pilot, app, "start_downloads")
+            await pilot.press("enter")
+            assert app.settings.start_downloads is True
+            assert _text(app, "#settings-about") == "Could not write config.toml"
+
+    asyncio.run(scenario())
+
+
+def test_escape_goes_back_to_the_section_before(tmp_path):
+    async def scenario():
+        app = _app(tmp_path)
+        async with app.run_test() as pilot:
+            await pilot.press("4", "5", "escape")
+            assert app.screen.id == "screen-downloads"
+            await pilot.press("1", "m", "s", "escape")
+            assert app.screen.id == "screen-home"
+
+    asyncio.run(scenario())
+
+
+def test_advanced_shows_what_only_the_file_can_change(tmp_path):
+    async def scenario():
+        app = _app(tmp_path)
+        async with app.run_test(size=(100, 40)) as pilot:
+            await pilot.press("5", "m", "d")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            fields = dict(app.screen._fields)
+            assert fields["Site"] == "https://api.example (default)"
+            assert fields["Pause"] == "0.15 seconds"
+            assert fields["Known songs"].endswith("(not there yet)")
+            assert "Music directory" not in fields
+
+    asyncio.run(scenario())
+
+
+def test_every_setting_can_be_reached_in_a_small_window(tmp_path):
+    async def scenario():
+        app = _app(tmp_path)
+        async with app.run_test(size=(60, 20)) as pilot:
+            await pilot.press("5")
+            for _ in OPTIONS:
+                await pilot.pause()
+                group = next(rows for rows in app.screen.query(RowList) if rows.selected is not None)
+                scroll = app.query_one("#settings-scroll")
+                assert scroll.region.y <= group.region.y + group.selected < scroll.region.bottom
+                await pilot.press("down")
+
+    asyncio.run(scenario())

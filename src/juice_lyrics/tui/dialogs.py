@@ -113,12 +113,12 @@ class MenuDialog(ModalScreen[str | None]):
     Every option has a letter that chooses it directly.
     """
 
-    def __init__(self, title: str, options: Sequence[tuple[str, str]], *, note: str = "") -> None:
+    def __init__(self, title: str, options: Sequence[tuple[str, str]], *, note: str = "", chosen: int = 0) -> None:
         super().__init__()
         self._heading = title
         self._options = tuple(options)
         self._note = note
-        self.index = 0
+        self.index = chosen
 
     def compose(self) -> ComposeResult:
         with Container(id="dialog"):
