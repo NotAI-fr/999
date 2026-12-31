@@ -48,7 +48,7 @@ the two commands above.
   the site has them.
 - **See what you are missing.** Compare your library with the catalogue.
 
-999 backs up songs before changing their lyrics.
+999 saves the old lyrics before it changes them, so you can go back.
 
 ## Screenshots
 
