@@ -5,7 +5,7 @@
 A Linux terminal app for finding, downloading and keeping a local Juice WRLD
 library, with synced lyrics saved as `.lrc` files next to each song.
 
-![The 999 dashboard: library lyric coverage, download queue and catalogue counts](docs/assets/screenshots/dashboard.png)
+![The 999 home screen: search, a running download, corrected lyrics and the library](docs/assets/screenshots/home.png)
 
 ## Install
 
@@ -114,10 +114,16 @@ The [user guide](docs/USER_GUIDE.md) covers everything else.
 
 ## Settings
 
-Settings are in `~/.config/999/config.toml`, created on first start with every
-option explained. The one you are most likely to change is `music_dir`. It is
-where 999 looks for songs and saves downloads, and it defaults to
-`~/Music/Juice WRLD/Unreleased`.
+Press `m`, then `s`, and change a setting with `Enter`. It is saved at once.
+
+![The 999 settings: downloads, lyrics and look](docs/assets/screenshots/settings.png)
+
+The one you are most likely to change is the music folder. It is where 999 looks
+for songs and saves downloads, and it defaults to `~/Music/Juice WRLD/Unreleased`.
+Once a day, 999 looks for corrected lyrics on the site and shows them on Home. It
+changes nothing until you update them, and you can turn it off here.
+
+Rare options are in `~/.config/999/config.toml`, each with an explanation.
 
 ## Supported formats
 

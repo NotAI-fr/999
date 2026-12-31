@@ -70,7 +70,6 @@ def _app(tmp_path, player_factory, **providers) -> JuiceLyricsApp:
         Settings(music_dir=tmp_path / "music"),
         catalogue_search_provider=lambda *a, **k: CataloguePage(results, 1, 50, 3, None, None),
         catalogue_filters_provider=lambda *a, **k: CatalogueFilterMetadata((), ()),
-        catalogue_stats_provider=None,
         preview_player_factory=player_factory,
         **{
             "catalogue_details_provider": lambda settings, song_id: None,

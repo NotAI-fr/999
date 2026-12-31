@@ -14,6 +14,7 @@ from typing import Any
 from . import __version__
 from .api.client import build_download_url
 from .config.settings import (
+    CHOICES,
     BACKUP_DIR,
     CACHE_DIR,
     CONFIG_FILE,
@@ -204,10 +205,17 @@ def load_settings(path_override: str | None = None, api_override: str | None = N
             settings.delay = float(data.get("delay", settings.delay))
             settings.duration_tolerance = float(data.get("duration_tolerance", settings.duration_tolerance))
             settings.cache_ttl_hours = float(data.get("cache_ttl_hours", settings.cache_ttl_hours))
-            if "icons" in data:
-                settings.icons = str(data["icons"]).strip().casefold()
-                if settings.icons not in ("nerd", "plain"):
-                    raise ValueError("icons must be \"nerd\" or \"plain\"")
+            for key, allowed in CHOICES.items():
+                if key in data:
+                    value = str(data[key]).strip().casefold()
+                    if value not in allowed:
+                        raise ValueError(f"{key} must be " + " or ".join(f'"{name}"' for name in allowed))
+                    setattr(settings, key, value)
+            if "start_downloads" in data:
+                if not isinstance(data["start_downloads"], bool):
+                    raise ValueError("start_downloads must be true or false")
+                settings.start_downloads = data["start_downloads"]
+            settings.ask_above_mb = max(0, int(data.get("ask_above_mb", settings.ask_above_mb)))
             if "word_lyrics" in data:
                 from .lyrics.word_timing import WORD_MODES, normalize_word_mode
 

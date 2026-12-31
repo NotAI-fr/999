@@ -427,7 +427,7 @@ def test_d_downloads_everything_that_waits_and_nothing_twice(tmp_path):
 
 def test_clear_history_is_immediate_and_preserves_downloaded_files(tmp_path):
     completed = _job(1, "history", (_item(tmp_path, "Finished", QueueStatus.COMPLETED),))
-    snapshots = [_snapshot(completed), _snapshot()]
+    snapshots = [_snapshot(completed), _snapshot(completed), _snapshot()]  # Home reads the queue first.
     calls = []
     audio = tmp_path / "Finished.mp3"
     lrc = tmp_path / "Finished.lrc"
@@ -476,7 +476,8 @@ def test_refresh_preserves_or_safely_replaces_selection(tmp_path):
     first = _job(1, "first", (_item(tmp_path, "First", QueueStatus.PENDING),))
     keep = _job(2, "keep", (_item(tmp_path, "Keep", QueueStatus.PENDING),))
     replacement = _job(1, "replacement", (_item(tmp_path, "Replacement", QueueStatus.COMPLETED),))
-    responses = [_snapshot(first, keep), _snapshot(keep, replacement), _snapshot(replacement)]
+    # Home reads the queue first.
+    responses = [_snapshot(first, keep), _snapshot(first, keep), _snapshot(keep, replacement), _snapshot(replacement)]
 
     def provider():
         return responses.pop(0)
@@ -685,7 +686,7 @@ def test_confirm_download_once_shows_progress_then_removes_completed_track(tmp_p
             assert _text(app, "#downloads-list").startswith("Done\nQueued Song")
             assert not app.query_one("#downloads-now").display
             assert "finished downloading" in _text(app, "#downloads-status")
-            assert app.get_screen("dashboard")._invalidated
+            assert app.get_screen("home").status is None
             assert app.get_screen("library").snapshot is None
 
     try:

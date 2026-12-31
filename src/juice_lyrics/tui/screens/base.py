@@ -16,7 +16,7 @@ from textual.widgets import Static
 from ..player_bar import PlayerBar
 
 _SECTIONS = (
-    ("dashboard", "1 Home"),
+    ("home", "1 Home"),
     ("browse", "2 Browse"),
     ("library", "3 Library"),
     ("downloads", "4 Downloads"),

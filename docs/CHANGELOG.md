@@ -15,6 +15,10 @@ published.
 - Icons beside the title in Browse: a tick for songs already in your music
   folder, a clock for songs in Downloads, and a sign when the site has no audio.
   They need a Nerd Font; `icons = "plain"` in `config.toml` works with any font.
+- Settings can be changed in the app and are saved at once. New options: `colors`,
+  `start_downloads`, `ask_above_mb` and `check_lyrics`.
+- 999 looks once a day for corrected lyrics and shows them on Home. It only looks;
+  `check_lyrics` changes how often, or turns it off.
 - `m` opens a menu with the things that are needed now and then.
 - "Queue for later" in the Enter menu of Browse adds songs without starting them.
 - `Esc` closes the player when no window or field is open.
@@ -38,6 +42,8 @@ published.
   Library, player integration moved from `p` to the More menu (`x`).
 - Short messages, such as "Downloaded 3 songs", appear in the top line instead of a
   pop-up in the corner.
+- Home starts with search, then shows your downloads, corrected lyrics and library,
+  and the songs you added last. The catalogue counts are gone.
 - `Esc` closes windows a little sooner.
 - Moving through a large Library is as quick as through a small one. Lists only
   draw the songs on screen.

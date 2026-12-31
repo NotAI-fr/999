@@ -14,6 +14,7 @@ from ..config.settings import (
     ACQUISITION_JOBS_FILE,
     BACKUP_DIR,
     CACHE_DIR,
+    CHOICES,
     CONFIG_FILE,
     DEFAULT_API_BASE,
     DEFAULT_CACHE_TTL_HOURS,
@@ -91,6 +92,10 @@ _SETTING_SPECS = (
     ("duration_tolerance", "Duration tolerance", DEFAULT_DURATION_TOLERANCE),
     ("cache_ttl_hours", "Cache TTL", DEFAULT_CACHE_TTL_HOURS),
     ("icons", "Icons", "nerd"),
+    ("colors", "Colours", "terminal"),
+    ("start_downloads", "Download at once", True),
+    ("ask_above_mb", "Ask above (MB)", 500),
+    ("check_lyrics", "Look for corrected lyrics", "daily"),
 )
 
 
@@ -99,7 +104,11 @@ def _normalized_config_value(key: str, value: object) -> SettingScalar:
         return Path(str(value)).expanduser()
     if key == "api_base":
         return str(value).rstrip("/")
-    if key == "icons":
+    if key == "start_downloads":
+        return bool(value)
+    if key == "ask_above_mb":
+        return max(0, int(value))
+    if key in CHOICES:
         return str(value).strip().casefold()
     if key == "timeout":
         return int(value)
@@ -279,8 +288,6 @@ def get_settings_snapshot(
         limitations=(
             "Local library scanning supports MP3, FLAC, and M4A files.",
             "FLAC and M4A timing use adjacent LRC; embedded lyrics are plain text.",
-            "Settings inspection remains read-only in the TUI.",
-            "Configuration changes remain CLI-only.",
         ),
         warnings=warnings,
     )

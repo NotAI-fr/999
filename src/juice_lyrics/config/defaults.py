@@ -46,6 +46,25 @@ OPTIONS: tuple[tuple[str, object, str], ...] = (
         '"plain" works with any font. Use it when you see boxes instead of icons.',
     ),
     (
+        "colors",
+        "terminal",
+        'Colours: "terminal" follows your terminal; "dark" and "light" are\n'
+        "999's own.",
+    ),
+    (
+        "start_downloads",
+        True,
+        "Whether `a` downloads straight away. With false, songs wait in\n"
+        "Downloads until you start them.",
+    ),
+    ("ask_above_mb", 500, "Ask before downloading more than this many megabytes. 0 never asks."),
+    (
+        "check_lyrics",
+        "daily",
+        'How often 999 looks for corrected lyrics by itself when it starts:\n'
+        '"daily", "weekly" or "never". Nothing is changed until you say so.',
+    ),
+    (
         "duration_tolerance",
         DEFAULT_DURATION_TOLERANCE,
         "Seconds a local file's length may differ from the catalogue copy and\n"

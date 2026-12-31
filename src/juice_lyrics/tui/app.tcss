@@ -386,61 +386,6 @@ HelpScreen {
     margin: 0 3;
 }
 
-#dashboard-hero {
-    height: 4;
-    margin-bottom: 1;
-}
-
-#dashboard-logo {
-    width: 16;
-    height: 3;
-    margin-right: 3;
-}
-
-#dashboard-intro {
-    height: 4;
-}
-
-#dashboard-tagline {
-    height: 1;
-}
-
-#dashboard-actions {
-    height: 3;
-}
-
-#dashboard-panels {
-    layout: grid;
-    grid-size: 2;
-    grid-rows: auto;
-    grid-gutter: 1 2;
-    height: 1fr;
-    overflow-y: auto;
-}
-
-#catalogue-panel {
-    column-span: 2;
-}
-
-Screen.-dashboard-wide #dashboard-panels {
-    grid-size: 3;
-}
-
-Screen.-dashboard-wide #catalogue-panel {
-    column-span: 1;
-}
-
-Screen.-dashboard-compact #dashboard-hero {
-    display: none;
-}
-
-.dashboard-panel {
-    background: $raised;
-    padding: 1 2;
-    height: auto;
-    min-height: 12;
-}
-
 #cover-dialog {
     width: 60;
     max-width: 96%;
@@ -475,16 +420,6 @@ CoverArtDialog {
 #cover-footer {
     height: 1;
     color: $faint;
-}
-
-.panel-title {
-    text-style: bold;
-    height: 2;
-}
-
-.panel-error {
-    color: $bad;
-    height: auto;
 }
 
 ConfirmDialog,
@@ -554,92 +489,13 @@ MissingLibraryDialog {
     padding: 0 3;
 }
 
-#settings-warning {
-    height: 2;
-    padding: 0 1;
-    color: $tint;
-    text-style: bold;
-}
-
-#settings-status,
-#settings-position {
-    height: 2;
-    padding: 0 1;
-}
-
-#settings-status.-error {
-    color: $bad;
-}
-
-#settings-scroll {
-    height: 1fr;
-    overflow-y: scroll;
-    overflow-x: hidden;
-    background: transparent;
-    scrollbar-size-vertical: 1;
-    scrollbar-color: $picked;
-    scrollbar-background: $block;
-    scrollbar-corner-color: transparent;
-}
-
-#settings-main {
-    height: auto;
-    layout: grid;
-    grid-size: 2 2;
-    grid-columns: 1fr 1fr;
-    grid-gutter: 1 1;
-}
-
-.settings-panel {
-    height: auto;
-    min-height: 8;
-    background: $block;
-    padding: 1 2;
-}
-
-#settings-configuration,
-#settings-paths,
-#settings-integrations,
-#settings-capabilities {
-    height: auto;
-    background: transparent;
-}
-
-#settings-detail {
-    height: auto;
-    min-height: 3;
-    margin-top: 1;
-        padding: 0 1;
-    background: transparent;
-}
-
-Screen.-narrow #dashboard-panels {
-    grid-size: 1;
-    overflow-y: auto;
-}
-
-Screen.-narrow #catalogue-panel {
-    column-span: 1;
-}
-
 Screen.-narrow #screen-content {
     margin: 0 1;
 }
 
-Screen.-settings-narrow #settings-main {
-    grid-size: 1 4;
-    grid-columns: 1fr;
-}
-
-Screen.-settings-compact #settings-warning,
-Screen.-settings-compact #settings-status,
-Screen.-settings-compact #settings-position,
-Screen.-settings-compact .settings-panel .panel-title {
-    height: 1;
-}
-
 /* Library */
 
+#home-search,
 #library-search {
     height: 3;
     margin-bottom: 1;
@@ -647,11 +503,14 @@ Screen.-settings-compact .settings-panel .panel-title {
     background: $raised;
 }
 
+#home-search:focus-within,
+#home-search:focus-within Input,
 #library-search:focus-within,
 #library-search:focus-within Input {
     background: $picked;
 }
 
+#home-search Input,
 #library-search Input,
 .list-dialog Input {
     height: 1;
@@ -820,4 +679,123 @@ Screen.-narrow .list-dialog {
     scrollbar-size-vertical: 1;
     scrollbar-color: $picked;
     scrollbar-background: $raised;
+}
+
+/* Home */
+
+#home-cards {
+    height: 7;
+    layout: grid;
+    grid-size: 3;
+    grid-gutter: 0 2;
+    margin-top: 1;
+}
+
+HomeCard {
+    height: 7;
+    padding: 1 3;
+    background: $block;
+}
+
+HomeCard.-picked {
+    background: $picked;
+}
+
+#home-recent {
+    height: 1fr;
+    margin-top: 2;
+    padding: 0 3;
+    color: $faint;
+}
+
+Screen.-home-stacked #home-cards {
+    grid-size: 1;
+    grid-gutter: 1 0;
+    grid-rows: 4;
+    height: 14;
+    margin-top: 0;
+}
+
+Screen.-home-stacked HomeCard {
+    height: 4;
+    padding: 0 3;
+}
+
+Screen.-home-stacked #home-recent {
+    margin-top: 1;
+}
+
+Screen.-short #home-search {
+    height: 1;
+    padding: 0 2;
+}
+
+/* Settings */
+
+#settings-scroll {
+    height: 1fr;
+    scrollbar-size-vertical: 1;
+    scrollbar-color: $raised;
+    scrollbar-background: $ground;
+}
+
+.settings-heading {
+    height: 1;
+    padding: 0 3;
+    color: $faint;
+}
+
+.settings-group {
+    height: auto;
+    padding: 1 0;
+    margin-bottom: 1;
+    background: $block;
+}
+
+.settings-group RowList {
+    padding: 0 3;
+}
+
+#settings-about {
+    height: auto;
+    max-height: 3;
+    padding: 0 3;
+    color: $faint;
+}
+
+#settings-about.-error,
+#folder-note.-error {
+    color: $bad;
+}
+
+FolderDialog {
+    align: center middle;
+}
+
+#folder-dialog {
+    width: 72;
+    max-width: 94%;
+    height: auto;
+    padding: 1 2;
+    background: $raised;
+}
+
+#folder-path {
+    height: 3;
+    margin: 1 0;
+    padding: 1 2;
+    border: none;
+    background: $block;
+    background-tint: transparent;
+    color: $ink;
+}
+
+#folder-note {
+    height: auto;
+    margin-bottom: 1;
+    color: $faint;
+}
+
+Screen.-short .settings-group {
+    padding: 0;
 }

@@ -35,6 +35,7 @@ from ...services.library_status import (
     LibraryTrack,
 )
 from ...services.library_sync import LibrarySyncPlan, LibrarySyncResult, SyncEvent, SyncEventKind
+from ...services.lyrics_news import run_check, save_news
 from ...services.lyrics_search import (
     LyricsSearchIndex,
     LyricsSearchResult,
@@ -210,6 +211,8 @@ class LibraryScreen(HubScreen):
         self._window: ModalNote | None = None
         # A window that should open when the user is back in this section.
         self._waiting_window: Callable[[], None] | None = None
+        # The list to show once the songs are read.
+        self._opening: View | None = None
 
     def compose_content(self) -> Iterable[Widget]:
         with Container(id="library-search"):
@@ -310,7 +313,7 @@ class LibraryScreen(HubScreen):
                 return
             self._show_snapshot(snapshot)
             if not snapshot.directory_exists:
-                self._say(snapshot.warnings[0], bad=True)
+                self._say(snapshot.warnings[0] if snapshot.warnings else "The music folder is not there.", bad=True)
             elif verify:
                 count = self._counts()[View.PROBLEM]
                 self._say(f"Checked every file. {_songs(count) if count else 'None'} with a problem.")
@@ -370,8 +373,13 @@ class LibraryScreen(HubScreen):
             for track in snapshot.tracks
         }
         self._lyrics_index = None
+        opening, self._opening = self._opening, None
+        if opening is not None:
+            self.view = opening if opening is View.NEW or self._counts()[opening] else View.ALL
         self._show_views()
         self._filter()
+        if self.view is View.NEW and self.report is None:
+            self._check_updates()
 
     # -- lists and search ----------------------------------------------------
 
@@ -795,6 +803,29 @@ class LibraryScreen(HubScreen):
 
     # -- new lyrics on the site ------------------------------------------------
 
+    def open_view(self, name: str) -> None:
+        """Show one list, for example because its card on Home was opened."""
+
+        view = {"new": View.NEW, "no-lyrics": View.NO_LYRICS}.get(name, View.ALL)
+        if not self.is_mounted or self.snapshot is None:
+            self._opening = view
+            return
+        self._opening = None
+        self.show_view(view if view is View.NEW or self._counts()[view] else View.ALL)
+
+    def take_report(self, report: LyricsUpdateReport | None) -> None:
+        """Use a comparison that Home already made, or None to forget the last one."""
+
+        if "check" in self.jobs or "apply" in self.jobs:
+            return
+        self.report = report
+        self.updates = report.actionable if report is not None else ()
+        self.ticked &= {update.reference for update in self.updates}
+        if self.is_mounted:
+            self._show_views()
+            if self.view is View.NEW:
+                self._filter()
+
     def _check_updates(self) -> None:
         if "check" in self.jobs or "apply" in self.jobs:
             return
@@ -803,13 +834,14 @@ class LibraryScreen(HubScreen):
             return
         snapshot = self.snapshot
 
-        def check() -> LyricsUpdateReport:
-            return self._update_check_provider(
-                self.settings, snapshot=snapshot,
-                progress=lambda stage, index, total: self._tell_progress(
+        def check() -> LyricsUpdateReport | None:
+            return run_check(
+                self._update_check_provider, self.settings, snapshot,
+                lambda stage, index, total: self._tell_progress(
                     "check", f"Comparing your lyrics with the site… {index} of {total}" if total
                     else "Comparing your lyrics with the site…",
                 ),
+                lambda: not self.app.is_running,
             )
 
         def done(report: LyricsUpdateReport | None, error: str | None) -> None:
@@ -817,6 +849,7 @@ class LibraryScreen(HubScreen):
                 self._say(f"The site could not be checked: {error}", bad=True)
                 return
             self.report, self.updates = report, report.actionable
+            save_news(self.settings, sum(update.preselected for update in self.updates))
             self.ticked &= {update.reference for update in self.updates}
             self._show_views()
             if self.view is View.NEW:
@@ -879,6 +912,7 @@ class LibraryScreen(HubScreen):
             return
         written = {item.path for item in result.items if item.updated}
         self.updates = tuple(update for update in self.updates if update.path not in written)
+        save_news(self.settings, sum(update.preselected for update in self.updates), checked=False)
         self.ticked &= {update.reference for update in self.updates}
         self._show_views()
         self._filter()

@@ -33,7 +33,7 @@ import pytest
 
 @pytest.fixture(autouse=True)
 def _offline_catalogue_extras(monkeypatch):
-    """The Dashboard and cover viewer must never reach the live API from tests."""
+    """Home and the cover viewer must never reach the live API from tests."""
 
     import juice_lyrics.tui.app as tui_app
     from juice_lyrics.playback import PlayerUnavailable
@@ -41,8 +41,10 @@ def _offline_catalogue_extras(monkeypatch):
     def offline(*args, **kwargs):
         raise RuntimeError("The catalogue API is offline in tests")
 
-    monkeypatch.setattr(tui_app, "get_catalogue_stats", offline)
     monkeypatch.setattr(tui_app, "get_cover_art", offline)
+
+    # Home would compare the lyrics with the site by itself once a day.
+    monkeypatch.setattr("juice_lyrics.tui.screens.home.check_is_due", lambda settings, news: False)
 
     def silent(*args, **kwargs):
         raise PlayerUnavailable("Audio is off in tests")

@@ -73,7 +73,6 @@ _MOST_SESSION_PAGES = 20
 _READ_AHEAD = 20
 # Wait until the selection rests before asking the site for a song's lyrics.
 _DETAILS_DELAY = 0.25
-_ASK_ABOVE = 500 * 1024**2
 # The entry of a session repeats these about the leak, not the recording.
 _NOT_FROM_SESSION = {"Surfaced", "Version", "Released", "Previewed", "File names", "Originals", "Tempo"}
 _LINE_TIMING = re.compile(r"^(?:\[\d+:\d+(?:[.:]\d+)?\])+\s*")
@@ -120,7 +119,7 @@ class BrowseSelect(Select[str]):
             event.stop()
             return
         if event.key in "12345":
-            sections = ("dashboard", "browse", "library", "downloads", "settings")
+            sections = ("home", "browse", "library", "downloads", "settings")
             self.app.action_show_section(sections[int(event.key) - 1])
             event.prevent_default()
             event.stop()
@@ -243,6 +242,8 @@ class BrowseScreen(HubScreen):
         self.queued: dict[str, str] = {}
         # The songs that are being added should wait in Downloads.
         self._for_later = False
+        # A search that was typed on Home.
+        self._asked_for = ""
         self._filters_worker: Worker[FiltersOutcome] | None = None
         self._queue_plan_worker: Worker[QueuePlanOutcome] | None = None
         self._queue_add_worker: Worker[QueuePlanResult] | None = None
@@ -275,13 +276,37 @@ class BrowseScreen(HubScreen):
             return (("/", "Search"), ("m", "More"))
         if self.marked:
             return (
-                ("a", f"Download {len(self.marked)}"), ("Space", "Tick"),
+                ("a", f"{self._add_label} {len(self.marked)}"), ("Space", "Tick"),
                 ("Enter", "More for these songs"), ("/", "Search"), ("m", "More"),
             )
         return (
-            ("l", "Listen"), ("a", "Download"), ("y", "Lyrics"), ("Enter", "More for this song"),
+            ("l", "Listen"), ("a", self._add_label), ("y", "Lyrics"), ("Enter", "More for this song"),
             ("Space", "Tick"), ("/", "Search"), ("m", "More"),
         )
+
+    @property
+    def _add_label(self) -> str:
+        return "Download" if self.settings.start_downloads else "Queue"
+
+    def search_for(self, query: str) -> None:
+        """Search all songs for ``query``, now or when this section is first shown."""
+
+        self._asked_for = query
+        if self.is_mounted and self.app.screen is self:
+            self._answer_search()
+
+    def _answer_search(self) -> None:
+        query, self._asked_for = self._asked_for, ""
+        if not query:
+            return
+        self.query_one("#browse-query", Input).value = query
+        with self.prevent(Select.Changed):
+            self.query_one("#browse-mode", Select).value = "title"
+            for name in ("#browse-category", "#browse-era"):
+                if not self.query_one(name, Select).disabled:
+                    self.query_one(name, Select).value = ""
+        self.query_one("#browse-query", Input).placeholder = _QUERY_PLACEHOLDERS["title"]
+        self.submit_search(refresh=False)
 
     def action_focus_search(self) -> None:
         # At once, so the first letters typed after / are not lost.
@@ -307,6 +332,8 @@ class BrowseScreen(HubScreen):
         if self._filters_worker is None:
             self._filters_worker = self._load_filters()
         self._find_owned()
+        self.show_keys()
+        self._answer_search()
 
     def submit_search(self, *, refresh: bool) -> None:
         query = self.query_one("#browse-query", Input).value.strip()
@@ -501,7 +528,8 @@ class BrowseScreen(HubScreen):
             str(selection.song_id) for selection in outcome.selections if selection.song_id is not None
         )
         size = _planned_size(outcome.result.plan)
-        if size > _ASK_ABOVE and not self._for_later:
+        limit = self.settings.ask_above_mb * 1000**2
+        if limit and size > limit and not self._for_later:
             self.app.push_screen(
                 ConfirmDialog(
                     "Large download", f"This is {format_size(size)}. Download it?",
@@ -734,7 +762,9 @@ class BrowseScreen(HubScreen):
         if song is None:
             return
         many = bool(self.marked)
-        options = [("a", "Download"), ("w", "Queue for later")]
+        options = [("a", self._add_label)]
+        if self.settings.start_downloads:
+            options.append(("w", "Queue for later"))
         if not many:
             options = [("l", "Listen"), *options]
             if song.lyrics is not LyricAvailability.NONE:
@@ -825,6 +855,7 @@ class BrowseScreen(HubScreen):
         self._lyrics_dialog = None
 
     def _add_selected_to_queue(self, session_kind: SessionAssetKind | None = None, *, later: bool = False) -> None:
+        later = later or not self.settings.start_downloads
         if (self._queue_plan_worker is not None and not self._queue_plan_worker.is_finished) or self._queue_add_worker is not None:
             self._set_status("One moment, the last songs are still being added.")
             return
