@@ -8,12 +8,14 @@ from textual import work
 from textual.app import App
 from textual.binding import Binding
 from textual.color import Color
+from textual.events import AppFocus
 from textual.message import Message
 from textual.notifications import SeverityLevel
 from textual.screen import ModalScreen
 
 from ..api.client import get_cover_art
 from ..backup.manager import BackupRecord, list_backups, restore_backup
+from ..library.scanner import walk_music
 from ..playback import AudioPlayer, MpvPlayer
 from ..rmpc.integration import patch_rmpc_config
 from ..services.acquisition_queue import QueueSnapshot, get_queue_snapshot
@@ -125,6 +127,14 @@ class PreviewQueued(Message):
 
 class PreviewChanged(Message):
     """The preview player has news. Sent from its background thread."""
+
+
+class MusicFolderSeen(Message):
+    """Which files are in the music folder now. Sent from a background thread."""
+
+    def __init__(self, files: frozenset[Path]) -> None:
+        self.files = files
+        super().__init__()
 
 
 class DownloadsChanged(Message):
@@ -277,6 +287,7 @@ class JuiceLyricsApp(App[None]):
         )
         self._queueing_track: PreviewTrack | None = None
         self._download_position = 0
+        self._music_files: frozenset[Path] | None = None
         self._preview_news_waiting = False
         self._preview_track: PreviewTrack | None = None
 
@@ -364,6 +375,7 @@ class JuiceLyricsApp(App[None]):
             "settings",
         )
         self.push_screen("home")
+        self._look_at_music_folder()
 
     def action_show_section(self, section: str) -> None:
         if isinstance(self.screen, ModalScreen):
@@ -373,6 +385,26 @@ class JuiceLyricsApp(App[None]):
         if self._hub_screen is not None:
             self._previous_section = self._hub_screen.section
         self.switch_screen(section)
+        self._look_at_music_folder()
+
+    def on_app_focus(self, event: AppFocus) -> None:
+        # The user may have deleted or moved songs in another window.
+        self._look_at_music_folder()
+
+    @work(thread=True, exclusive=True, group="music-folder", exit_on_error=False)
+    def _look_at_music_folder(self) -> None:
+        """See whether songs came or went outside 999. Only lists names, so it is quick."""
+
+        self.post_message(MusicFolderSeen(frozenset(walk_music(Path(self.settings.music_dir).expanduser()))))
+
+    def on_music_folder_seen(self, event: MusicFolderSeen) -> None:
+        library = self._library_screen
+        if self.download_runner.running or library.writing or "sync" in library.jobs:
+            return  # 999 is busy with the folder itself. The next look compares again.
+        changed = self._music_files is not None and event.files != self._music_files
+        self._music_files = event.files
+        if changed:
+            self.invalidate_library_views()
 
     def action_back(self) -> None:
         """Leave Settings for the section the user came from."""

@@ -99,6 +99,7 @@ from .acquisition import (
     run_job,
 )
 from .acquisition.downloader import DownloadPolicy
+from .acquisition.same_title import KnownSongs, with_own_name
 from .library.scanner import find_mp3s as _find_mp3s
 from .backup.manager import make_backup_root as _make_backup_root, backup_file as _backup_file, write_manifest as _write_manifest, restore_backup as _restore_backup, list_backups
 from .state import load_state as _load_state, save_state as _save_state, sha256_file as _sha256_file
@@ -840,7 +841,8 @@ def command_acquire_add(args: argparse.Namespace, settings: Settings, use_color:
     destination_dir = Path(args.destination).expanduser() if args.destination else settings.music_dir
 
     items: list[AcquisitionItem] = []
-    seen_destinations: set[Path] = set()
+    seen_destinations: dict[Path, str | None] = {}
+    known = KnownSongs(destination_dir)
     seen_identifiers: set[str] = set()
 
     for resource in resources:
@@ -850,10 +852,11 @@ def command_acquire_add(args: argparse.Namespace, settings: Settings, use_color:
             title = str(resource.get("name") or resource.get("title") or "Resource")
             raise RuntimeError(f"That API result cannot be acquired safely ({title}): {exc}") from exc
 
+        item = with_own_name(item, seen_destinations, known)
         if item.identifier in seen_identifiers or item.destination in seen_destinations:
             continue
         seen_identifiers.add(item.identifier)
-        seen_destinations.add(item.destination)
+        seen_destinations[item.destination] = item.identifier
         items.append(item)
 
     if not items:
@@ -887,7 +890,8 @@ def command_acquire_manifest(args: argparse.Namespace, settings: Settings, use_c
     destination_dir = Path(args.destination).expanduser() if getattr(args, "destination", None) else settings.music_dir
 
     items: list[AcquisitionItem] = []
-    seen_destinations: set[Path] = set()
+    seen_destinations: dict[Path, str | None] = {}
+    known = KnownSongs(destination_dir)
     seen_identifiers: set[str] = set()
     unresolved: list[str] = []
 
@@ -916,10 +920,11 @@ def command_acquire_manifest(args: argparse.Namespace, settings: Settings, use_c
                     continue
 
             item = resolve_resource(resource, destination_dir=destination_dir, api_base=settings.api_base, allow_http=getattr(args, "allow_http", False))
+            item = with_own_name(item, seen_destinations, known)
             if item.identifier in seen_identifiers or item.destination in seen_destinations:
                 continue
             seen_identifiers.add(item.identifier)
-            seen_destinations.add(item.destination)
+            seen_destinations[item.destination] = item.identifier
             items.append(item)
 
         except (ResourceResolutionError, RuntimeError) as exc:

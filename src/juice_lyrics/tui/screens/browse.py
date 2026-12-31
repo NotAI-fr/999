@@ -153,7 +153,6 @@ class DetailsOutcome:
 
 @dataclass(frozen=True, slots=True)
 class OwnedOutcome:
-    songs: OwnedSongs | None
     files: dict[str, Path]
     waiting: frozenset[str] = frozenset()
     # Songs in Downloads that have not started, with their place in the queue.
@@ -235,7 +234,6 @@ class BrowseScreen(HubScreen):
         self._lyrics_song: CatalogueSearchResult | None = None
         self._details: dict[str, DetailsOutcome] = {}
         self._owned_worker: Worker[OwnedOutcome] | None = None
-        self._owned_songs: OwnedSongs | None = None
         self.owned: dict[str, Path] = {}
         # Songs in Downloads that are waiting or being downloaded.
         self.waiting: frozenset[str] = frozenset()
@@ -355,7 +353,6 @@ class BrowseScreen(HubScreen):
             self.marked.clear()
         if request.refresh:
             self._details.clear()
-            self._owned_songs = None
         self.last_request = request
         self._more_worker = None
         self.set_focus(None)
@@ -486,7 +483,7 @@ class BrowseScreen(HubScreen):
         elif event.worker is self._owned_worker:
             if event.state is WorkerState.SUCCESS:
                 found = event.worker.result
-                self._owned_songs, self.owned = found.songs, found.files
+                self.owned = found.files
                 self.waiting, self.queued = found.waiting, found.queued
                 self._render_results()
                 self._render_details()
@@ -701,23 +698,23 @@ class BrowseScreen(HubScreen):
 
     def _find_owned(self) -> None:
         if self.results:
-            self._owned_worker = self._run_owned(self.results, self._owned_songs)
+            self._owned_worker = self._run_owned(self.results)
 
     @work(thread=True, exclusive=True, group="owned-songs", exit_on_error=False)
-    def _run_owned(self, results: tuple[CatalogueSearchResult, ...], songs: OwnedSongs | None) -> OwnedOutcome:
-        songs = songs or self._owned_provider(self.settings)
+    def _run_owned(self, results: tuple[CatalogueSearchResult, ...]) -> OwnedOutcome:
+        # Always a fresh look: songs can be deleted or moved while 999 is open.
+        songs = self._owned_provider(self.settings)
         waiting: frozenset[str] = frozenset()
         queued: dict[str, str] = {}
         if self._downloads_provider is not None:
             items = [item for item in self._downloads_provider().items if item.song_id]
             waiting = frozenset(item.song_id for item in items if item.status in _UNFINISHED)
             queued = {item.song_id: item.reference for item in items if item.status is DownloadQueueItemStatus.QUEUED}
-        return OwnedOutcome(songs, songs.find(results), waiting, queued)
+        return OwnedOutcome(songs.find(results), waiting, queued)
 
     def invalidate_owned(self) -> None:
         """The music folder changed, so look again."""
 
-        self._owned_songs = None
         if self.app.screen is self:
             self._find_owned()
 

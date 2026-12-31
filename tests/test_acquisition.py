@@ -788,7 +788,7 @@ def test_cli_acquire_add_requires_index_when_multiple_results(tmp_path, monkeypa
         cli.command_acquire(args, settings, False)
 
 
-def test_cli_acquire_add_deduplicates_duplicate_destination_items(tmp_path, monkeypatch):
+def test_cli_acquire_add_keeps_different_songs_with_the_same_file_name(tmp_path, monkeypatch):
     import juice_lyrics.cli as cli
 
     resources = [
@@ -809,8 +809,8 @@ def test_cli_acquire_add_deduplicates_duplicate_destination_items(tmp_path, monk
 
     jobs = JobStore(tmp_path / "jobs.json").list()
     assert len(jobs) == 1
-    # Both URLs resolve to the same filename rental.mp3; deduplication retains only the first item
-    assert len(jobs[0].items) == 1
+    # Two song IDs are two songs, so neither is dropped or written over the other.
+    assert [entry.item.destination.name for entry in jobs[0].items] == ["rental.mp3", "rental (102).mp3"]
 
 
 def test_cli_acquire_run_executes_multi_item_job(tmp_path, monkeypatch, capsys):

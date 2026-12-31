@@ -51,6 +51,10 @@ audio on the site. The panel on the right says the same in words. The icons need
 a [Nerd Font](https://www.nerdfonts.com) in your terminal. If you see boxes
 instead, set `icons = "plain"` in `config.toml`.
 
+A few titles belong to two or three different songs. 999 tells them apart as soon as
+Library has recognised your file. The second one you download gets its era in the file
+name, for example `Forever (DRFL).mp3`, so nothing is overwritten.
+
 A song and the site's separate entry for its recording session share one row, with
 a microphone beside the title. The panel then also shows what the session entry
 adds, such as the number of vocal takes. They are only joined when the names are

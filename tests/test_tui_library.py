@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from rich.console import Console
 from textual.containers import VerticalScroll
+from textual.events import AppFocus
 from textual.widgets import Input
 
 from juice_lyrics.config.settings import Settings
@@ -764,6 +765,32 @@ def test_a_finished_download_shows_up_while_library_is_open(tmp_path):
             app.invalidate_library_views()
             await _finish(screen, pilot)
             assert "New" in _text(app, "#library-tracks")
+
+    asyncio.run(scenario())
+
+
+def test_a_song_deleted_in_another_window_leaves_library(tmp_path):
+    root = tmp_path / "music"
+    root.mkdir()
+    for name in ("Old.mp3", "Gone.mp3"):
+        (root / name).write_bytes(b"audio")
+
+    async def scenario():
+        app = _app(tmp_path, lambda settings: _snapshot(root, *(_track(root, path.name) for path in sorted(root.iterdir()))))
+        async with app.run_test() as pilot:
+            screen = await _open_library(app, pilot)
+            assert "Gone" in _text(app, "#library-tracks")
+            for _ in range(100):
+                if app._music_files is not None:
+                    break
+                await pilot.pause(0.02)
+            (root / "Gone.mp3").unlink()
+            app.post_message(AppFocus())
+            for _ in range(100):
+                await pilot.pause(0.02)
+                if "Gone" not in _text(app, "#library-tracks") and "Old" in _text(app, "#library-tracks"):
+                    break
+            assert "Old" in _text(app, "#library-tracks") and "Gone" not in _text(app, "#library-tracks")
 
     asyncio.run(scenario())
 
