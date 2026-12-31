@@ -25,7 +25,7 @@ from ...services.download_queue import (
     plan_queue_batch_additions,
 )
 from ...services.library_status import LibrarySnapshot, LibraryTrack
-from ...services.library_sync import LibrarySyncPlan
+from ...services.library_sync import LibrarySyncPlan, MatchOutcome
 from ...services.missing_library import CatalogueCoverage, MissingLibraryReport, get_missing_library
 from ...services.queue_additions import was_added
 from ...services.settings_snapshot import IntegrationStatus, SettingsSnapshot
@@ -33,6 +33,7 @@ from ..dialogs import ConfirmDialog
 from ..player_bar import fit
 from ..row_list import RowList
 from ..song_info import basic_fields, fields_table, main_fields
+from .new_lyrics import own_warning
 
 ManualSearchProvider = Callable[..., CataloguePage]
 MissingLibraryProvider = Callable[..., MissingLibraryReport]
@@ -443,6 +444,7 @@ class MaintenanceDialog(ConfirmDialog[LibrarySyncPlan]):
                 (plan.unresolved_files, "not recognised"),
                 (plan.no_lyrics_files, "without lyrics on the site"),
                 (plan.analysis_failures, "could not be checked"),
+                (plan.own_files, "with your own lyrics"),
             ) if number
         ]
         body = f"The site has lyrics for {songs}: {', '.join(found)}."
@@ -450,7 +452,8 @@ class MaintenanceDialog(ConfirmDialog[LibrarySyncPlan]):
             body += f"\nSkipped: {', '.join(missed)}."
         super().__init__(
             f"Update the lyrics of {songs}?",
-            f"{body}\n\nYour files are backed up first.",
+            f"{body}\n\nYour files are backed up first."
+            + own_warning([track for track in plan.tracks if track.outcome is MatchOutcome.MATCHED]),
             confirm="Update",
             answer=plan,
             can_confirm=bool(count),

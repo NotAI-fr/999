@@ -49,6 +49,7 @@ from ...services.lyrics_updates import (
     apply_lyrics_updates,
     check_lyrics_updates,
 )
+from ...services.song_memory import needs_recognising
 from ...services.manual_identity import ManualIdentityResult, set_manual_identity
 from ...services.missing_library import get_missing_library
 from ...services.settings_snapshot import SettingsSnapshot
@@ -323,6 +324,8 @@ class LibraryScreen(HubScreen):
                 self._say(message)
             elif snapshot.warnings:
                 self._say(" ".join(snapshot.warnings), bad=True)
+            if snapshot.directory_exists and needs_recognising(self.settings, snapshot):
+                self.sync_library(quiet=True)
 
         self._run("scan", scan, done, "Checking every file…" if verify else "Reading your songs…")
 
@@ -341,8 +344,11 @@ class LibraryScreen(HubScreen):
         else:
             self.sync_library()
 
-    def sync_library(self) -> None:
-        """Look for new files and find out which songs they are. Changes no music."""
+    def sync_library(self, *, quiet: bool = False) -> None:
+        """Look for new files and find out which songs they are. Changes no music.
+
+        ``quiet`` is for when 999 does this by itself: it only says what it found.
+        """
 
         if "sync" in self.jobs:
             return
@@ -351,6 +357,12 @@ class LibraryScreen(HubScreen):
         previous = self.snapshot
 
         def done(result: LibraryIndexSyncResult | None, error: str | None) -> None:
+            if quiet:
+                if result is not None:
+                    self._show_snapshot(result.snapshot)
+                    if result.identified:
+                        self._say(f"Recognised {_songs(result.identified)}.")
+                return
             if result is None:
                 self._say(f"Your library could not be refreshed: {error}", bad=True)
                 return
@@ -359,8 +371,11 @@ class LibraryScreen(HubScreen):
             self._say(message, bad=bad)
 
         self._run(
-            "sync", lambda: self._index_sync_provider(self.settings, previous_snapshot=previous), done,
-            "Looking for new songs…",
+            "sync",
+            lambda: self._index_sync_provider(
+                self.settings, previous_snapshot=previous, stopped=lambda: not self.app.is_running
+            ),
+            done, "Recognising your songs…" if quiet else "Looking for new songs…",
         )
 
     def _show_snapshot(self, snapshot: LibrarySnapshot) -> None:
@@ -888,7 +903,8 @@ class LibraryScreen(HubScreen):
         self.app.push_screen(
             ConfirmDialog(
                 f"Update the lyrics of {what}?",
-                "They are replaced by the lyrics on the site. Your files are backed up first.",
+                "They are replaced by the lyrics on the site. Your files are backed up first."
+                + new_lyrics.own_warning(chosen),
                 confirm="Update", answer=chosen,
             ),
             self._update_answered,

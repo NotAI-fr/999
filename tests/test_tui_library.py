@@ -107,6 +107,27 @@ def test_one_search_finds_titles_first_and_then_lyrics(tmp_path):
     asyncio.run(scenario())
 
 
+def test_unknown_songs_are_looked_up_without_asking(tmp_path, monkeypatch):
+    root = tmp_path / "music"
+    before, after = _track(root, "Song.mp3", matched=False), _track(root, "Song.mp3")
+    calls = []
+
+    def sync(settings, *, previous_snapshot=None, stopped):
+        calls.append(stopped())
+        return LibraryIndexSyncResult(_snapshot(root, after), identified=1)
+
+    async def scenario():
+        app = _app(tmp_path, lambda settings: _snapshot(root, before), library_index_sync_provider=sync)
+        monkeypatch.setattr("juice_lyrics.tui.screens.library.needs_recognising", lambda settings, snapshot: True)
+        async with app.run_test() as pilot:
+            screen = await _open_library(app, pilot)
+            await _finish(screen, pilot)
+            assert calls == [False] and _views(app) == ["All 1", "New lyrics"]
+            assert "Recognised 1 song." in _text(app, "#library-status")
+
+    asyncio.run(scenario())
+
+
 def test_sync_library_is_immediate_single_worker_and_navigation_stays_live(tmp_path):
     root = tmp_path / "music"
     track = _track(root, "Song.mp3", matched=False)
@@ -115,7 +136,7 @@ def test_sync_library_is_immediate_single_worker_and_navigation_stays_live(tmp_p
     calls = []
     ui_thread = get_ident()
 
-    def sync(settings, *, previous_snapshot=None):
+    def sync(settings, *, previous_snapshot=None, stopped):
         calls.append((previous_snapshot, get_ident()))
         started.set()
         assert release.wait(timeout=5)

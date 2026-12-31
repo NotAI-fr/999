@@ -176,11 +176,17 @@ selected song, and what you can do when something is missing.
   from the site, and choosing which song it is.
 - `r` looks for songs you added, changed or removed yourself. It also tries to
   recognise songs that were not recognised before. Only sure matches are saved.
+  Library does this by itself when it sees new or edited songs.
 - `m` has the things that are needed now and then: finding lyrics for songs
   without them, songs you don't have, checking every file, backups, and lyrics in
   rmpc.
 
 The site being offline never removes a saved match, and your list keeps working.
+
+You can edit tags and rename or move songs in other programs. 999 remembers each
+song by its sound, so it still knows which one it is. After cutting a song, it is
+looked up again by its file name or title. That works while at least half of the
+song is left. If it doesn't, choose the song yourself, see below.
 
 ### New lyrics
 
@@ -189,6 +195,13 @@ corrected lines, better timing, or lyrics that were missing before. The panel sh
 your line and the line on the site. Nothing changes until you press `u`, which
 updates every song in the list after asking once. Tick songs with `Space` to update
 only those, or use the Enter menu for one song. Songs are backed up first.
+
+Songs marked **Your version** are left out when you update all: you changed the
+`.lrc` file, or the song is longer or shorter than on the site, for example because
+you cut it. To replace your lyrics anyway, choose **Update only this song** in the
+Enter menu, or tick the song. 999 notices changes to an `.lrc` file from the moment
+it has once seen the same lyrics on the site. Older edits are only noticed when the
+length is different too, by more than about 4 seconds.
 
 Songs whose site lyrics are timed word for word are listed too, but only updated
 when you choose them yourself. `m` shows which songs could not be compared and why.
@@ -218,8 +231,8 @@ When a song is not recognised, or recognised wrongly, select it and press `Enter
 then `c`. Search for the right song and press `Enter` on it. This only saves which
 song it is. It does not change your file.
 
-999 keeps your choice when it refreshes or restarts. It belongs to the contents of
-the file, so a replaced file does not inherit it. Press `c` in the menu again to pick
+999 keeps your choice when it refreshes or restarts, and when you edit tags or rename
+the file. It belongs to the sound, so a cut or replaced file does not inherit it. Press `c` in the menu again to pick
 another song.
 
 ### Which songs count as complete

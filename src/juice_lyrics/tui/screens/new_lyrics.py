@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from rich.text import Text
 
+from ...services.library_sync import TrackSyncPlan
 from ...services.lyrics_updates import LyricsApplyResult, LyricsUpdate, LyricsUpdateKind, LyricsUpdateReport
 
 _MOST_CHANGES = 60
@@ -19,6 +20,8 @@ def lines(count: int) -> str:
 def label(update: LyricsUpdate) -> str:
     """What is new, in a few words."""
 
+    if update.own_version is not None:
+        return "Your version"
     if update.kind is LyricsUpdateKind.ADDED:
         return "Lyrics added"
     if update.kind is LyricsUpdateKind.SYNCED:
@@ -28,6 +31,17 @@ def label(update: LyricsUpdate) -> str:
     if update.kind is LyricsUpdateKind.TIMING:
         return "Better timing"
     return f"{lines(max(update.lines_added, update.lines_removed))} corrected"
+
+
+def own_warning(updates: Sequence[LyricsUpdate | TrackSyncPlan]) -> str:
+    """What to know before the user's own lyrics are replaced, or nothing."""
+
+    own = sum(update.own_version is not None for update in updates)
+    if not own:
+        return ""
+    if len(updates) == 1:
+        return "\n\nYours look like your own version, for example because you cut the song. You would lose those edits."
+    return f"\n\n{own} of these look like your own version. You would lose those edits."
 
 
 def changes(diff: tuple[str, ...]) -> list[tuple[list[str], list[str]]]:
@@ -52,6 +66,13 @@ def describe(update: LyricsUpdate, colors: Mapping[str, str]) -> Text:
 
     faint = colors["faint"]
     text = Text().append(update.title, "bold").append(f"\n{label(update)}", faint)
+    if update.own_version == "edited":
+        text.append("\n\nYou changed this .lrc file, so 999 leaves it alone unless you pick this song yourself.")
+    elif update.own_version is not None:
+        text.append(
+            "\n\nYour file is not as long as the song on the site, so the site's timing may not fit. "
+            "999 leaves your lyrics alone unless you pick this song yourself."
+        )
     if update.kind is LyricsUpdateKind.WORD_TIMED:
         text.append(
             "\n\nThe site now times every word. Yours are timed line by line, with the same words. "

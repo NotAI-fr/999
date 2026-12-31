@@ -164,6 +164,11 @@ index (cached pages) before per-song searches; `catalogue_check_version` makes
 previously unknown files get one immediate re-check when identification
 improves.
 
+`services/song_memory.py` gives edited and renamed files their song back by their
+sound before anything is looked up, and tells which lyrics are the user's own
+(see DECISIONS). Library runs this Sync by itself after reading the folder when
+songs are new, edited or not remembered by sound yet.
+
 ## Session media
 
 Browse `a` on a song without main audio downloads its session edit; its Enter menu

@@ -31,7 +31,7 @@ KEY_GUIDE: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
                  ("r", "Look for new songs in your music folder"),
                  ("Esc", "Clear the search"),
                  ("m", "Also finds missing lyrics and songs, checks files, goes back to a backup"))),
-    ("New lyrics, in Library", (("u", "Update all songs, or the ticked ones. Asks first and makes a backup"),
+    ("New lyrics, in Library", (("u", "Update all songs except your own versions, or the ticked ones. Asks first and makes a backup"),
                                 ("Space", "Tick a song"),
                                 ("Enter", "Update only this song, and the rest of the song menu"),
                                 ("r", "Compare with the site again"))),

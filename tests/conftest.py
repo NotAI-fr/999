@@ -46,6 +46,9 @@ def _offline_catalogue_extras(monkeypatch):
     # Home would compare the lyrics with the site by itself once a day.
     monkeypatch.setattr("juice_lyrics.tui.screens.home.check_is_due", lambda settings, news: False)
 
+    # Library would look up songs it does not know by itself.
+    monkeypatch.setattr("juice_lyrics.tui.screens.library.needs_recognising", lambda settings, snapshot: False)
+
     def silent(*args, **kwargs):
         raise PlayerUnavailable("Audio is off in tests")
 

@@ -108,6 +108,8 @@ def set_manual_identity(
 ) -> ManualIdentityResult:
     """Atomically bind a user-selected identity to the exact scanned audio."""
 
+    from .song_memory import SOUND_FIELD, sound_note
+
     _validate_track_scope(settings, track)
     name = str(api_name or "").strip()
     if song_id is None or not name:
@@ -142,6 +144,8 @@ def set_manual_identity(
             "updated": now_iso(),
         }
     )
+    if note := sound_note(track.path, song_id, audio_hash):
+        entry[SOUND_FIELD] = note
     files[track.reference] = entry
 
     if _source_bytes(state_path) != original_bytes:
