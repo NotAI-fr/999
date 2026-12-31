@@ -17,11 +17,16 @@ def _completed_backup(
     name: str,
     created_at: datetime,
     *,
-    audio: bytes = b"original audio",
+    audio: bytes | None = None,
 ) -> Path:
+    """A backup of lyrics, or with ``audio`` one with full copies from an older version."""
+
     root = backup_dir / name
     root.mkdir(parents=True)
-    (root / "Track.mp3").write_bytes(audio)
+    if audio is not None:
+        (root / "Track.mp3").write_bytes(audio)
+    else:
+        (root / "Track.mp3.lyrics.json").write_text("{}")
     (root / "manifest.json").write_text(
         json.dumps({"created": created_at.isoformat(), "files": [{"file": "Track.mp3"}]}),
         encoding="utf-8",
@@ -89,7 +94,7 @@ def test_retention_does_nothing_at_or_below_limit(tmp_path, count):
     backup_dir = tmp_path / "backups"
     roots = _backup_set(backup_dir, count)
 
-    result = manager.prune_backup_history(backup_dir)
+    result = manager.prune_backup_history(backup_dir, keep=10)
 
     assert result.removed == ()
     assert result.error is None
@@ -107,6 +112,8 @@ def test_successful_eleventh_backup_removes_only_oldest(tmp_path, monkeypatch):
         lambda: datetime(2026, 2, 1, tzinfo=timezone.utc).isoformat(),
     )
 
+    monkeypatch.setattr(manager.prune_backup_history, "__kwdefaults__", {
+        **manager.prune_backup_history.__kwdefaults__, "keep": 10})
     manager.write_manifest(newest, [{"file": "new.mp3"}])
 
     assert not roots[0].exists()
@@ -115,11 +122,11 @@ def test_successful_eleventh_backup_removes_only_oldest(tmp_path, monkeypatch):
     assert len(manager.list_backups(backup_dir)) == 10
 
 
-def test_repeated_successful_backups_never_retain_more_than_ten(tmp_path, monkeypatch):
+def test_repeated_successful_backups_never_retain_more_than_the_limit(tmp_path, monkeypatch):
     backup_dir = tmp_path / "backups"
     start = datetime(2026, 1, 1, tzinfo=timezone.utc)
     created: list[Path] = []
-    for index in range(15):
+    for index in range(35):
         root = backup_dir / f"run-{index:02d}"
         root.mkdir(parents=True)
         created.append(root)
@@ -129,7 +136,7 @@ def test_repeated_successful_backups_never_retain_more_than_ten(tmp_path, monkey
             lambda index=index: (start + timedelta(days=index)).isoformat(),
         )
         manager.write_manifest(root, [{"file": f"{index}.mp3"}])
-        assert len(manager.list_backups(backup_dir)) <= 10
+        assert len(manager.list_backups(backup_dir)) <= 30
 
     assert all(not root.exists() for root in created[:5])
     assert all(root.exists() for root in created[5:])
@@ -256,17 +263,30 @@ def test_read_only_status_counts_backups_without_pruning(tmp_path):
     assert all(root.exists() for root in roots)
 
 
-def test_retained_backup_can_still_be_restored(tmp_path):
+def test_full_copies_are_never_removed_automatically(tmp_path):
     backup_dir = tmp_path / "backups"
-    roots = _backup_set(backup_dir, 11)
-    result = manager.prune_backup_history(backup_dir)
-    target = tmp_path / "restored"
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    full = [_completed_backup(backup_dir, f"full-{index}", start + timedelta(days=index), audio=b"original audio")
+            for index in range(12)]
+    download = backup_dir / "download"
+    download.mkdir()
+    (download / "New.mp3").write_bytes(b"new")
+    manager.write_manifest(download, [{"file": "New.mp3", "purpose": manager.DOWNLOAD_BACKUP_PURPOSE}])
+    lyrics = _backup_set(backup_dir, 2)
 
-    restored = manager.restore_backup(roots[-1], target)
+    result = manager.prune_backup_history(backup_dir, keep=1)
 
-    assert result.removed == (roots[0],)
-    assert restored == 1
-    assert (target / "Track.mp3").read_bytes() == b"original audio"
+    assert result.removed == (lyrics[0],)
+    assert download.exists() and all(root.exists() for root in full)
+    assert manager.restore_backup(full[0], tmp_path / "restored") == 1
+    assert (tmp_path / "restored" / "Track.mp3").read_bytes() == b"original audio"
+
+    record = next(record for record in manager.list_backups(backup_dir) if record.path == full[0])
+    assert record.full_copies and record.size > 14
+    manager.delete_backup(record)
+    assert not full[0].exists() and full[1].exists()
+    with pytest.raises(RuntimeError, match="no longer there"):
+        manager.delete_backup(record)
 
 
 @pytest.mark.parametrize("batch", [False, True])
@@ -294,59 +314,16 @@ def test_interrupted_restore_preserves_existing_audio(tmp_path, monkeypatch, bat
     assert list(target.parent.iterdir()) == [target]
 
 
-def test_completed_flac_backup_is_valid_for_retention_and_restore(tmp_path):
-    backup_dir = tmp_path / "backups"
-    roots = _backup_set(backup_dir, 10)
-    newest = backup_dir / "flac-backup"
-    (newest / "Nested").mkdir(parents=True)
-    (newest / "Nested" / "Track.FLAC").write_bytes(b"flac backup")
-    (newest / "manifest.json").write_text(
-        json.dumps({"created": "2026-02-01T00:00:00+00:00", "files": []}),
-        encoding="utf-8",
-    )
+@pytest.mark.parametrize("name", ["Track.FLAC", "Track.M4A"])
+def test_a_backup_is_known_by_its_files_when_the_manifest_lists_none(tmp_path, name):
+    root = tmp_path / "backups" / "old"
+    (root / "Nested").mkdir(parents=True)
+    (root / "Nested" / name).write_bytes(b"copy")
+    (root / "manifest.json").write_text(json.dumps({"created": "2026-02-01T00:00:00+00:00", "files": []}))
 
-    result = manager.prune_backup_history(backup_dir)
-    target = tmp_path / "restored"
-
-    assert result.removed == (roots[0],)
-    assert len(manager.list_backups(backup_dir)) == 10
-    assert manager.restore_backup(newest, target) == 1
-    assert (target / "Nested" / "Track.FLAC").read_bytes() == b"flac backup"
-
-
-def test_completed_m4a_backup_uses_existing_retention_policy(tmp_path):
-    backup_dir = tmp_path / "backups"
-    roots = _backup_set(backup_dir, 10)
-    newest = backup_dir / "m4a-backup"
-    newest.mkdir(parents=True)
-    (newest / "Track.M4A").write_bytes(b"m4a backup")
-    (newest / "manifest.json").write_text(
-        json.dumps({"created": "2026-02-01T00:00:00+00:00", "files": []}),
-        encoding="utf-8",
-    )
-
-    result = manager.prune_backup_history(backup_dir)
-
-    assert result.removed == (roots[0],)
-    assert len(manager.list_backups(backup_dir)) == 10
-    assert newest.is_dir()
-
-
-def test_downloads_never_push_out_library_backups(tmp_path):
-    backup_dir = tmp_path / "backups"
-    library = _backup_set(backup_dir, 10)
-    entry = {"file": "New.mp3", "purpose": manager.DOWNLOAD_BACKUP_PURPOSE}
-    downloads = []
-    for index in range(12):
-        root = backup_dir / f"download-{index:02d}"
-        root.mkdir()
-        (root / "New.mp3").write_bytes(b"new")
-        manager.write_manifest(root, [entry])
-        downloads.append(root)
-
-    assert all(root.exists() for root in library)
-    assert [root.exists() for root in downloads] == [False] * 2 + [True] * 10
-    assert sum(record.from_download for record in manager.list_backups(backup_dir)) == 10
+    assert manager.list_backups(tmp_path / "backups")[0].file_count == 1
+    assert manager.restore_backup(root, tmp_path / "restored") == 1
+    assert (tmp_path / "restored" / "Nested" / name).read_bytes() == b"copy"
 
 
 def test_restore_command_defaults_to_library_backup_not_a_download(tmp_path, monkeypatch, capsys):
@@ -355,7 +332,7 @@ def test_restore_command_defaults_to_library_backup_not_a_download(tmp_path, mon
     from juice_lyrics import cli
 
     backup_dir = tmp_path / "backups"
-    _completed_backup(backup_dir, "20260101-000000", datetime(2026, 1, 1, tzinfo=timezone.utc))
+    _completed_backup(backup_dir, "20260101-000000", datetime(2026, 1, 1, tzinfo=timezone.utc), audio=b"x")
     download = backup_dir / "20260201-000000"
     download.mkdir()
     (download / "New.mp3").write_bytes(b"new")

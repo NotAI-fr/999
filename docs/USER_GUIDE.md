@@ -407,24 +407,29 @@ For advanced or scripted rmpc checks:
 
 ## Backups
 
-MP3, FLAC, and M4A metadata changes create timestamped backups under:
+Before 999 changes lyrics, it saves the old ones: the lyrics inside the file and the
+`.lrc`. That takes a few kilobytes per song. The newest 30 backups are kept in:
 
 ```text
 ~/.local/share/999/backups/
 ```
 
-The newest 10 library backups are kept. Copies made while downloading new songs
-are kept separately (also the newest 10), so downloads never push out library
-backups.
+**Library → `m` → Go back to a backup** lists them. `Enter` puts the lyrics of one
+back. Tags you edited since then stay as they are. Songs you cut or moved since then
+are left alone. The lyrics that are replaced are saved first, so you can undo it.
 
-Backups can be browsed and restored from **Library → `m` → Go back to a backup**. For scripted or
-unusual recovery, restore the most recent library backup with:
+While 999 writes to a song it also keeps a full copy, and removes it when the new file
+is checked. New downloads leave no backup, because you can download them again.
+
+Older versions kept full copies of songs, which take much more space. 999 never
+removes those by itself. They still work, and putting one back replaces the whole
+file. In the same list, `x` deletes one backup, or all full copies at once.
+
+This puts back the most recent backup:
 
 ```bash
 999 restore
 ```
-
-Restoring puts back the audio and any `.lrc` files saved with it.
 
 ## Paths
 

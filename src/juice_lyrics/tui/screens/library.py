@@ -20,7 +20,7 @@ from textual.widget import Widget
 from textual.widgets import Input, Static
 from textual.worker import Worker, WorkerState
 
-from ...backup.manager import BackupRecord
+from ...backup.manager import BackupRecord, delete_backup
 from ...lyrics.engine import LocalLyricLine, read_local_lyrics
 from ...services.catalogue import SongDetails, get_song_details_by_id
 from ...services.download_queue import add_batch_to_download_queue, plan_queue_batch_additions
@@ -49,6 +49,7 @@ from ...services.lyrics_updates import (
     apply_lyrics_updates,
     check_lyrics_updates,
 )
+from ...services.session_media import format_size
 from ...services.song_memory import needs_recognising
 from ...services.manual_identity import ManualIdentityResult, set_manual_identity
 from ...services.missing_library import get_missing_library
@@ -62,6 +63,7 @@ from . import new_lyrics
 from .base import HubScreen, Keys
 from .library_dialogs import (
     BackupBrowser,
+    DeleteBackupsDialog,
     MaintenanceDialog,
     ManualMatchChoice,
     ManualMatchDialog,
@@ -1045,12 +1047,38 @@ class LibraryScreen(HubScreen):
             else:
                 self._open_when_here(lambda: self.app.push_screen(BackupBrowser(records), chosen))
 
-        def chosen(record: BackupRecord | None) -> None:
-            if record is not None:
-                self.app.push_screen(RestoreDialog(record), self._restore)
+        def chosen(answer: tuple[str, tuple[BackupRecord, ...]] | None) -> None:
+            if answer is None:
+                return
+            action, records = answer
+            if action == "delete":
+                self.app.push_screen(DeleteBackupsDialog(records), self._delete_backups)
+            else:
+                self.app.push_screen(RestoreDialog(records[0]), self._restore)
 
         if "backups" not in self.jobs:
             self._run("backups", self._backup_provider, done, "Reading the backups…")
+
+    def _delete_backups(self, records: tuple[BackupRecord, ...] | None) -> None:
+        if records is None:
+            return
+
+        def delete() -> int:
+            freed = 0
+            for record in records:
+                size = record.size
+                delete_backup(record)
+                freed += size
+            return freed
+
+        def done(freed: int | None, error: str | None) -> None:
+            if freed is None:
+                self._say(f"Not everything could be deleted: {error}", bad=True)
+            else:
+                many = f"{len(records)} backups" if len(records) != 1 else "The backup"
+                self._say(f"{many} deleted, {format_size(freed)} freed.")
+
+        self._run("delete-backups", delete, done, "Deleting…")
 
     def _restore(self, record: BackupRecord | None) -> None:
         if record is None:
@@ -1058,7 +1086,8 @@ class LibraryScreen(HubScreen):
         if self.writing:
             self._say("One moment, lyrics are still being written.")
             return
-        lyrics = lrc_note(record)
+        lyrics = lrc_note(record) if record.full_copies else ""
+        expected = record.file_count
 
         def done(count: int | None, error: str | None) -> None:
             if count is None:
@@ -1067,7 +1096,11 @@ class LibraryScreen(HubScreen):
                 # What the site has is new again for these files.
                 self.report, self.updates = None, ()
                 self.ticked.clear()
-                self.refresh_snapshot(f"Put back {_songs(count)}{lyrics}.")
+                left = expected - count
+                what = f"{_songs(count)}{lyrics}" if lyrics or record.full_copies else f"the lyrics of {_songs(count)}"
+                self.refresh_snapshot(f"Put back {what}." + (
+                    f" {_songs(left)} left alone: moved, or cut since then." if left > 0 else ""
+                ))
 
         self._run(
             "restore", lambda: self._restore_provider(record.path, Path(self.settings.music_dir)), done,

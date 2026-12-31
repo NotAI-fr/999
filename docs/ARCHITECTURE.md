@@ -112,10 +112,14 @@ boundary.
 
 Responsibilities:
 
-* timestamped backups
+* timestamped backups of the old lyrics (`backup/lyrics.py`): `Song.mp3.lyrics.json`
+  with the lyrics inside the file, and the old `.lrc`
 * manifests
-* restore
-* rollback after verification failures
+* restore: lyrics only, after a check that the sound is still the same; the lyrics
+  it replaces are backed up first
+* rollback after verification failures, from a full copy that is removed once the
+  new file is verified
+* full copies from older versions stay restorable and are only deleted on request
 
 ## Configuration layer
 

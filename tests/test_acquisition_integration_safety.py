@@ -47,7 +47,7 @@ def _isolated_backup(monkeypatch, tmp_path):
     ("song", "expected_type"),
     [(_song(synced=True, plain=True), "SYLT"), (_song(synced=False, plain=True), "USLT")],
 )
-def test_success_backs_up_pristine_file_then_retains_verified_modification(
+def test_a_copy_is_only_kept_until_the_lyrics_are_in(
     tmp_path, monkeypatch, song, expected_type
 ):
     import juice_lyrics.acquisition.integration as integration
@@ -78,10 +78,8 @@ def test_success_backs_up_pristine_file_then_retains_verified_modification(
 
     assert events == ["embed"]
     assert result.lyric_type == expected_type
-    assert result.backup_path == root / "Rental.mp3"
-    assert result.backup_path.read_bytes() == pristine
     assert path.read_bytes() == b"verified metadata audio"
-    assert (root / "manifest.json").is_file()
+    assert result.backup_path is None and not root.exists()
 
 
 def test_acquisition_writes_adjacent_lrc_and_ignores_legacy_setting(tmp_path, monkeypatch):
@@ -221,7 +219,7 @@ def test_no_lyrics_creates_no_backup_or_metadata_change(tmp_path, monkeypatch):
     assert path.read_bytes() == pristine
 
 
-def test_lrc_failure_retains_verified_mp3_and_backup(tmp_path, monkeypatch):
+def test_lrc_failure_retains_verified_mp3(tmp_path, monkeypatch):
     import juice_lyrics.acquisition.integration as integration
 
     root = _isolated_backup(monkeypatch, tmp_path)
@@ -245,7 +243,7 @@ def test_lrc_failure_retains_verified_mp3_and_backup(tmp_path, monkeypatch):
         )
 
     assert path.read_bytes() == b"verified"
-    assert (root / "Rental.mp3").read_bytes() == pristine
+    assert not root.exists()
 
 
 def test_rmpc_notification_failure_is_warning_and_keeps_success(tmp_path, monkeypatch):

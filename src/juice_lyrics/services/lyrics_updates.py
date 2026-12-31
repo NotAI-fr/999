@@ -27,6 +27,7 @@ from mutagen.id3 import ID3, ID3NoHeaderError
 from mutagen.mp4 import MP4
 
 from ..api.client import get_song, search_songs
+from ..backup.lyrics import discard_copy, save_lyrics
 from ..backup.manager import backup_file, make_backup_root, now_iso, restore_file, write_manifest
 from ..config.settings import STATE_FILE, Settings
 from ..library.media import is_flac, is_m4a
@@ -757,15 +758,14 @@ def apply_lyrics_updates(
             continue
 
         backup: Path | None = None
-        lrc_backup: Path | None = None
         try:
             if backup_root is None:
                 backup_root = dependencies.backup_root_factory()
-            backup = dependencies.backup_writer(path, backup_root, music_dir)
-            if update.lrc_changed and sidecar.is_file():
-                lrc_backup = dependencies.backup_writer(sidecar, backup_root, music_dir)
+            save_lyrics(path, backup_root, music_dir)
             verification = "embedded lyrics unchanged"
             if update.embedded_changed:
+                # A full copy, only until the new file is known to be good.
+                backup = dependencies.backup_writer(path, backup_root, music_dir)
                 try:
                     dependencies.embedder(path, list(update.synced), update.plain)
                     valid, verification = dependencies.verifier(path)
@@ -773,7 +773,9 @@ def apply_lyrics_updates(
                         raise RuntimeError(f"verification failed: {verification}")
                 except Exception:
                     dependencies.restorer(backup, path)
+                    discard_copy(backup, backup_root)
                     raise
+                discard_copy(backup, backup_root)
             lrc_path: Path | None = None
             if update.lrc_changed and update.synced:
                 lrc_path = dependencies.lrc_writer(path, list(update.synced), dict(update.record))
@@ -798,7 +800,6 @@ def apply_lyrics_updates(
                 "file": str(path),
                 "sha256_before": hash_before,
                 "purpose": "lyrics update",
-                "lrc_backup": str(lrc_backup) if lrc_backup else None,
             }
         )
         items.append(LyricsApplyItem(path, True, f"{update.summary}; {verification}", lrc_path))

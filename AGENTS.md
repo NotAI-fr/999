@@ -29,8 +29,8 @@ the other `docs/` files for architecture, decisions, and user behavior.
 - Never run automated library operations against a developer's real music
   directory.
 - Preserve atomic state/LRC writes, backup-before-media-mutation, restore
-  rollback, state-conflict checks, and newest-10 valid backup retention (download
-  copies have their own newest-10 limit).
+  rollback, state-conflict checks, and newest-30 retention of lyric backups. Never
+  remove backups with full copies of songs without the user asking for it.
 - Wrong confident catalogue matches are worse than `Unknown`. Do not weaken
   matcher thresholds, version/variant safeguards, duration rules, or ambiguity
   handling without a reproduced generic bug and regression tests.

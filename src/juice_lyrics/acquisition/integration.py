@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
+from ..backup.lyrics import discard_copy
 from ..backup.manager import (
     DOWNLOAD_BACKUP_PURPOSE,
     backup_file,
@@ -87,17 +88,9 @@ def integrate_downloaded_mp3(
             backup_base = path.parent
 
         try:
-            original_hash = sha256_file(path)
+            # Only until the lyrics are in: the song can always be downloaded again.
             backup_root = make_backup_root()
             backup_path = backup_file(path, backup_root, backup_base)
-            write_manifest(
-                backup_root,
-                [{
-                    "file": str(path),
-                    "sha256_before": original_hash,
-                    "purpose": DOWNLOAD_BACKUP_PURPOSE,
-                }],
-            )
         except Exception as exc:
             raise AcquisitionPostProcessingError(
                 AcquisitionFailureStage.LYRICS,
@@ -114,6 +107,7 @@ def integrate_downloaded_mp3(
             try:
                 restore_file(backup_path, path)
             except Exception as restore_exc:
+                write_manifest(backup_root, [{"file": str(path), "purpose": DOWNLOAD_BACKUP_PURPOSE}])
                 raise AcquisitionPostProcessingError(
                     AcquisitionFailureStage.LYRICS,
                     f"Audio download completed, but lyric post-processing failed: {exc}. "
@@ -121,11 +115,14 @@ def integrate_downloaded_mp3(
                     f"The pristine backup remains at {backup_path}; the downloaded file may be partially modified.",
                     reuse_finalized_file=False,
                 ) from restore_exc
+            discard_copy(backup_path, backup_root, with_root=True)
             raise AcquisitionPostProcessingError(
                 AcquisitionFailureStage.LYRICS,
                 f"Audio download completed, but lyric post-processing failed: {exc}. "
                 "The original downloaded file was restored from backup; the failed item remains retryable."
             ) from exc
+        discard_copy(backup_path, backup_root, with_root=True)
+        backup_path = None
 
         if synced:
             try:
@@ -134,7 +131,7 @@ def integrate_downloaded_mp3(
                 raise AcquisitionPostProcessingError(
                     AcquisitionFailureStage.LRC,
                     f"Audio download and lyric processing succeeded, but LRC integration failed: {exc}. "
-                    "The verified MP3 and pristine backup were retained; the failed item remains retryable."
+                    "The verified MP3 was kept; the failed item remains retryable."
                 ) from exc
             if notify_rmpc:
                 try:
