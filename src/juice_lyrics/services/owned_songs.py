@@ -8,6 +8,7 @@ from pathlib import Path
 
 from ..acquisition.duplicates import _normalize_title, find_duplicate, scan_library_files
 from ..acquisition.resolver import ResourceResolutionError, resolve_resource
+from ..acquisition.same_title import KnownSongs
 from ..config.settings import Settings
 from .catalogue import CatalogueSearchResult
 from .download_queue import _selection_resource
@@ -22,6 +23,7 @@ class OwnedSongs:
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
         self._folder = Path(settings.music_dir).expanduser()
+        self._known = KnownSongs(self._folder)
         self._files: dict[str, list[Path]] = defaultdict(list)
         for path in scan_library_files(self._folder):
             for key in {path.name.casefold(), _normalize_title(path.stem)}:
@@ -40,7 +42,7 @@ class OwnedSongs:
         candidates = dict.fromkeys(path for key in keys for path in self._files.get(key, ()))
         if not candidates:
             return None
-        match = find_duplicate(item, search_dir=self._folder, files=tuple(candidates))
+        match = find_duplicate(item, search_dir=self._folder, files=tuple(candidates), known=self._known)
         return match.path if match is not None else None
 
     def find(self, songs: Iterable[CatalogueSearchResult]) -> dict[str, Path]:

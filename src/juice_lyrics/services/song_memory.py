@@ -47,7 +47,7 @@ def sound_note(path: Path, song_id: Any, file_hash: str) -> dict[str, Any] | Non
     return {"sha256": sound, "song_id": song_id, "file": file_hash} if sound else None
 
 
-def _known_sound(entry: object) -> str | None:
+def known_sound(entry: object) -> str | None:
     """The sound of the song in this record. A note about another song does not count."""
 
     if not isinstance(entry, Mapping) or entry.get("song_id") is None or not entry.get("api_name"):
@@ -64,7 +64,7 @@ def _songs_by_sound(files: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
 
     groups: dict[str, list[Mapping[str, Any]]] = {}
     for entry in files.values():
-        if sound := _known_sound(entry):
+        if sound := known_sound(entry):
             groups.setdefault(sound, []).append(entry)
     songs = {}
     for sound, entries in groups.items():
@@ -85,7 +85,7 @@ def _lacks_sound(files: Mapping[str, Any], track: LibraryTrack) -> bool:
     ):
         return False
     note = entry.get(SOUND_FIELD)
-    return _known_sound(entry) is None or not isinstance(note, Mapping) or note.get("file") != entry["sha256"]
+    return known_sound(entry) is None or not isinstance(note, Mapping) or note.get("file") != entry["sha256"]
 
 
 def needs_recognising(settings: Settings, snapshot: LibrarySnapshot, state_file: Path = STATE_FILE) -> bool:
@@ -152,7 +152,7 @@ def recognise_by_sound(
             song = songs.get(sound)
             if song is None:
                 continue
-            same_file = isinstance(entry, Mapping) and _known_sound(entry) == sound
+            same_file = isinstance(entry, Mapping) and known_sound(entry) == sound
             entry = dict(entry) if same_file else {}
             for field in (IDENTITY_SOURCE_FIELD, IDENTITY_LOCK_FIELD):
                 entry.pop(field, None)

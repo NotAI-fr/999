@@ -19,6 +19,7 @@ from ..acquisition.models import (
     AcquisitionState,
 )
 from ..acquisition.resolver import ResourceResolutionError, resolve_resource
+from ..acquisition.same_title import KnownSongs, with_own_name
 from ..acquisition.runner import AcquisitionRunSummary, run_job
 from ..api.client import get_song
 from ..config.settings import Settings
@@ -492,15 +493,27 @@ def _scanning_once(finder: DuplicateFinder) -> DuplicateFinder:
 
     if finder is not find_duplicate:
         return finder
-    scans: dict[Path, tuple[Path, ...]] = {}
+    scans: dict[Path, tuple[tuple[Path, ...], KnownSongs]] = {}
 
     def check(item: AcquisitionItem, *, search_dir: Path | None = None) -> DuplicateMatch | None:
         root = Path(search_dir) if search_dir is not None else item.destination.parent
         if root not in scans:
-            scans[root] = scan_library_files(root)
-        return find_duplicate(item, search_dir=root, files=scans[root])
+            scans[root] = scan_library_files(root), KnownSongs(root)
+        files, known = scans[root]
+        return find_duplicate(item, search_dir=root, files=files, known=known)
 
     return check
+
+
+def _files_coming(snapshot: QueueSnapshot) -> dict[Path, str | None]:
+    """The files that Downloads will still write, with the song each one is."""
+
+    return {
+        queued.destination: queued.identifier
+        for job in snapshot.jobs
+        for queued in job.items
+        if queued.destination is not None and queued.status not in {QueueStatus.COMPLETED, QueueStatus.SKIPPED}
+    }
 
 
 def _existing_queue_duplicate(
@@ -543,6 +556,8 @@ def plan_queue_additions(
         return QueueAddResult(QueueAddStatus.SAVE_FAILED, f"Unable to inspect the queue: {exc}")
     planned: list[PlannedQueueItem] = []
     seen_ids: set[str] = set()
+    coming = _files_coming(snapshot)
+    known = KnownSongs(target_dir)
     seen_destinations: set[Path] = set()
     for selection in selections:
         if not selection.downloadable or not selection.media_path:
@@ -557,6 +572,7 @@ def plan_queue_additions(
             )
         except (ResourceResolutionError, TypeError, ValueError) as exc:
             return QueueAddResult(QueueAddStatus.RESOLUTION_FAILED, f"Unable to resolve download: {exc}")
+        item = with_own_name(item, coming, known)
         if item.identifier in seen_ids or item.destination in seen_destinations:
             return QueueAddResult(QueueAddStatus.ALREADY_QUEUED, f"{item.title} is already selected.", duplicate_reason=QueueDuplicateReason.ALREADY_QUEUED)
         if _existing_queue_duplicate(item, snapshot) is not None:
@@ -570,6 +586,7 @@ def plan_queue_additions(
             )
         seen_ids.add(item.identifier)
         seen_destinations.add(item.destination)
+        coming.setdefault(item.destination, item.identifier)
         planned.append(PlannedQueueItem(
             item=item,
             song_id=str(selection.song_id),
@@ -661,6 +678,8 @@ def plan_queue_batch_additions(
 
     outcomes: list[QueueBatchAddItem] = []
     seen_ids: set[str] = set()
+    coming = _files_coming(snapshot)
+    known = KnownSongs(target_dir)
     seen_destinations: set[Path] = set()
     for selection in selections:
         song_id = str(selection.song_id) if selection.song_id is not None else None
@@ -684,10 +703,12 @@ def plan_queue_batch_additions(
         except (ResourceResolutionError, TypeError, ValueError) as exc:
             outcomes.append(QueueBatchAddItem(song_id, title, QueueBatchAddItemStatus.INVALID, f"Unable to resolve download: {exc}"))
             continue
+        item = with_own_name(item, coming, known)
         if item.destination in seen_destinations:
             outcomes.append(QueueBatchAddItem(song_id, title, QueueBatchAddItemStatus.ALREADY_QUEUED, "Another selection has the same destination."))
             continue
         seen_destinations.add(item.destination)
+        coming.setdefault(item.destination, item.identifier)
         if _existing_queue_duplicate(item, snapshot) is not None:
             outcomes.append(QueueBatchAddItem(song_id, title, QueueBatchAddItemStatus.ALREADY_QUEUED, "Already in Downloads."))
             continue

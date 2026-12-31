@@ -211,7 +211,8 @@ def _check_library(music_dir: Path) -> DoctorCheck:
         errors.append(str(exc) or type(exc).__name__)
 
     try:
-        for _, _, names in os.walk(root, onerror=failed):
+        for _, folders, names in os.walk(root, onerror=failed):
+            folders[:] = [name for name in folders if not name.startswith(".")]  # As in walk_music.
             for name in names:
                 suffix = Path(name).suffix.casefold()
                 if suffix in {".mp3", ".flac", ".m4a"}:

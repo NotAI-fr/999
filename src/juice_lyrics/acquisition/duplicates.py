@@ -7,7 +7,9 @@ from pathlib import Path
 from typing import Iterable, Sequence
 
 from ..library.matching import named_variants
+from ..library.scanner import walk_music
 from .models import AcquisitionItem
+from .same_title import KnownSongs
 
 # Only real audio files count as "already have it". Without this a leftover
 # ``Song.lrc`` (or any other file named like the song) blocked the download.
@@ -21,7 +23,7 @@ def scan_library_files(root: Path) -> tuple[Path, ...]:
     if not root.is_dir():
         return ()
     found: list[Path] = []
-    for path in root.rglob("*"):
+    for path in walk_music(root):
         if path.suffix.lower() not in AUDIO_SUFFIXES:
             continue
         try:
@@ -111,6 +113,7 @@ def find_duplicate(
     *,
     search_dir: Path | None = None,
     files: Sequence[Path] | None = None,
+    known: KnownSongs | None = None,
 ) -> DuplicateMatch | None:
     """Find a local file that is confidently the same acquisition target.
 
@@ -124,6 +127,9 @@ def find_duplicate(
     Pass ``files`` (from :func:`scan_library_files`) when checking many items
     against the same library so the directory tree is walked only once.
 
+    A file that 999 knows as another song of the site never counts, also not when
+    both songs have the same title. ``known`` says which song each file is.
+
     It never treats ``v1`` and ``v2`` as duplicates, and it ignores ``.part``
     files left by interrupted downloads.
     """
@@ -135,6 +141,7 @@ def find_duplicate(
             return None
         files = scan_library_files(root)
     candidates: Iterable[Path] = files
+    known = known or KnownSongs(root)
 
     expected_hash = item.expected_sha256.lower() if item.expected_sha256 else None
     expected_size = item.expected_size
@@ -155,7 +162,7 @@ def find_duplicate(
     # the supplied size/checksum metadata. Otherwise the downloader should be
     # allowed to report the destination as a conflict rather than silently
     # skipping a potentially bad file.
-    if destination.is_file():
+    if destination.is_file() and not known.is_other_song(destination, item.identifier):
         if expected_size is not None and destination.stat().st_size != expected_size:
             return None
         if expected_hash and _sha256(destination) != expected_hash:
@@ -173,6 +180,8 @@ def find_duplicate(
                 continue
         except OSError:
             continue
+        if known.is_other_song(path, item.identifier):
+            continue
         return DuplicateMatch(path, "matching filename")
 
     # Finally, look for a file with the same canonical title/version. This
@@ -184,6 +193,8 @@ def find_duplicate(
             if expected_size is not None and path.stat().st_size != expected_size:
                 continue
         except OSError:
+            continue
+        if known.is_other_song(path, item.identifier):
             continue
         return DuplicateMatch(path, "matching normalized title and version")
 

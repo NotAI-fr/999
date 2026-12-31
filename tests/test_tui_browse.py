@@ -7,9 +7,11 @@ from threading import Event
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+import pytest
 from rich.console import Console, Group
 from rich.table import Table
 from textual.containers import VerticalScroll
+from textual.events import AppFocus
 from textual.widgets import Input, Select, Static
 
 from juice_lyrics.config.settings import Settings
@@ -1499,6 +1501,35 @@ def test_songs_in_the_music_folder_have_a_tick(tmp_path):
             (folder / "First.mp3").write_bytes(b"audio")
             app.invalidate_library_views()
             await _until(pilot, lambda: len(browse.owned) == 2)
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("notice", ["focus", "section", "search"])
+def test_a_song_deleted_while_999_is_open_loses_its_tick(tmp_path, notice):
+    songs = (_result(1, "First"), _result(2, "Second"))
+    folder = tmp_path / "music"
+    folder.mkdir()
+    for name in ("First.mp3", "Second.mp3"):
+        (folder / name).write_bytes(b"audio")
+
+    async def scenario():
+        app = _app(tmp_path, search=lambda *args, **kwargs: songs)
+        async with app.run_test(size=(120, 30)) as pilot:
+            browse = await _open_browse(app, pilot)
+            await _submit(app, pilot, "songs")
+            await _until(pilot, lambda: len(browse.owned) == 2 and app._music_files is not None)
+            (folder / "First.mp3").unlink()
+            if notice == "focus":
+                app.post_message(AppFocus())
+            elif notice == "section":
+                await pilot.press("4", "2")
+            else:
+                await _submit(app, pilot, "songs again")
+            await _until(pilot, lambda: set(browse.owned) == {"2"})
+            await pilot.pause()
+            first, second = _text(app, "#browse-results").splitlines()
+            assert NERD.have in second and NERD.have not in first
 
     asyncio.run(scenario())
 

@@ -69,6 +69,16 @@ published.
 - Fewer keys in Library. `f`, `x`, `n`, `g`, `v`, `b`, `l` and `c` are gone; their
   actions are in the Enter menu or `m`. `y` opens the lyrics of your file.
 
+### Fixed
+
+- Different songs with the same title, such as the ones called Forever, are told apart by
+  the site's song ID. Having one no longer marks the others as yours or blocks their
+  download. When the file name is taken, the era is added: `Forever (DRFL).mp3`.
+- A song you delete, move or add while 999 is open no longer keeps its old place: the
+  ticks in Browse, Library and Home follow when you come back to 999 or change section.
+- Copies in hidden folders inside the music folder, such as Syncthing's `.stversions` or a
+  trash folder, no longer count as songs you have.
+
 ## [2.0.0b5] - 2026-12-30
 
 ### Added
