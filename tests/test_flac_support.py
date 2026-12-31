@@ -321,7 +321,7 @@ def test_flac_sync_backs_up_before_mutation_writes_state_sidecar_and_notifies(tm
     assert entry["lrc"] == str(sidecar)
     assert entry["sha256"] == sha256_file(path)
     assert not (tmp_path / "central").exists()
-    assert (backup_root / "Album" / "Rental.flac").read_bytes() == pristine
+    assert [file.name for file in (backup_root / "Album").iterdir()] == ["Rental.flac.lyrics.json"]
 
 
 def test_flac_status_distinguishes_embedded_lyrics_and_external_lrc(tmp_path):

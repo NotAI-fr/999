@@ -29,7 +29,8 @@ from ...services.library_sync import LibrarySyncPlan, MatchOutcome
 from ...services.missing_library import CatalogueCoverage, MissingLibraryReport, get_missing_library
 from ...services.queue_additions import was_added
 from ...services.settings_snapshot import IntegrationStatus, SettingsSnapshot
-from ..dialogs import ConfirmDialog
+from ...services.session_media import format_size
+from ..dialogs import ConfirmDialog, MenuDialog
 from ..player_bar import fit
 from ..row_list import RowList
 from ..song_info import basic_fields, fields_table, main_fields
@@ -378,8 +379,7 @@ class BackupBrowser(ListDialog):
         # Counting reads the backup folders, so do it once.
         self.records = tuple(reversed(records))
         self._labels = [
-            f"{record.created_at.astimezone():%Y-%m-%d %H:%M}   {_files(record.file_count)}"
-            f"{', from a download' if record.from_download else ''}"
+            f"{record.created_at.astimezone():%Y-%m-%d %H:%M}   {_files(record.file_count):<10}   {_kind(record)}"
             for record in self.records
         ]
 
@@ -387,13 +387,13 @@ class BackupBrowser(ListDialog):
         with Container(id="dialog"):
             yield Static("Backups", id="dialog-title")
             yield Static(
-                "999 saves your files here before it changes them. Which one do you want back?"
-                if self.records else "There are no backups yet. 999 makes one before it changes a file.",
+                "999 saves your lyrics here before it changes them. Which ones do you want back?"
+                if self.records else "There are no backups yet. 999 makes one before it changes lyrics.",
                 id="dialog-body", markup=False,
             )
             with VerticalScroll(id=self.SCROLL[1:], can_focus=False):
                 yield RowList(id=self.LIST[1:])
-            yield Static("Enter Choose   Esc Close" if self.records else "Esc Close", id="menu-help", markup=False)
+            yield Static("Enter Choose   x Delete   Esc Close" if self.records else "Esc Close", id="menu-help", markup=False)
 
     def on_mount(self) -> None:
         self.show_rows()
@@ -408,11 +408,41 @@ class BackupBrowser(ListDialog):
         if event.key == "escape":
             self.dismiss(None)
         elif event.key == "enter" and self.records:
-            self.dismiss(self.records[self.index])
+            self.dismiss(("restore", (self.records[self.index],)))
+        elif event.key == "x" and self.records:
+            self._ask_which()
         elif not self.move(event.key) and event.key not in _SECTION_KEYS:
             return
         event.prevent_default()
         event.stop()
+
+    def _ask_which(self) -> None:
+        one = (self.records[self.index],)
+        full = tuple(record for record in self.records if record.full_copies)
+        if len(full) < 2:
+            self.dismiss(("delete", one))
+            return
+
+        def chosen(key: str | None) -> None:
+            if key is not None:
+                self.dismiss(("delete", one if key == "o" else full))
+
+        self.app.push_screen(MenuDialog("Delete backups", [
+            ("o", "Only this one"),
+            ("f", f"All {len(full)} with full copies, {format_size(sum(record.size for record in full))}"),
+        ]), chosen)
+
+
+class DeleteBackupsDialog(ConfirmDialog[tuple[BackupRecord, ...]]):
+    def __init__(self, records: tuple[BackupRecord, ...]) -> None:
+        what = "this backup" if len(records) == 1 else f"{len(records)} backups"
+        super().__init__(
+            f"Delete {what}?",
+            f"This frees {format_size(sum(record.size for record in records))}. Your music folder does not change, "
+            "but you can no longer go back to these files.",
+            confirm="Delete",
+            answer=records,
+        )
 
 
 class RestoreDialog(ConfirmDialog[BackupRecord]):
@@ -421,8 +451,14 @@ class RestoreDialog(ConfirmDialog[BackupRecord]):
     def __init__(self, record: BackupRecord) -> None:
         super().__init__(
             "Go back to this backup?",
-            f"This replaces {_files(record.file_count)}{lrc_note(record)} with the copies from "
-            f"{record.created_at.astimezone():%Y-%m-%d %H:%M}.",
+            (
+                f"This replaces {_files(record.file_count)}{lrc_note(record)} with the copies from "
+                f"{record.created_at.astimezone():%Y-%m-%d %H:%M}. Tags you edited and songs you cut since then go back too."
+            ) if record.full_copies else (
+                f"This puts back the lyrics of {_files(record.file_count)} from "
+                f"{record.created_at.astimezone():%Y-%m-%d %H:%M}. Tags stay as they are, and songs you cut or moved "
+                "since then are left alone."
+            ),
             confirm="Go back",
             answer=record,
         )
@@ -479,6 +515,12 @@ class RmpcDialog(ConfirmDialog[SettingsSnapshot]):
             answer=snapshot,
             can_confirm=not_configured and rmpc.config_exists,
         )
+
+
+def _kind(record: BackupRecord) -> str:
+    if not record.full_copies:
+        return "Lyrics"
+    return f"Full cop{'y' if record.file_count == 1 else 'ies'}, {format_size(record.size)}"
 
 
 def lrc_note(record: BackupRecord) -> str:

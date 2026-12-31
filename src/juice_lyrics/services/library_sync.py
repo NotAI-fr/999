@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from ..api.client import search_song_names
+from ..backup.lyrics import discard_copy, forget_lyrics, save_lyrics
 from ..backup.manager import backup_file, make_backup_root, restore_file, write_manifest
 from ..config.settings import STATE_FILE, Settings
 from ..library.matching import choose_candidate, local_duration, search_title_for
@@ -575,6 +576,8 @@ def execute_library_sync(
         backup: Path | None = None
         try:
             original_hash = dependencies.hasher(track.path)
+            saved = save_lyrics(track.path, backup_root, options.music_dir)
+            # A full copy, only until the new file is known to be good.
             backup = dependencies.backup_writer(track.path, backup_root, options.music_dir)
             _emit(progress, SyncEventKind.BACKUP_CREATED, path=track.path, message=str(backup))
             try:
@@ -587,7 +590,12 @@ def execute_library_sync(
                 _emit(progress, SyncEventKind.VERIFICATION_SUCCEEDED, path=track.path, message=verification)
             except Exception:
                 dependencies.restorer(backup, track.path)
+                forget_lyrics(track.path, backup_root, options.music_dir)
+                discard_copy(backup, backup_root)
+                backup = None
                 raise
+            discard_copy(backup, backup_root)
+            backup = saved
 
             lrc_path: Path | None = None
             if options.rmpc_enabled and track.lyric_type is SyncLyricType.SYNCED:

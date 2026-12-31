@@ -265,7 +265,7 @@ def _check_backups(backup_dir: Path, disk_usage: DiskUsageProbe) -> tuple[Doctor
             free = int(usage.free)
             gib = free / (1024 ** 3)
             status = DoctorStatus.WARN if free < 512 * 1024 * 1024 else DoctorStatus.PASS
-            suggestion = "Free space is low; metadata backups require room for complete audio copies." if status is DoctorStatus.WARN else None
+            suggestion = "Free space is low; 999 needs room for a copy of a song while it writes lyrics." if status is DoctorStatus.WARN else None
             storage = DoctorCheck("storage", "Available storage", status, f"{gib:.1f} GiB free on the data filesystem.", suggestion)
         except (OSError, ValueError, AttributeError) as exc:
             storage = DoctorCheck("storage", "Available storage", DoctorStatus.WARN, f"Available storage could not be determined: {exc}")

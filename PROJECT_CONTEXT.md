@@ -55,7 +55,8 @@ diagnostics, and unusual recovery. Do not replace MPD/rmpc with a custom player.
 - The finalized audio path controls the sidecar path; deprecated `lyrics_dir`
   cannot redirect new writes.
 - Back up before in-place media metadata mutation and verify afterward.
-- Keep the newest 10 valid backups and preserve historical restore manifests.
+- Backups hold the old lyrics only; keep the newest 30. Never remove older full copies
+  unless the user asks, and keep historical manifests restorable.
 - Matching is conservative: wrong confident identity is worse than Unknown.
 - Normal startup and Library Sync never rewrite rmpc configuration.
 - Acquisition is explicit; adding to the queue does not start downloading.

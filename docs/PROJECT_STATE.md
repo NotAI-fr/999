@@ -155,7 +155,7 @@ Fetching: when every checked track already has an identity, up to 40 songs use
 writes. Applying re-checks file and sidecar fingerprints and the state hash
 (or, for a recognised track, that the file is unchanged since the check, then
 records the new identity with `identity_source` = `catalogue filename` /
-`catalogue title`), backs up the audio and old `.lrc`, embeds, verifies with
+`catalogue title`), backs up the old lyrics, embeds, verifies with
 restore on failure, writes the `.lrc` atomically, then updates the state entry
 hash (manual locks stay valid) and notifies rmpc best-effort.
 
@@ -219,8 +219,10 @@ records of files outside the library that no longer exist.
 - Synchronized external lyrics always use the exact adjacent same-basename
   `.lrc`; no format conversion or centralized lyrics output occurs.
 - Media metadata mutation is preceded by backup and followed by verification;
-  failure restores the original. Backup retention keeps the newest 10 valid
-  backups, and historical manifests remain readable.
+  failure restores the original. Backups hold the old lyrics only, and the newest 30
+  are kept. A full copy exists while a file is written. Full copies that older
+  versions made stay until the user deletes them, and remain restorable. Downloads
+  leave no backup.
 - rmpc receives the actual adjacent sidecar path. Normal startup, status,
   refresh, and Sync never rewrite rmpc configuration; setup is explicit.
 

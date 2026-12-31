@@ -29,6 +29,10 @@ published.
 
 ### Changed
 
+- Backups only hold the old lyrics now, a few kilobytes per song, instead of copies of
+  whole songs. Going back changes only the lyrics and can be undone. Downloads leave no
+  backup. Full copies from older versions stay until you delete them with `x` in
+  **Go back to a backup**, which also shows how much space they take.
 - New look: softly tinted blocks instead of boxes and lines, and one line of keys at
   the bottom. The colours are made from your terminal's own background, text, blue,
   green and red, in dark and light themes.

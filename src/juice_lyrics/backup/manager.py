@@ -2,9 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import shutil
-import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -12,10 +10,12 @@ from pathlib import Path
 from typing import Any
 
 from ..config.settings import BACKUP_DIR, DATA_DIR
+from ..lyrics.sidecar import sidecar_lrc_path
+from .lyrics import LYRICS_SUFFIX, replace_file, restore_lyrics, saved_lyrics
 
-BACKUP_RETENTION_COUNT = 10
-# Copies of songs that were only just downloaded. They have their own limit so
-# a long download queue cannot push out backups of the existing library.
+# Backups only hold lyrics, so many of them fit in very little space.
+BACKUP_RETENTION_COUNT = 30
+# Older versions kept copies of songs that were only just downloaded.
 DOWNLOAD_BACKUP_PURPOSE = "acquisition lyric post-processing"
 BACKUP_AUDIO_SUFFIXES = frozenset({".mp3", ".flac", ".m4a"})
 
@@ -46,13 +46,25 @@ class BackupRecord:
 
     @property
     def file_count(self) -> int:
-        """Number of restorable audio files in this valid backup."""
+        """Number of songs that this backup can put back."""
 
         try:
-            return len(_backup_audio_files(self.path))
+            return len(_backup_audio_files(self.path)) + len(saved_lyrics(self.path))
         except OSError:
             return 0
 
+    @property
+    def full_copies(self) -> bool:
+        """Whether whole songs are in it, instead of only their lyrics."""
+
+        return bool(_backup_audio_files(self.path))
+
+    @property
+    def size(self) -> int:
+        try:
+            return sum(path.stat().st_size for path in self.path.rglob("*") if path.is_file())
+        except OSError:
+            return 0
 
     @property
     def lrc_count(self) -> int:
@@ -103,17 +115,7 @@ def backup_file(path: Path, root: Path, base: Path) -> Path:
 
 
 def restore_file(backup: Path, destination: Path) -> None:
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, temporary_name = tempfile.mkstemp(
-        prefix=f".{destination.name}.", suffix=".restore", dir=destination.parent
-    )
-    os.close(descriptor)
-    temporary = Path(temporary_name)
-    try:
-        shutil.copy2(backup, temporary)
-        os.replace(temporary, destination)
-    finally:
-        temporary.unlink(missing_ok=True)
+    replace_file(backup, destination)
 
 
 def _read_backup(root: Path) -> BackupRecord | None:
@@ -127,7 +129,7 @@ def _read_backup(root: Path) -> BackupRecord | None:
         if not isinstance(raw_created, str):
             return None
         files = manifest.get("files")
-        if not (isinstance(files, list) and files) and not _backup_audio_files(root):
+        if not (isinstance(files, list) and files) and not _backup_audio_files(root) and not saved_lyrics(root):
             return None
         created_at = datetime.fromisoformat(raw_created.replace("Z", "+00:00"))
     except (OSError, ValueError, json.JSONDecodeError):
@@ -166,33 +168,36 @@ def prune_backup_history(
     protected: Path | None = None,
     remover: Callable[[Path], None] = shutil.rmtree,
 ) -> BackupPruneResult:
-    """Keep the newest library backups and, separately, the newest download copies.
+    """Keep the newest backups of lyrics. Stops on the first prune failure.
 
-    Stops on the first prune failure.
+    Backups with full copies of songs, which older versions made, are never removed
+    here. The user decides about those in Library.
     """
 
     if keep < 0:
         raise ValueError("keep must not be negative")
-    records = list_backups(Path(backup_dir))
-    newest: set[Path] = set()
-    for from_download in (False, True):
-        group = [record.path for record in records if record.from_download is from_download]
-        newest.update(group[-keep:] if keep else ())
+    records = [record for record in list_backups(Path(backup_dir)) if not record.full_copies]
+    newest = {record.path for record in (records[-keep:] if keep else ())}
     if protected is not None:
         newest.add(Path(protected))
-    candidates = [record.path for record in records if record.path not in newest]
-
     removed: list[Path] = []
-    for candidate in candidates:
+    for record in records:
+        if record.path in newest:
+            continue
         try:
-            remover(candidate)
+            remover(record.path)
         except Exception as exc:
-            return BackupPruneResult(
-                tuple(removed),
-                f"could not remove old backup {candidate}: {exc}",
-            )
-        removed.append(candidate)
+            return BackupPruneResult(tuple(removed), f"could not remove old backup {record.path}: {exc}")
+        removed.append(record.path)
     return BackupPruneResult(tuple(removed))
+
+
+def delete_backup(record: BackupRecord) -> None:
+    """Delete one backup because the user asked for it."""
+
+    if _read_backup(record.path) is None:
+        raise RuntimeError("This backup is no longer there.")
+    shutil.rmtree(record.path)
 
 
 def write_manifest(root: Path, entries: list[dict[str, Any]]) -> None:
@@ -211,7 +216,7 @@ def write_manifest(root: Path, entries: list[dict[str, Any]]) -> None:
     # backup.  Conversely, an empty root after every copy failed must not
     # trigger deletion of older backups.
     try:
-        has_backup_file = bool(entries) or bool(_backup_audio_files(root))
+        has_backup_file = bool(entries) or bool(_backup_audio_files(root)) or bool(saved_lyrics(root))
     except OSError as exc:
         logger.warning("Backup created, but retention cleanup could not inspect it: %s", exc)
         return
@@ -223,13 +228,32 @@ def write_manifest(root: Path, entries: list[dict[str, Any]]) -> None:
 
 
 def restore_backup(root: Path, base: Path) -> int:
-    """Put back the saved audio and its ``.lrc`` files; return the audio count."""
+    """Put back what a backup holds; return the number of songs.
+
+    Full copies replace the whole file. Saved lyrics only replace the lyrics, and
+    songs that were moved, or whose sound changed since, are left alone.
+    """
 
     restored = 0
     for source in _backup_audio_files(root):
-        destination = base / source.relative_to(root)
-        restore_file(source, destination)
-        restored += 1
-    for source in _backup_lrc_files(root):
         restore_file(source, base / source.relative_to(root))
-    return restored
+        restored += 1
+    lyrics = saved_lyrics(root)
+    kept = {sidecar_lrc_path(path.with_name(path.name.removesuffix(LYRICS_SUFFIX))) for path in lyrics}
+    for source in _backup_lrc_files(root):
+        if source not in kept:
+            restore_file(source, base / source.relative_to(root))
+    if not lyrics:
+        return restored
+    undo = make_backup_root()
+    done: list[dict[str, Any]] = []
+    try:
+        for saved in lyrics:
+            if restore_lyrics(saved, root, base, undo):
+                done.append({"file": str(saved.relative_to(root)), "purpose": "before going back to a backup"})
+    finally:
+        if done:
+            write_manifest(undo, done)
+        else:
+            shutil.rmtree(undo, ignore_errors=True)
+    return restored + len(done)

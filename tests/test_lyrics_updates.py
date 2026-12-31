@@ -244,7 +244,9 @@ def test_check_then_apply_updates_files_backup_and_state(tmp_path):
     assert [tuple(item) for item in frames[0].text] == [("I still see your shadow", 1000), ("in my room", 3000)]
     lrc = song.with_suffix(".lrc").read_text(encoding="utf-8")
     assert "[00:03.00] in my room" in lrc
-    assert (tmp_path / "backups" / "Album" / "Song.mp3").read_bytes() == original_bytes
+    assert not (tmp_path / "backups" / "Album" / "Song.mp3").exists()
+    saved = json.loads((tmp_path / "backups" / "Album" / "Song.mp3.lyrics.json").read_text(encoding="utf-8"))
+    assert saved["embedded"]["synced"] == [list(line) for line in OLD_SYNCED]
     assert (tmp_path / "backups" / "Album" / "Song.lrc").read_text(encoding="utf-8") == original_lrc
 
     entry = json.loads(state_file.read_text(encoding="utf-8"))["files"]["Album/Song.mp3"]

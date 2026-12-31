@@ -1088,6 +1088,40 @@ def test_rmpc_check_is_read_only_and_setup_requires_explicit_confirmation(tmp_pa
     asyncio.run(scenario())
 
 
+def test_old_full_copies_show_their_size_and_go_only_after_asking(tmp_path):
+    root = tmp_path / "music"
+    records = []
+    for name, file in (("one", "a.mp3"), ("two", "b.mp3"), ("small", "c.mp3.lyrics.json")):
+        folder = tmp_path / "backups" / name
+        folder.mkdir(parents=True)
+        (folder / file).write_bytes(b"x" * 2048)
+        (folder / "manifest.json").write_text('{"created": "2026-01-01T00:00:00+00:00", "files": [{"file": "a"}]}')
+        records.append(BackupRecord(folder, datetime(2026, 1, 1, tzinfo=timezone.utc)))
+
+    async def scenario():
+        app = _app(tmp_path, lambda settings: _snapshot(root), backup_provider=lambda: tuple(records))
+        async with app.run_test() as pilot:
+            screen = await _open_library(app, pilot)
+            await pilot.press("m", "o")
+            await pilot.pause(0.1)
+            text = _text(app, "#backup-list")
+            assert "Full copy, 2.1 KB" in text and "1 song Lyrics" in " ".join(text.split())
+            await pilot.press("x", "f")
+            await pilot.pause()
+            assert app.screen.__class__.__name__ == "DeleteBackupsDialog"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert all(record.path.exists() for record in records)
+            await pilot.press("m", "o")
+            await pilot.pause(0.1)
+            await pilot.press("x", "f", "y")
+            await _finish(screen, pilot)
+            assert [record.path.exists() for record in records] == [False, False, True]
+            assert "2 backups deleted, 4.1 KB freed" in _text(app, "#library-status")
+
+    asyncio.run(scenario())
+
+
 def test_restore_failure_is_reported_safely_without_refreshing_library(tmp_path):
     root = tmp_path / "music"
     backup = tmp_path / "backups" / "run"

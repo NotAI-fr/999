@@ -280,7 +280,7 @@ def test_m4a_sync_backs_up_before_mutation_writes_state_sidecar_and_notifies(tmp
     assert entry["lrc"] == str(sidecar)
     assert entry["sha256"] == sha256_file(path)
     assert not (tmp_path / "central").exists()
-    assert (backup_root / "Album" / "All Life Long.m4a").read_bytes() == pristine
+    assert [file.name for file in (backup_root / "Album").iterdir()] == ["All Life Long.m4a.lyrics.json"]
 
 
 def test_m4a_status_distinguishes_embedded_lyrics_and_external_lrc(tmp_path):

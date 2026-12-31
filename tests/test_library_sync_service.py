@@ -416,7 +416,8 @@ def test_reviewed_preview_executes_through_existing_sync_engine(tmp_path):
 
     assert result.updated_files == 1
     assert path.read_bytes() == b"updated"
-    assert (backup_root / "Track.mp3").read_bytes() == b"original"
+    assert not (backup_root / "Track.mp3").exists()
+    assert (backup_root / "Track.mp3.lyrics.json").is_file()
     assert saved[0]["files"]["Track.mp3"]["lyric_type"] == "USLT"
 
 
